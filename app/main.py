@@ -1,0 +1,99 @@
+"""Entry point.
+
+    python run.py            launch the desktop app
+    python run.py --check    run health checks headlessly (exit code 0 = healthy)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import threading
+from types import TracebackType
+
+from app import APP_NAME, __version__
+from app.core.errors import UnstuckError, install_exception_hooks
+from app.core.models import HealthState
+from app.core.orchestrator import bootstrap
+
+logger = logging.getLogger(__name__)
+
+_ICONS = {HealthState.OK: "[ OK ]", HealthState.WARNING: "[WARN]", HealthState.ERROR: "[FAIL]", HealthState.SKIPPED: "[SKIP]"}
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="unstuck", description=f"{APP_NAME} — AI IT teammate")
+    parser.add_argument("--check", action="store_true", help="run health checks and exit")
+    parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    return parser.parse_args(argv)
+
+
+def run_check() -> int:
+    try:
+        ctx = bootstrap(console_logging=False)
+    except UnstuckError as exc:
+        print(f"[FAIL] startup: {exc}", file=sys.stderr)
+        return 2
+    report = ctx.health_check()
+    print(f"{APP_NAME} {__version__} health check")
+    for check in report.checks:
+        print(f"  {_ICONS[check.state]} {check.name}: {check.detail}")
+    print(f"Overall: {report.overall.value.upper()}  (log: {ctx.log_file})")
+    return 0 if report.healthy else 1
+
+
+def _qt_error_dialog(
+    exc_type: type[BaseException], exc_value: BaseException, tb: TracebackType | None
+) -> None:
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    if QApplication.instance() is None or threading.current_thread() is not threading.main_thread():
+        return
+    message = exc_value.user_message if isinstance(exc_value, UnstuckError) else (
+        "An unexpected error occurred. Details were written to the log file."
+    )
+    QMessageBox.critical(None, APP_NAME, message)
+
+
+def run_gui() -> int:
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from app.ui.main_window import MainWindow
+    from app.ui.styles.theme import build_stylesheet
+
+    if sys.platform == "win32":
+        try:  # own taskbar grouping/icon instead of python.exe's
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Unstuck.Desktop")
+        except (AttributeError, OSError):
+            pass
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(__version__)
+    app.setStyle("Fusion")
+    app.setStyleSheet(build_stylesheet())
+    install_exception_hooks(_qt_error_dialog)
+
+    try:
+        ctx = bootstrap()
+    except UnstuckError as exc:
+        logger.critical("Startup failed: %s", exc)
+        QMessageBox.critical(None, APP_NAME, f"{exc.user_message}\n\n{exc}")
+        return 2
+
+    window = MainWindow(ctx)
+    window.show()
+    return app.exec()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(sys.argv[1:] if argv is None else argv)
+    install_exception_hooks()
+    return run_check() if args.check else run_gui()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

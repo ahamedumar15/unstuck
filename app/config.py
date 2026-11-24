@@ -1,0 +1,164 @@
+"""Application configuration.
+
+Values come from environment variables (optionally loaded from a ``.env`` file in
+the project root). Real environment variables always win over ``.env``.
+Secrets are never hard-coded; the Gemini key is held as a ``SecretStr``.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Mapping
+from enum import StrEnum
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator
+
+from app.core.errors import ConfigError
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off", ""}
+
+
+class Language(StrEnum):
+    ENGLISH = "en"
+    SINHALA = "si"
+    TAMIL = "ta"
+
+
+def default_data_dir() -> Path:
+    """Where runtime data lives.
+
+    From source: ``<project>/data``. As a PyInstaller build: ``%LOCALAPPDATA%/Unstuck``
+    (the bundle directory is read-only / temporary).
+    """
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "Unstuck"
+    return PROJECT_ROOT / "data"
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
+
+    ollama_enabled: bool = False
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "gemma3:4b"
+
+    data_dir: Path
+    database_path: Path
+    log_dir: Path
+    log_level: str = "INFO"
+
+    language: Language = Language.ENGLISH
+    demo_mode: bool = False
+    offline_mode: bool = False
+
+    @field_validator("log_level")
+    @classmethod
+    def _valid_level(cls, value: str) -> str:
+        value = value.upper()
+        if value not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError(f"invalid log level {value!r}")
+        return value
+
+    @field_validator("ollama_url")
+    @classmethod
+    def _valid_url(cls, value: str) -> str:
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("OLLAMA_URL must start with http:// or https://")
+        return value.rstrip("/")
+
+    @field_validator("gemini_model", "ollama_model")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("model name must not be empty")
+        return value.strip()
+
+    @property
+    def gemini_available(self) -> bool:
+        """Gemini may be used: a key is set and offline mode is off."""
+        key = self.gemini_api_key.get_secret_value() if self.gemini_api_key else ""
+        return bool(key) and not self.offline_mode
+
+    @property
+    def ollama_available(self) -> bool:
+        return self.ollama_enabled and not self.offline_mode
+
+    def secret_values(self) -> list[str]:
+        """Secret strings that must never appear in logs."""
+        if self.gemini_api_key and self.gemini_api_key.get_secret_value():
+            return [self.gemini_api_key.get_secret_value()]
+        return []
+
+
+def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ConfigError(f"{name} must be a boolean (true/false), got {raw!r}")
+
+
+def _resolve_path(raw: str | None, default: Path) -> Path:
+    if not raw:
+        return default
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else (PROJECT_ROOT / path)
+
+
+def load_settings(
+    environ: Mapping[str, str] | None = None,
+    *,
+    env_file: Path | None = None,
+) -> Settings:
+    """Build Settings from the environment.
+
+    ``environ`` lets tests supply an isolated mapping; when given, no ``.env`` file is read.
+    """
+    if environ is None:
+        load_dotenv(env_file or PROJECT_ROOT / ".env", override=False)
+        environ = os.environ
+
+    def get(name: str) -> str | None:
+        value = environ.get(name)
+        return value.strip() if value is not None else None
+
+    data_dir = _resolve_path(get("UNSTUCK_DATA_DIR"), default_data_dir())
+    api_key = get("GEMINI_API_KEY")
+    try:
+        language_raw = (get("UNSTUCK_LANGUAGE") or "en").lower()
+        return Settings(
+            gemini_api_key=SecretStr(api_key) if api_key else None,
+            gemini_model=get("GEMINI_MODEL") or "gemini-2.5-flash",
+            ollama_enabled=_parse_bool("OLLAMA_ENABLED", get("OLLAMA_ENABLED"), False),
+            ollama_url=get("OLLAMA_URL") or "http://localhost:11434",
+            ollama_model=get("OLLAMA_MODEL") or "gemma3:4b",
+            data_dir=data_dir,
+            database_path=_resolve_path(get("UNSTUCK_DB_PATH"), data_dir / "unstuck.db"),
+            log_dir=_resolve_path(get("UNSTUCK_LOG_DIR"), data_dir / "logs"),
+            log_level=get("UNSTUCK_LOG_LEVEL") or "INFO",
+            language=Language(language_raw),
+            demo_mode=_parse_bool("UNSTUCK_DEMO_MODE", get("UNSTUCK_DEMO_MODE"), False),
+            offline_mode=_parse_bool("UNSTUCK_OFFLINE_MODE", get("UNSTUCK_OFFLINE_MODE"), False),
+        )
+    except ValueError as exc:  # includes pydantic ValidationError and bad Language
+        if isinstance(exc, ValidationError):
+            details = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        else:
+            details = str(exc)
+        raise ConfigError(f"Invalid configuration: {details}") from exc
+
+
+__all__ = ["PROJECT_ROOT", "Language", "Settings", "load_settings", "default_data_dir"]

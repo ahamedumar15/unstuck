@@ -1,0 +1,19 @@
+# Unstuck runtime + test dependencies. All free / open source.
+# Verified together on Windows 11, Python 3.14.7 (2026-11-24). See docs/DEPENDENCIES.md.
+
+# UI — Essentials only (QtCore/Gui/Widgets); avoids ~500 MB of WebEngine/Addons in builds
+PySide6-Essentials==6.12.0
+pyqtgraph==0.14.0
+
+# System + data
+psutil==7.2.2
+pydantic==2.14.4
+python-dotenv==1.2.4
+
+# AI providers (optional at runtime)
+google-genai==3.6.1
+httpx==0.28.1
+
+# Tests
+pytest==9.2.0
+pytest-qt==4.5.0

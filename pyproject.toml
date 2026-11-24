@@ -1,0 +1,17 @@
+[project]
+name = "unstuck"
+version = "0.1.0"
+description = "Unstuck — a local, privacy-respecting AI IT teammate for Windows laptops"
+requires-python = ">=3.11"
+readme = "README.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+addopts = "-ra --strict-markers"
+markers = [
+    "gui: tests that create Qt widgets (run offscreen)",
+]
+filterwarnings = [
+    "error::pytest.PytestUnraisableExceptionWarning",
+]
