@@ -30,7 +30,7 @@ ATTEMPTS = 4
 CONNECT_TIMEOUT_S = 1.5
 DNS_TIMEOUT_S = 2.0
 DEGRADED_LATENCY_MS = 300.0
-DEGRADED_LOSS_PERCENT = 25.0
+DEGRADED_LOSS_PERCENT = 50.0  # ≥2 of 4 attempts: a single failure is normal noise
 
 
 @dataclass(slots=True)

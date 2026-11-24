@@ -8,7 +8,7 @@ Every decision is written to the audit log.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -24,9 +24,12 @@ from PySide6.QtWidgets import (
 from app.config import Language
 from app.core.errors import ConfigError
 from app.core.models import AuditActor
-from app.demo.assistant import demo_diagnose
-from app.ui.components.chat import EvidenceCard, FixCard, MessageRow, Sender, ThinkingIndicator
-from app.ui.components.common import button, icon_label, label
+from app.diagnosis.engine import fix_for
+from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory
+from app.ui.components.chat import Decision, FixCard, MessageRow, Sender, ThinkingIndicator
+from app.ui.components.diagnosis_card import DiagnosisCard
+from app.ui.workers import run_in_background
+from app.ui.components.common import button, clear_layout, icon_label, label
 from app.ui.components.page import Page
 from app.ui.components.responsive_grid import ResponsiveGrid
 from app.ui.icons import icon
@@ -51,11 +54,11 @@ SUGGESTIONS = [
     "Wi-Fi keeps disconnecting",
 ]
 
-NOT_CONNECTED_REPLY = (
-    "I can't diagnose problems yet — live monitoring and the diagnosis engine are still being "
-    "connected (they arrive in the next updates). I won't guess without real evidence from your laptop.\n\n"
-    "You can preview how a diagnosis works by turning on demo mode."
+DIAGNOSIS_FAILED_REPLY = (
+    "Something went wrong while analysing your laptop, so I won't guess. The details are in the "
+    "log file. Please try again."
 )
+PROVIDER_NAMES = {"gemini": "Gemini", "ollama": "Gemma (local)"}
 
 MAX_MESSAGE_CHARS = 2000
 CONTENT_MAX_WIDTH = 820
@@ -88,13 +91,12 @@ class Composer(QPlainTextEdit):
 
 
 class AssistantPage(Page):
-    THINKING_DELAY_MS = 1100  # demo only: lets the user see the analysis state; tests set 0
-
     def __init__(self, services: UiServices) -> None:
         super().__init__("AI Assistant", "", scrollable=False)
         self.services = services
         self.busy = False
         self.fix_cards: list[FixCard] = []
+        self.diagnosis_cards: list[DiagnosisCard] = []
 
         # header: language + new conversation
         self.language_combo = QComboBox()
@@ -193,10 +195,11 @@ class AssistantPage(Page):
             self.language_combo.setCurrentIndex(index)
             self.language_combo.blockSignals(False)
         self.input.setPlaceholderText(PLACEHOLDERS[self.language])
+        providers = self.services.ctx.engine.ai_provider_names()
+        engine = " + ".join(PROVIDER_NAMES.get(n, n) for n in providers) if providers else "built-in rules (offline)"
+        mode = f"Diagnosis by measurements · explanations by {engine}"
         if settings.demo_mode:
-            mode = "Demo mode — sample diagnoses, nothing is executed"
-        else:
-            mode = "Describe a problem in English, Sinhala or Tamil"
+            mode = "Demo mode — diagnosing SIMULATED data · " + mode
         self.subtitle_label.setText(mode)
         self._update_send_state()
 
@@ -226,6 +229,7 @@ class AssistantPage(Page):
             if item.widget() is not None:
                 item.widget().deleteLater()
         self.fix_cards = []
+        self.diagnosis_cards = []
         self.thinking = None
         self.busy = False
         self.welcome = self._build_welcome()
@@ -281,71 +285,103 @@ class AssistantPage(Page):
             self.welcome.hide()
         self.input.clear()
         self._append(MessageRow(Sender.USER, text))
-
-        if not self.services.ctx.settings.demo_mode:
-            self.services.ctx.audit.append(
-                "assistant.message", "Problem described; diagnosis engine not connected",
-                actor=AuditActor.USER, details={"chars": len(text), "language": self.language.value},
-            )
-            reply = MessageRow(Sender.ASSISTANT, NOT_CONNECTED_REPLY)
-            demo_btn = button("Turn on demo mode", variant="ghost", icon_name="flask")
-            demo_btn.clicked.connect(lambda: self.services.set_demo_mode(True))
-            demo_row = QHBoxLayout()
-            demo_row.addWidget(demo_btn)
-            demo_row.addStretch(1)
-            reply.body.addLayout(demo_row)
-            self._append(reply)
-            return
-
+        self.services.ctx.audit.append(
+            "assistant.message", "Problem described", actor=AuditActor.USER,
+            details={"chars": len(text), "language": self.language.value},
+        )
         self.busy = True
         self._update_send_state()
-        self.thinking = ThinkingIndicator()
+        self.thinking = ThinkingIndicator("Measuring your laptop")
         self._append(self.thinking)
-        QTimer.singleShot(self.THINKING_DELAY_MS, lambda: self._demo_reply(text))
+        lang = self.language.value
+        engine = self.services.ctx.engine
+        # Evidence collection may wait for ~10 s of samples, and the disk rule measures the temp
+        # folder: run on a worker thread so the UI stays responsive.
+        run_in_background(lambda: engine.diagnose(text, lang),
+                          lambda d: self._diagnosed(text, d), self._diagnosis_failed, receiver=self)
 
-    def _demo_reply(self, problem: str) -> None:
+    def _clear_thinking(self) -> None:
         if self.thinking is not None:
             self.thinking.hide()
             self.thinking.deleteLater()
             self.thinking = None
-        diagnosis = demo_diagnose(problem)
-        self.services.ctx.audit.append(
-            "assistant.demo_diagnosis", "Demo diagnosis shown (sample data)",
-            actor=AuditActor.SYSTEM, details={"action_id": diagnosis.recommendation.action_id},
-        )
-        text = diagnosis.summary
-        if self.language is not Language.ENGLISH:
-            text += "\n\n(Demo replies are in English. Sinhala and Tamil replies arrive with the AI update.)"
-        reply = MessageRow(Sender.ASSISTANT, text, is_demo=True)
-        reply.body.addWidget(EvidenceCard(diagnosis.evidence))
-        rec = diagnosis.recommendation
-        # The lambdas resolve ``card`` when clicked (after assignment); FixCard guards double clicks.
-        card = FixCard(
-            rec,
-            on_approve=lambda: self._decided(card, True),
-            on_reject=lambda: self._decided(card, False),
-        )
-        reply.body.addWidget(card)
-        self.fix_cards.append(card)
-        self._append(reply)
         self.busy = False
         self._update_send_state()
 
-    def _decided(self, card: FixCard, approved: bool) -> None:
+    def _diagnosis_failed(self, exc: Exception) -> None:
+        self._clear_thinking()
+        self._append(MessageRow(Sender.ASSISTANT, DIAGNOSIS_FAILED_REPLY))
+
+    def _diagnosed(self, problem: str, diagnosis: Diagnosis) -> None:
+        self._clear_thinking()
+        ctx = self.services.ctx
+        session_id = ctx.record_diagnosis(problem, diagnosis)
+        reply = MessageRow(Sender.ASSISTANT, "", is_demo=diagnosis.is_simulated)
+        card = DiagnosisCard(diagnosis)
+        reply.body.addWidget(card)
+        self.diagnosis_cards.append(card)
+        fix_slot = QVBoxLayout()
+        reply.body.addLayout(fix_slot)
+        self._show_fix(fix_slot, diagnosis, session_id)
+        self._append(reply)
+
+        providers = ctx.engine.ai_provider_names()
+        if providers and diagnosis.issue_category is not IssueCategory.INSUFFICIENT_DATA:
+            names = " → ".join(PROVIDER_NAMES.get(n, n) for n in providers)
+            card.set_ai_status(f"Asking {names} to explain this in plain language…", busy=True)
+            engine = ctx.engine
+            run_in_background(
+                lambda: engine.refine(diagnosis, problem),
+                lambda refined: self._refined(card, fix_slot, refined, session_id, problem),
+                lambda exc: card.set_ai_status("AI explanation failed; showing the rule-based diagnosis.", busy=False),
+                receiver=card,
+            )
+
+    def _refined(self, card: DiagnosisCard, fix_slot: QVBoxLayout, refined: Diagnosis,
+                 session_id: str | None, problem: str) -> None:
+        if refined.source is DiagnosisSource.RULES:
+            # Every provider failed or was rejected: keep the rule-based diagnosis, say why.
+            card.set_diagnosis(refined)
+            details = " | ".join(refined.ai_notes)
+            card.set_ai_status(f"AI explanation not used ({details}). Showing the rule-based diagnosis.", busy=False)
+            return
+        card.set_diagnosis(refined)
+        card.set_ai_status(refined.ai_notes[-1] if refined.ai_notes else "", busy=False)
+        self.services.ctx.record_diagnosis(problem, refined, session_id=session_id, refined=True)
+        # Only replace the fix card if the user hasn't decided yet.
+        existing = [c for c in self.fix_cards if c.parent() is not None and c.property("slot_id") == id(fix_slot)]
+        if all(c.decision is Decision.PENDING for c in existing):
+            for c in existing:
+                self.fix_cards.remove(c)
+            clear_layout(fix_slot)
+            self._show_fix(fix_slot, refined, session_id)
+
+    def _show_fix(self, slot: QVBoxLayout, diagnosis: Diagnosis, session_id: str | None) -> None:
+        rec = fix_for(diagnosis)
+        if rec is None:
+            return
+        # The lambdas resolve ``card`` when clicked (after assignment); FixCard guards double clicks.
+        card = FixCard(
+            rec,
+            on_approve=lambda: self._decided(card, diagnosis, session_id, True),
+            on_reject=lambda: self._decided(card, diagnosis, session_id, False),
+        )
+        card.setProperty("slot_id", id(slot))
+        slot.addWidget(card)
+        self.fix_cards.append(card)
+
+    def _decided(self, card: FixCard, diagnosis: Diagnosis, session_id: str | None, approved: bool) -> None:
         rec = card.recommendation
         self.services.ctx.audit.append(
-            "fix.demo_decision",
-            f"User {'approved' if approved else 'declined'} demo fix '{rec.title}' (not executed)",
-            actor=AuditActor.USER,
-            details={"action_id": rec.action_id, "approved": approved, "executed": False, "demo": True},
+            "fix.approved" if approved else "fix.declined",
+            f"User {'approved' if approved else 'declined'} '{rec.title}' (not executed: execution arrives in "
+            "the next update)",
+            actor=AuditActor.USER, session_id=session_id,
+            details={"action_id": rec.action_id, "params": diagnosis.action_params, "approved": approved,
+                     "executed": False, "simulated": diagnosis.is_simulated},
         )
         if approved:
-            card.set_status("Approved. Demo mode: nothing was executed on your laptop.")
-            follow = (
-                "Thanks. In demo mode I don't run anything. Once fixes are connected, I'll run "
-                f"“{rec.title}”, measure your laptop again, and tell you honestly whether it helped."
-            )
+            card.set_status("Approved and recorded. Running fixes is added in the next update, so nothing "
+                            "was changed on your laptop yet.")
         else:
             card.set_status("Declined. Nothing was changed.")
-            follow = "Okay — nothing was changed. If the problem continues, I can draft an IT ticket with this evidence."
-        self._append(MessageRow(Sender.ASSISTANT, follow, is_demo=True))

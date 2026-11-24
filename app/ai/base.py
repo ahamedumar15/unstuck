@@ -1,0 +1,186 @@
+"""AI provider contract: request, structured response, and strict validation.
+
+AI output is *never* trusted directly. ``validate_assessment`` rejects any answer that:
+- picks a category the rules did not find (or "no issue" when they did),
+- recommends an action outside the registry or not allowed for that category,
+- cites evidence IDs that were not provided,
+- claims certainty ("root cause", "definitely", "proven", ...),
+- puts numbers in its explanation that do not appear in the evidence,
+- answers in the wrong script for Sinhala/Tamil.
+Confidence and severity always come from the rules, never from the model.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.diagnosis.schema import IssueCategory
+
+
+class AIProviderError(Exception):
+    """The provider could not produce an answer (network, quota, malformed JSON, ...)."""
+
+
+class AIValidationError(Exception):
+    """The provider answered, but the answer failed validation and was rejected."""
+
+
+class AIFact(BaseModel):
+    id: str
+    kind: str  # observed | assumption
+    fact: str  # English, anonymised as required
+
+
+class AICandidate(BaseModel):
+    category: IssueCategory
+    severity: str
+    factor: str
+    evidence_ids: list[str]
+    allowed_action_ids: list[str]
+
+
+class AIRequest(BaseModel):
+    """Everything an AI provider may see. Built by ``app.ai.context.build_request``."""
+
+    language: str  # en | si | ta
+    language_name: str
+    problem: str  # redacted user description
+    facts: list[AIFact]
+    candidates: list[AICandidate]  # categories the rules found (empty → nothing found)
+    ruled_out: list[str]
+    limitations: list[str]
+
+    @property
+    def allowed_categories(self) -> set[IssueCategory]:
+        return {c.category for c in self.candidates} or {IssueCategory.NO_ISSUE_DETECTED}
+
+    def allowed_actions(self, category: IssueCategory) -> set[str]:
+        for c in self.candidates:
+            if c.category is category:
+                return set(c.allowed_action_ids)
+        return set()
+
+    def payload(self) -> str:
+        return self.model_dump_json(include={"language", "language_name", "problem", "facts", "candidates",
+                                             "ruled_out", "limitations"}, indent=1)
+
+
+class AIAssessment(BaseModel):
+    """The JSON object every provider must return."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    issue_category: IssueCategory
+    supporting_evidence_ids: list[str] = Field(max_length=12)
+    recommended_action_id: str = Field(default="", max_length=40)  # "" = none
+    likely_contributing_factor_en: str = Field(min_length=3, max_length=300)
+    explanation_en: str = Field(min_length=10, max_length=1200)
+    likely_contributing_factor_localized: str = Field(min_length=3, max_length=400)
+    explanation_localized: str = Field(min_length=10, max_length=1600)
+    ruled_out_localized: list[str] = Field(default_factory=list, max_length=6)
+    limitations_localized: list[str] = Field(default_factory=list, max_length=6)
+
+
+def response_json_schema() -> dict:
+    """JSON schema for providers' structured-output mode (no $refs, simple types)."""
+    categories = [c.value for c in IssueCategory if c is not IssueCategory.INSUFFICIENT_DATA]
+    string_list = {"type": "array", "items": {"type": "string"}}
+    return {
+        "type": "object",
+        "properties": {
+            "issue_category": {"type": "string", "enum": categories},
+            "supporting_evidence_ids": string_list,
+            "recommended_action_id": {"type": "string"},
+            "likely_contributing_factor_en": {"type": "string"},
+            "explanation_en": {"type": "string"},
+            "likely_contributing_factor_localized": {"type": "string"},
+            "explanation_localized": {"type": "string"},
+            "ruled_out_localized": string_list,
+            "limitations_localized": string_list,
+        },
+        "required": ["issue_category", "supporting_evidence_ids", "recommended_action_id",
+                     "likely_contributing_factor_en", "explanation_en",
+                     "likely_contributing_factor_localized", "explanation_localized",
+                     "ruled_out_localized", "limitations_localized"],
+    }
+
+
+class AIProvider(Protocol):
+    name: str  # "gemini" | "ollama"
+    is_cloud: bool
+
+    def assess(self, request: AIRequest) -> AIAssessment: ...
+
+
+# ---- validation --------------------------------------------------------------------------------
+
+OVERCLAIM = re.compile(
+    r"\broot[- ]cause\b|\bdefinitely\b|\bcertainly\b|\bundoubtedly\b|\bwithout (?:a |any )?doubt\b|"
+    r"\bproven\b|(?<!not a )\bconfirmed cause\b|\bguarantee[sd]?\b|\b100\s?%\s*(?:sure|certain)\b|"
+    r"\bthe cause is\b|\bis caused by\b|\bis the reason\b",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_SCRIPT = {"si": re.compile(r"[඀-෿]"), "ta": re.compile(r"[஀-௿]")}
+
+
+def _numbers(text: str) -> set[float]:
+    return {float(n.replace(",", ".")) for n in _NUMBER.findall(text)}
+
+
+def _unsupported_numbers(text: str, known: set[float]) -> set[float]:
+    return {n for n in _numbers(text) if not any(abs(n - k) <= 0.5 for k in known)}
+
+
+def validate_assessment(assessment: AIAssessment, request: AIRequest) -> AIAssessment:
+    """Return the assessment if every check passes; otherwise raise AIValidationError."""
+    problems: list[str] = []
+    category = assessment.issue_category
+    if category not in request.allowed_categories:
+        problems.append(f"category {category.value!r} is not supported by the measured evidence")
+
+    action = assessment.recommended_action_id.strip()
+    if action and action not in request.allowed_actions(category):
+        problems.append(f"action {action!r} is not allowed for {category.value!r}")
+
+    known_ids = {f.id for f in request.facts}
+    unknown = set(assessment.supporting_evidence_ids) - known_ids
+    if unknown:
+        problems.append(f"unknown evidence ids {sorted(unknown)}")
+    if category is not IssueCategory.NO_ISSUE_DETECTED and not assessment.supporting_evidence_ids:
+        problems.append("no supporting evidence cited")
+
+    for field_name in ("likely_contributing_factor_en", "explanation_en"):
+        if match := OVERCLAIM.search(getattr(assessment, field_name)):
+            problems.append(f"overclaims certainty in {field_name}: {match.group(0)!r}")
+
+    known_numbers = _numbers(request.payload())
+    localized = " ".join([assessment.explanation_localized, assessment.likely_contributing_factor_localized,
+                          *assessment.ruled_out_localized, *assessment.limitations_localized])
+    english = assessment.explanation_en + " " + assessment.likely_contributing_factor_en
+    for label, text in (("localized text", localized), ("English text", english)):
+        if bad := _unsupported_numbers(text, known_numbers):
+            problems.append(f"{label} contains numbers not in the evidence: {sorted(bad)}")
+
+    script = _SCRIPT.get(request.language)
+    if script and not script.search(assessment.explanation_localized):
+        problems.append(f"explanation is not written in {request.language_name}")
+
+    if problems:
+        raise AIValidationError("; ".join(problems))
+    return assessment
+
+
+def parse_assessment(raw: str) -> AIAssessment:
+    """Parse provider text into an AIAssessment (tolerates a ```json fence)."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    try:
+        return AIAssessment.model_validate(json.loads(text))
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise AIProviderError(f"malformed response: {str(exc)[:200]}") from exc

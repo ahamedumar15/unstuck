@@ -65,8 +65,8 @@ loss, which many networks block.
 
 | Verdict | Meaning |
 | --- | --- |
-| Online | Endpoint answered; median latency < 300 ms and < 25 % failed attempts |
-| Unstable (degraded) | Endpoint answered, but slowly or with ≥ 25 % failed attempts |
+| Online | Endpoint answered; median latency < 300 ms and < 50 % failed attempts (one failure in four is normal noise) |
+| Unstable (degraded) | Endpoint answered, but slowly (≥ 300 ms) or with ≥ 50 % failed attempts |
 | Online (endpoint unreachable) | Endpoint failed, but a reference address (1.1.1.1 or 8.8.8.8, by IP) answered: **the internet works**, the test endpoint doesn't |
 | DNS problem | Endpoint name couldn't be resolved, but a reference address answered |
 | No internet | An adapter is connected, but nothing answered |
@@ -95,7 +95,7 @@ detector. Scenarios are started and stopped on **Device Health → Simulation sc
 | Growing memory | `DemoLeak.exe` gains ~8 MB/s; detected after ~1 min |
 | High CPU | `DemoCpuHog.exe`, CPU > 90 % |
 | Low disk space | Drive C: ~99 % full (6 GB free) |
-| Network instability | ~260 ms latency and ~40 % of connection attempts fail |
+| Network instability | ~420 ms latency and ~40 % of connection attempts fail |
 
 All simulated values carry a **DEMO DATA** badge. Simulated process names start with
 "Demo", every snapshot lists the active scenarios, and scenario changes are audited

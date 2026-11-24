@@ -60,7 +60,7 @@ def run_gui() -> int:
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from app.ui.main_window import MainWindow
-    from app.ui.styles.theme import build_stylesheet
+    from app.ui.styles.theme import application_font, build_stylesheet
 
     if sys.platform == "win32":
         try:  # own taskbar grouping/icon instead of python.exe's
@@ -74,6 +74,7 @@ def run_gui() -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
+    app.setFont(application_font())
     app.setStyleSheet(build_stylesheet())
     install_exception_hooks(_qt_error_dialog)
 

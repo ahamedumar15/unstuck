@@ -10,7 +10,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import (
-    EvidenceKind,
     HealthCheckResult,
     HealthState,
     Ticket,
@@ -20,7 +19,9 @@ from app.core.models import (
 )
 from app.core.orchestrator import AppContext
 from app.ui.components.badges import DemoBadge
-from app.ui.components.chat import Decision, EvidenceCard, FixCard, MessageRow, Sender
+from app.ui.components.chat import Decision, FixCard, MessageRow, Sender
+from app.ui.components.diagnosis_card import DiagnosisCard
+from app.diagnosis.schema import DiagnosisSource, IssueCategory
 from app.ui.components.sidebar import NAV_ITEMS
 from app.ui.services import PageKey
 
@@ -30,10 +31,9 @@ pytestmark = pytest.mark.gui
 @pytest.fixture
 def window(qtbot, ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> Iterator:
     from app.ui.main_window import MainWindow
-    from app.ui.pages.assistant_page import AssistantPage
-
-    monkeypatch.setattr(AssistantPage, "THINKING_DELAY_MS", 0)
-    ctx.start_monitoring()  # mocked live data (FakeBackend), collected synchronously
+    ctx.start_monitoring()
+    ctx.engine.min_sampling_s = 0  # mocked monitoring has no time history to wait for
+    ctx.engine.evidence_wait_s = 0  # mocked live data (FakeBackend), collected synchronously
     win = MainWindow(ctx)
     win.live_timer.stop()  # tests drive updates explicitly
     qtbot.addWidget(win)
@@ -127,8 +127,7 @@ def test_overview_shows_live_measurements(window, fake_backend) -> None:
 
 def test_overview_live_update_tracks_changes(window, ctx: AppContext, fake_backend) -> None:
     page = window.pages[PageKey.OVERVIEW]
-    fake_backend.cpu = 96.0
-    ctx.monitoring.tick()
+    _sustain_cpu(ctx, fake_backend)
     window.live_update()
     assert page.cpu_card.value_label.text() == "96%"
     assert page.status_badge.state is HealthState.ERROR
@@ -203,18 +202,90 @@ def _messages(page) -> list[MessageRow]:  # noqa: ANN001
     return [w for w in page.column_widget.findChildren(MessageRow) if not w.isHidden()]
 
 
-def test_assistant_is_honest_without_engine(qtbot, window, ctx: AppContext) -> None:
-    from app.ui.pages.assistant_page import NOT_CONNECTED_REPLY
+def _sustain_cpu(ctx: AppContext, fake_backend, value: float = 96.0, ticks: int = 8) -> None:  # noqa: ANN001
+    """Feed several high samples so the evidence window shows *sustained* load, not a spike."""
+    fake_backend.cpu = value
+    for _ in range(ticks):
+        ctx.monitoring.tick()
 
+
+def _wait_diagnosis(qtbot, page, count: int = 1) -> DiagnosisCard:  # noqa: ANN001
+    qtbot.waitUntil(lambda: len(page.diagnosis_cards) >= count and not page.busy, timeout=5000)
+    return page.diagnosis_cards[count - 1]
+
+
+def test_assistant_diagnoses_real_measurements_offline(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    fake_backend.procs[0] = fake_backend.procs[0].__class__(
+        pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
+    _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
-    qtbot.keyClicks(page.input, "My laptop is slow")
+    qtbot.keyClicks(page.input, "My laptop is very slow")
     qtbot.mouseClick(page.send_button, Qt.MouseButton.LeftButton)
-    msgs = _messages(page)
-    assert [m.sender for m in msgs] == [Sender.USER, Sender.ASSISTANT]
-    assert msgs[-1].text_label.text() == NOT_CONNECTED_REPLY
-    assert page.fix_cards == []
+    card = _wait_diagnosis(qtbot, page)
+    d = card.diagnosis
+    assert d.issue_category is IssueCategory.HIGH_CPU and d.source is DiagnosisSource.RULES
+    assert card.factor_label.text() == "Teams.exe keeping the processor busy"
+    assert "not a confirmed cause" in card.explanation_label.text()
+    assert card.confidence_pill.toolTip().startswith("Computed by Unstuck")
+    [fix] = page.fix_cards
+    assert fix.recommendation.action_id == "close_app" and fix.recommendation.title == "Close Teams.exe"
+
+    # the session is stored with its structured diagnosis
+    [activity] = ctx.repos.sessions.recent_activity()
+    assert activity.title == "My laptop is very slow"
+    events = [e.event_type for e in ctx.audit.list_recent(5)]
+    assert "diagnosis.completed" in events and "assistant.message" in events
+
+    qtbot.mouseClick(fix.approve_button, Qt.MouseButton.LeftButton)
+    assert fix.decision is Decision.APPROVED and "nothing was changed" in fix.status_label.text()
     entry = ctx.audit.list_recent(1)[0]
-    assert entry.event_type == "assistant.message" and "My laptop" not in str(entry.details)
+    assert entry.event_type == "fix.approved" and entry.details["executed"] is False
+    assert entry.details["params"] == {"pid": 10, "name": "Teams.exe"}
+
+
+def test_assistant_no_issue_is_honest(qtbot, window) -> None:
+    page = _assistant(window)
+    page.send("My internet keeps disconnecting")
+    card = _wait_diagnosis(qtbot, page)
+    assert card.diagnosis.issue_category is IssueCategory.NO_ISSUE_DETECTED
+    assert page.fix_cards == []  # nothing to fix → no fake fix
+
+
+def test_ai_refinement_updates_card_in_background(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    from tests.test_ai import StubProvider
+
+    _sustain_cpu(ctx, fake_backend)
+    answer = {
+        "issue_category": "high_cpu", "supporting_evidence_ids": ["CPU1"], "recommended_action_id": "",
+        "likely_contributing_factor_en": "Several programs appear to keep the processor busy",
+        "explanation_en": "CPU averaged 96% while you worked, which can make the laptop feel slow.",
+        "likely_contributing_factor_localized": "Several programs keep the processor busy",
+        "explanation_localized": "Your processor averaged 96%, which can make the laptop feel slow.",
+        "ruled_out_localized": [], "limitations_localized": [],
+    }
+    ctx.engine._providers = lambda s: [StubProvider("gemini", answer)]  # noqa: SLF001
+    page = _assistant(window)
+    page.send("slow")
+    card = _wait_diagnosis(qtbot, page)
+    qtbot.waitUntil(lambda: card.diagnosis.source is DiagnosisSource.GEMINI, timeout=5000)
+    assert card.explanation_label.text().startswith("Your processor averaged 96%")
+    assert card.source_pill.text() == "Gemini"
+    assert "rules" in card.ai_label.text()  # tells the user which parts came from rules
+    assert "diagnosis.refined" in [e.event_type for e in ctx.audit.list_recent(5)]
+
+
+def test_ai_failure_keeps_rule_diagnosis(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    from app.ai.base import AIProviderError
+    from tests.test_ai import StubProvider
+
+    _sustain_cpu(ctx, fake_backend)
+    ctx.engine._providers = lambda s: [StubProvider("gemini", error=AIProviderError("quota"))]  # noqa: SLF001
+    page = _assistant(window)
+    page.send("slow")
+    card = _wait_diagnosis(qtbot, page)
+    qtbot.waitUntil(lambda: "not used" in card.ai_label.text(), timeout=5000)
+    assert card.diagnosis.source is DiagnosisSource.RULES
+    assert card.diagnosis.issue_category is IssueCategory.HIGH_CPU
 
 
 def test_send_button_state(qtbot, window) -> None:
@@ -234,55 +305,54 @@ def test_enter_sends_shift_enter_newlines(qtbot, window) -> None:
     qtbot.keyClick(page.input, Qt.Key.Key_Return)
     assert page.input.toPlainText() == ""
     assert _messages(page)[0].text_label.text() == "line one"  # trailing newline stripped
+    _wait_diagnosis(qtbot, page)
 
 
-def test_demo_diagnosis_flow_approve(qtbot, window, ctx: AppContext) -> None:
-    ctx.update_preferences({"demo_mode": True})
+def test_demo_mode_diagnoses_simulation_and_stores_nothing(qtbot, window, ctx: AppContext) -> None:
+    from app.demo.simulator import Scenario
+
+    window.services.set_demo_mode(True)
+    ctx.engine.min_sampling_s = 0
+    ctx.monitoring.scenarios.start(Scenario.LOW_DISK)
+    ctx.monitoring.tick()
     page = _assistant(window)
-    qtbot.mouseClick(page.suggestion_buttons[0], Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: len(page.fix_cards) == 1, timeout=2000)
-    evidence = page.column_widget.findChildren(EvidenceCard)[0]
-    assert {e.kind for e in evidence.evidence} == {EvidenceKind.OBSERVED, EvidenceKind.ASSUMPTION}
-    card: FixCard = page.fix_cards[0]
-    assert card.approve_button.isEnabled() and card.reject_button.isEnabled()
-
-    qtbot.mouseClick(card.approve_button, Qt.MouseButton.LeftButton)
-    assert card.decision is Decision.APPROVED
-    assert not card.approve_button.isEnabled() and not card.reject_button.isEnabled()
-    assert "nothing was executed" in card.status_label.text()
-    entry = ctx.audit.list_recent(1)[0]
-    assert entry.event_type == "fix.demo_decision"
-    assert entry.details == {"action_id": card.recommendation.action_id, "approved": True,
-                             "executed": False, "demo": True}
-    assert ctx.repos.fixes.list_recent() == []  # demo decisions never become history
-
-
-def test_demo_diagnosis_flow_reject(qtbot, window, ctx: AppContext) -> None:
-    ctx.update_preferences({"demo_mode": True})
-    page = _assistant(window)
-    page.send("disk is full")
-    qtbot.waitUntil(lambda: len(page.fix_cards) == 1, timeout=2000)
-    card = page.fix_cards[0]
-    assert card.recommendation.action_id == "clean_temp_files"
-    qtbot.mouseClick(card.reject_button, Qt.MouseButton.LeftButton)
-    qtbot.mouseClick(card.approve_button, Qt.MouseButton.LeftButton)  # disabled: ignored
-    assert card.decision is Decision.REJECTED
-    decisions = [e for e in ctx.audit.list_recent() if e.event_type == "fix.demo_decision"]
-    assert len(decisions) == 1 and decisions[0].details["approved"] is False
+    qtbot.mouseClick(page.suggestion_buttons[1], Qt.MouseButton.LeftButton)  # "running out of disk space"
+    card = _wait_diagnosis(qtbot, page)
+    assert card.diagnosis.is_simulated and card.diagnosis.issue_category is IssueCategory.LOW_DISK
+    assert page.fix_cards[0].recommendation.action_id == "clean_temp_files"
+    assert ctx.repos.sessions.recent_activity() == []  # simulated sessions are never stored
+    QApplication.processEvents()  # newly added widgets are shown on the next event-loop pass
+    assert any(b.isVisibleTo(page) for b in card.findChildren(DemoBadge))
 
 
 def test_thinking_indicator_blocks_double_send(qtbot, window, ctx: AppContext, monkeypatch) -> None:
-    from app.ui.pages.assistant_page import AssistantPage
+    import time as _time
 
-    monkeypatch.setattr(AssistantPage, "THINKING_DELAY_MS", 150)
-    ctx.update_preferences({"demo_mode": True})
+    original = ctx.engine.diagnose
+    monkeypatch.setattr(ctx.engine, "diagnose", lambda text, lang: (_time.sleep(0.3), original(text, lang))[1])
     page = _assistant(window)
     page.send("slow")
     assert page.busy and page.thinking is not None
     page.send("slow again")
     assert len([m for m in _messages(page) if m.sender is Sender.USER]) == 1
-    qtbot.waitUntil(lambda: not page.busy, timeout=2000)
+    _wait_diagnosis(qtbot, page)
     assert page.thinking is None
+
+
+@pytest.mark.parametrize(("lang", "script"), [("si", "[\u0D80-\u0DFF]"), ("ta", "[\u0B80-\u0BFF]")])
+def test_diagnosis_in_selected_language(qtbot, window, ctx: AppContext, fake_backend, lang, script) -> None:
+    import re
+
+    from app.config import Language
+
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.language_combo.setCurrentIndex(page.language_combo.findData(Language(lang)))
+    page.send("slow")
+    card = _wait_diagnosis(qtbot, page)
+    assert card.diagnosis.language == lang and card.diagnosis.issue_category is IssueCategory.HIGH_CPU
+    assert re.search(script, card.explanation_label.text())
+    assert re.search(script, page.fix_cards[0].recommendation.title) if page.fix_cards else True
 
 
 def test_mic_button_explains_unavailability(qtbot, window) -> None:
@@ -304,6 +374,7 @@ def test_language_selector_persists_and_localizes(qtbot, window, ctx: AppContext
 def test_new_conversation_clears(qtbot, window) -> None:
     page = _assistant(window)
     page.send("hello")
+    _wait_diagnosis(qtbot, page)
     assert _messages(page)
     qtbot.mouseClick(page.new_button, Qt.MouseButton.LeftButton)
     assert _messages(page) == []
@@ -566,3 +637,31 @@ def test_stylesheet_and_icons_resolve() -> None:
     assert "QPushButton" in build_stylesheet()
     for name in ICONS:
         assert not icon(name).isNull(), name
+
+
+def test_gemini_test_button(qtbot, window, ctx: AppContext, monkeypatch) -> None:
+    from app.ai.base import AIProviderError
+    from app.ui.pages.settings_page import SettingsPage
+
+    page = _settings(window)
+    assert not page.gemini_test_button.isEnabled()  # no key configured
+    calls = []
+
+    class Fake:
+        def __init__(self, ok: bool) -> None:
+            self.ok = ok
+
+        def ping(self) -> str:
+            calls.append(1)
+            if not self.ok:
+                raise AIProviderError("404 model not found")
+            return "gemini-test"
+
+    monkeypatch.setattr(SettingsPage, "gemini_provider_factory", staticmethod(lambda s: Fake(True)))
+    page.test_gemini()
+    qtbot.waitUntil(lambda: page.gemini_result.text == "Working", timeout=3000)
+    assert "gemini-test" in page.gemini_result_detail.text()
+    monkeypatch.setattr(SettingsPage, "gemini_provider_factory", staticmethod(lambda s: Fake(False)))
+    page.test_gemini()
+    qtbot.waitUntil(lambda: page.gemini_result.text == "Failed", timeout=3000)
+    assert "model not found" in page.gemini_result_detail.text() and len(calls) == 2

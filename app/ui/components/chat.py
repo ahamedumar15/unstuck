@@ -8,7 +8,7 @@ from enum import StrEnum
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from app.core.models import Evidence, EvidenceKind, FixRecommendation, RiskLevel
+from app.core.models import FixRecommendation, RiskLevel
 from app.ui.components.badges import DemoBadge, Pill
 from app.ui.components.common import button, icon_label, label
 from app.ui.components.responsive_grid import ResponsiveGrid
@@ -50,6 +50,7 @@ class MessageRow(QWidget):
             bubble_col.addLayout(badge_row)
         self.text_label = label(text, wrap=True)
         self.text_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.text_label.setVisible(bool(text))
         if sender is Sender.USER:
             # Wrapped labels collapse to a narrow column. Short messages stay on one line;
             # long ones wrap at a comfortable width.
@@ -77,40 +78,6 @@ class MessageRow(QWidget):
             row.addWidget(_avatar(), alignment=Qt.AlignmentFlag.AlignTop)
             row.addWidget(self.bubble, 1)
             row.addStretch(0)
-
-
-class EvidenceCard(QFrame):
-    """Lists evidence, visibly separating what was measured from what is assumed."""
-
-    def __init__(self, evidence: list[Evidence], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty("role", "cardInner")
-        self.evidence = evidence
-        col = QVBoxLayout(self)
-        col.setContentsMargins(14, 12, 14, 12)
-        col.setSpacing(10)
-        head = QHBoxLayout()
-        head.addWidget(icon_label("magnifier", PALETTE.accent, 15))
-        head.addWidget(label("Evidence", "cardTitle"))
-        head.addStretch(1)
-        col.addLayout(head)
-        for item in evidence:
-            observed = item.kind is EvidenceKind.OBSERVED
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            pill = Pill("Observed" if observed else "Assumption", PALETTE.ok if observed else PALETTE.violet)
-            pill.setToolTip(
-                "Measured on this device." if observed else "Inferred — not proven by a measurement."
-            )
-            pill.setFixedWidth(92)
-            pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            row.addWidget(pill, alignment=Qt.AlignmentFlag.AlignTop)
-            text_col = QVBoxLayout()
-            text_col.setSpacing(1)
-            text_col.addWidget(label(item.title, wrap=True))
-            text_col.addWidget(label(item.detail, "faint", wrap=True))
-            row.addLayout(text_col, 1)
-            col.addLayout(row)
 
 
 class Decision(StrEnum):

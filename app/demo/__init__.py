@@ -1,5 +1,5 @@
-"""Demo data and the scripted demo assistant.
+"""Demo mode: labelled sample history (data.py) and the scenario simulator (simulator.py).
 
-Everything produced here has ``is_demo=True`` and is shown with a DEMO badge. It is
-never written to the database and is only used when demo mode is switched on.
+Everything here is marked ``is_demo``/``is_simulated``, shown with a DEMO badge, and never
+written to the database. Demo diagnoses run the real engine on simulated measurements.
 """

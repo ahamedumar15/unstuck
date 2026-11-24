@@ -15,6 +15,7 @@ from app.monitoring.store import MonitorStore
 
 DEFAULT_WINDOW_S = 30.0
 TOP_N = 5
+HIGH_CPU_SAMPLE = 80.0
 
 
 def build_evidence(store: MonitorStore, window_s: float = DEFAULT_WINDOW_S) -> EvidenceSnapshot | None:
@@ -33,6 +34,7 @@ def build_evidence(store: MonitorStore, window_s: float = DEFAULT_WINDOW_S) -> E
         sample_count=len(cpu_points) or 1,
         cpu_percent_avg=round(sum(values) / len(values), 1),
         cpu_percent_max=round(max(values), 1),
+        cpu_high_fraction=round(sum(1 for v in values if v >= HIGH_CPU_SAMPLE) / len(values), 2),
         cpu=snapshot.cpu,
         memory=snapshot.memory,
         disks=snapshot.disks,

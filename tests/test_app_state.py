@@ -13,17 +13,14 @@ from app.core.logging_config import shutdown_logging
 from app.core.models import (
     CpuReading,
     DiskUsage,
-    EvidenceKind,
     HealthState,
     MemoryGrowth,
     MemoryReading,
     NetworkReport,
     NetworkState,
-    RiskLevel,
     SystemSnapshot,
 )
 from app.core.orchestrator import AppContext, bootstrap
-from app.demo.assistant import demo_diagnose
 from app.demo.data import demo_activity, demo_fix_history, demo_tickets, demo_weekly_summary
 
 # --- settings / preferences ----------------------------------------------------------
@@ -114,15 +111,6 @@ def test_sample_history_is_always_labelled() -> None:
     assert all(r.is_demo for r in demo_fix_history())
     assert all(t.is_demo for t in demo_tickets())
     assert demo_weekly_summary().is_demo
-
-
-@pytest.mark.parametrize("problem", ["laptop slow", "disk is full", "wifi keeps dropping"])
-def test_demo_diagnosis_separates_evidence_and_is_low_risk(problem: str) -> None:
-    diagnosis = demo_diagnose(problem)
-    kinds = {e.kind for e in diagnosis.evidence}
-    assert kinds == {EvidenceKind.OBSERVED, EvidenceKind.ASSUMPTION}
-    rec = diagnosis.recommendation
-    assert rec.risk is RiskLevel.LOW and rec.will_do and rec.will_not_do
 
 
 # --- assessment -------------------------------------------------------------------------

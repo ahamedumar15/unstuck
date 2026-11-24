@@ -8,6 +8,7 @@ diagnose → preview → approve → execute → verify → ticket workflow here
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,8 @@ from app.core.health import run_health_checks
 from app.core.logging_config import configure_logging
 from app.core.models import AuditActor, EvidenceSnapshot, HealthReport
 from app.database.db import Database
+from app.diagnosis.engine import DiagnosticEngine
+from app.diagnosis.schema import Diagnosis
 from app.monitoring.manager import MonitoringManager
 from app.database.repositories import (
     AuditLogRepository,
@@ -65,6 +68,39 @@ class AppContext:
     log_file: Path
     monitoring: MonitoringManager = field(default_factory=MonitoringManager)
     _monitoring_started: bool = field(default=False)
+    _engine: DiagnosticEngine | None = field(default=None)
+
+    @property
+    def engine(self) -> DiagnosticEngine:
+        """The diagnostic engine, reading evidence from the active monitor and current settings."""
+        if self._engine is None:
+            self._engine = DiagnosticEngine(lambda: self.monitoring.evidence(), lambda: self.settings)
+        return self._engine
+
+    def record_diagnosis(self, problem: str, diagnosis: Diagnosis, session_id: str | None = None,
+                         *, refined: bool = False) -> str | None:
+        """Persist a diagnosis (real data only: simulated demo sessions are never stored) and
+        audit it. Pass ``session_id`` and ``refined=True`` after AI refinement."""
+        self.audit.append(
+            "diagnosis.refined" if refined else "diagnosis.completed",
+            f"Diagnosis: {diagnosis.issue_category.value} ({diagnosis.severity.value}, "
+            f"confidence {diagnosis.confidence:.2f}, {diagnosis.source.value})",
+            actor=AuditActor.SYSTEM,
+            details={**diagnosis.summary_dict(), "simulated": diagnosis.is_simulated},
+            session_id=session_id,
+        )
+        if diagnosis.is_simulated:
+            return None
+        if session_id is None:
+            session_id = str(uuid.uuid4())
+            self.repos.sessions.create(session_id, problem, language=diagnosis.language)
+        record = {**diagnosis.summary_dict(), "explanation": diagnosis.explanation,
+                  "ruled_out": diagnosis.ruled_out, "limitations": diagnosis.limitations,
+                  "confidence_basis": diagnosis.confidence_basis, "ai_notes": diagnosis.ai_notes,
+                  "intents": [c.value for c in diagnosis.intents], "action_params": diagnosis.action_params,
+                  "sampling_duration_s": diagnosis.sampling_duration_s}
+        self.repos.sessions.save_diagnosis(session_id, record, [e.model_dump(mode="json") for e in diagnosis.evidence])
+        return session_id
 
     @property
     def audit(self) -> AuditLogRepository:

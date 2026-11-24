@@ -264,6 +264,7 @@ class EvidenceSnapshot(BaseModel):
     sample_count: int
     cpu_percent_avg: float
     cpu_percent_max: float
+    cpu_high_fraction: float = 0.0  # share of CPU samples ≥ 80 % (sustained vs. spike)
     cpu: CpuReading
     memory: MemoryReading
     disks: list[DiskUsage]
@@ -295,14 +296,6 @@ class MetricSeries(BaseModel):
 class EvidenceKind(StrEnum):
     OBSERVED = "observed"  # measured on this device
     ASSUMPTION = "assumption"  # inferred, not proven
-
-
-class Evidence(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    kind: EvidenceKind
-    title: str
-    detail: str
 
 
 class RiskLevel(StrEnum):

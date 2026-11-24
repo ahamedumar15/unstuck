@@ -10,9 +10,10 @@
 | `app/ui` | PySide6 window, six pages, reusable components, theme, icons | 1 |
 | `app/demo` | Labelled sample history, the scripted demo assistant, and the scenario simulator | 1–2 |
 | `app/monitoring` | Backends, collectors, store, background service, evidence snapshots ([MONITORING.md](MONITORING.md)) | 2 |
-| `app/diagnosis` | Rule engine; evidence vs. assumption separation | later |
-| `app/ai` | Optional Gemini / Ollama providers behind one interface | later |
-| `app/actions` | Allow-listed actions: registry, validator, preview, executor | later |
+| `app/diagnosis` | Intent, rules, documented confidence, engine ([DIAGNOSIS.md](DIAGNOSIS.md)) | 3 |
+| `app/i18n` | English / Sinhala / Tamil message catalog for diagnosis text | 3 |
+| `app/ai` | Gemini and Ollama providers, sanitized requests, strict output validation | 3 |
+| `app/actions` | Action registry and eligibility (3); validator, preview, executor (4) | 3–4 |
 | `app/verification` | Before/after measurement, honest verdicts | later |
 | `app/tickets` | Evidence-backed IT handoff tickets | later |
 | `app/metrics` | Productivity metrics computed only from recorded history | later |

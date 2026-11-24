@@ -1,1 +1,2 @@
-"""Allow-listed safe actions: registry, safety validator, preview and executor. No AI-generated commands. Implemented in a later phase."""
+"""Allow-listed safe actions. registry.py defines what may be recommended; execution,
+validation and previews are added in the actions phase. No AI-generated commands, ever."""

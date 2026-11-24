@@ -58,7 +58,7 @@ SCENARIOS: dict[Scenario, ScenarioInfo] = {
     Scenario.LOW_DISK: ScenarioInfo(
         "Low disk space", "Drive C: fills to about 99% (6 GB free)."),
     Scenario.NETWORK_INSTABILITY: ScenarioInfo(
-        "Network instability", "Connections are slow and about 40% of attempts fail."),
+        "Network instability", "Connections take ~420 ms and about 40% of attempts fail."),
 }
 
 LEAK_START_MB = 250.0
@@ -216,5 +216,5 @@ class SimulatedBackend:
         if self.controller.is_active(Scenario.NETWORK_INSTABILITY):
             if self._chance(0.4):
                 raise socket.timeout("simulated connection timeout")
-            return 260.0 + self._noise(120)
+            return 420.0 + self._noise(100)  # always above the 300 ms "degraded" threshold
         return 32.0 + self._noise(6)

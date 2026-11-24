@@ -160,6 +160,24 @@ class DiagnosticSessionRepository:
                 ((ended_at or utc_now()).isoformat(), status, diagnosis, session_id),
             )
 
+    def save_diagnosis(self, session_id: str, diagnosis: dict[str, Any], evidence: list[dict[str, Any]],
+                       *, status: str = "diagnosed") -> None:
+        """Store the structured diagnosis (must include a ``summary`` key) and its evidence."""
+        with self._db.connect() as conn:
+            conn.execute(
+                """UPDATE diagnostic_sessions
+                   SET ended_at = ?, status = ?, ai_provider = ?, diagnosis_json = ?, evidence_json = ?
+                   WHERE id = ?""",
+                (utc_now().isoformat(), status, diagnosis.get("source"),
+                 json.dumps(diagnosis, default=str, ensure_ascii=False),
+                 json.dumps(evidence, default=str, ensure_ascii=False), session_id),
+            )
+
+    def get_diagnosis(self, session_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute("SELECT diagnosis_json FROM diagnostic_sessions WHERE id = ?", (session_id,)).fetchone()
+        return json.loads(row["diagnosis_json"]) if row and row["diagnosis_json"] else None
+
     def recent_activity(self, limit: int = 5) -> list[ActivityItem]:
         with self._db.connect() as conn:
             rows = conn.execute(

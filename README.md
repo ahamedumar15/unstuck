@@ -10,10 +10,12 @@ measures whether things improved. If they didn't, it drafts an evidence-backed I
 Everything runs locally. AI is optional: a free Gemini key or a local Ollama/Gemma model
 can be added, and a rule-based engine always works offline.
 
-> **Status: Phase 2 (real monitoring).** Overview and Device Health show live CPU, memory,
-> disk, process and network data measured on this laptop, without freezing the UI. Demo mode
-> runs a labelled simulation with startable scenarios (growing memory, high CPU, low disk,
-> network instability). The diagnosis engine arrives in the next phase.
+> **Status: Phase 3 (diagnostic engine).** Describe a problem in English, Sinhala or Tamil
+> and Unstuck diagnoses it from real measurements with deterministic rules (fully offline).
+> It shows the evidence, what was ruled out, a computed confidence, and one eligible safe
+> action. Gemini (free tier) or a local Gemma model via Ollama can optionally rewrite the
+> explanation; their answers are validated and never change the facts. Running fixes
+> arrives in the next phase.
 
 ## Requirements
 
@@ -73,10 +75,11 @@ key can only be set in the environment or `.env`.
 ## Using the app
 
 - **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons.
-- **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line.
+- **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings.
 - **Demo mode** switches to a simulation marked **DEMO DATA**. Start and stop scenarios on Device Health. Nothing is executed or saved.
-- **Settings → Test connection** checks a local Ollama server.
+- **Settings → Test Gemini / Test connection** check your Gemini key and model, or a local Ollama server.
+- **Optional AI:** put `GEMINI_API_KEY` in `.env` (free key: https://aistudio.google.com/apikey), and/or install Ollama and run `ollama pull gemma3:1b` (or `gemma3:4b` with 8 GB+ RAM), then set `OLLAMA_ENABLED=true`.
 
 ## Privacy and safety
 
@@ -89,4 +92,4 @@ key can only be set in the environment or `.env`.
 ## Project layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layer map, startup sequence and
-migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.
+migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.

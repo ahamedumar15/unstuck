@@ -40,6 +40,12 @@ PROVIDER_OPTIONS: list[tuple[AIProvider, str]] = [
 NEVER_COLLECTED = ["Keystrokes", "Screenshots", "Browsing history", "Window titles", "Personal files"]
 
 
+def _gemini_provider(settings):  # noqa: ANN001, ANN202
+    from app.ai.gemini import GeminiProvider
+
+    return GeminiProvider(settings)
+
+
 def setting_row(title: str, description: str, control: QWidget) -> QWidget:
     row = QWidget()
     layout = QHBoxLayout(row)
@@ -144,9 +150,19 @@ class SettingsPage(Page):
         card.body.addWidget(setting_row("Model", "Any Gemini model your key can use.", self.gemini_model_edit))
         env_button = button("Open .env folder", variant="ghost", icon_name="folder")
         env_button.clicked.connect(lambda: self._open_folder(PROJECT_ROOT))
+        self.gemini_test_button = button("Test Gemini", variant="ghost", icon_name="lightning")
+        self.gemini_test_button.setToolTip("Sends one tiny request (no laptop data) to check the key and model.")
+        self.gemini_test_button.clicked.connect(self.test_gemini)
+        self.gemini_result = StatusBadge(HealthState.SKIPPED, text="Not tested")
+        self.gemini_result_detail = label("", "faint", wrap=True)
+        result_col = QVBoxLayout()
+        result_col.setSpacing(2)
+        result_col.addWidget(self.gemini_result)
+        result_col.addWidget(self.gemini_result_detail)
         row = QHBoxLayout()
-        row.addStretch(1)
+        row.addLayout(result_col, 1)
         row.addWidget(env_button)
+        row.addWidget(self.gemini_test_button)
         card.body.addLayout(row)
         card.body.addStretch(1)
         return card
@@ -319,8 +335,13 @@ class SettingsPage(Page):
         self.save_button.setEnabled(dirty)
         self.discard_button.setEnabled(dirty)
         self.gemini_model_edit.setEnabled(not self.offline_toggle.isChecked())
+        self.gemini_test_button.setEnabled(not self.offline_toggle.isChecked() and self._has_gemini_key())
         self.network_host_edit.setEnabled(self.network_toggle.isChecked())
         self.network_port_spin.setEnabled(self.network_toggle.isChecked())
+
+    def _has_gemini_key(self) -> bool:
+        key = self.services.ctx.settings.gemini_api_key
+        return key is not None and bool(key.get_secret_value())
 
     @staticmethod
     def _set_invalid(widget: QWidget, invalid: bool) -> None:
@@ -362,6 +383,34 @@ class SettingsPage(Page):
             lambda exc: self._show_ollama_result(HealthState.ERROR, "Test failed", str(exc)),
             receiver=self,
         )
+
+    def test_gemini(self) -> None:
+        from app.ai.base import AIProviderError
+
+        model = self.gemini_model_edit.text().strip()
+        try:
+            settings = self.services.ctx.settings.with_preferences({"gemini_model": model or "x"})
+            provider = self.gemini_provider_factory(settings)
+        except (ConfigError, AIProviderError) as exc:
+            self._show_gemini_result(HealthState.ERROR, "Not configured", str(exc))
+            return
+        self.gemini_test_button.setEnabled(False)
+        self.gemini_result.set_state(HealthState.SKIPPED, "Testing…")
+        self.gemini_result_detail.setText("")
+        run_in_background(
+            provider.ping,
+            lambda name: self._show_gemini_result(HealthState.OK, "Working", f"Model {name} answered."),
+            lambda exc: self._show_gemini_result(HealthState.ERROR, "Failed", str(exc)),
+            receiver=self,
+        )
+
+    # Swappable in tests (the real provider needs a key and network access).
+    gemini_provider_factory = staticmethod(lambda settings: _gemini_provider(settings))
+
+    def _show_gemini_result(self, state: HealthState, text: str, detail: str) -> None:
+        self.gemini_test_button.setEnabled(True)
+        self.gemini_result.set_state(state, text)
+        self.gemini_result_detail.setText(detail)
 
     def _ollama_done(self, result: HealthCheckResult) -> None:
         text = {HealthState.OK: "Connected", HealthState.WARNING: "Not ready"}.get(result.state, "Not connected")

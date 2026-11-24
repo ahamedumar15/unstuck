@@ -1,0 +1,297 @@
+"""The diagnostic pipeline.
+
+    user input → intent → evidence → rules → structured diagnosis → safe action   (diagnose)
+                                          ↘ optional AI explanation (validated)      (refine)
+
+``diagnose()`` is deterministic and works fully offline. ``refine()`` asks the configured AI
+providers (Gemini, then Ollama) to explain the findings in the user's language; any provider
+failure or invalid answer falls back to the rule-based diagnosis. Severity, confidence,
+evidence and eligible actions always come from the rules.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from collections.abc import Callable
+
+from app.actions.registry import ActionId, is_eligible, recommendation
+from app.ai.base import AIAssessment, AIProvider, AIProviderError, AIValidationError, validate_assessment
+from app.ai.context import build_request
+from app.config import AIProvider as ProviderChoice
+from app.config import Settings
+from app.core.models import CollectionError, EvidenceKind, EvidenceSnapshot, FixRecommendation
+from app.diagnosis.confidence import no_issue_confidence
+from app.diagnosis.intent import classify
+from app.diagnosis.rules import RuleContext, run_rules, system_disk
+from app.diagnosis.schema import (
+    PROBLEM_CATEGORIES,
+    SEVERITY_RANK,
+    Diagnosis,
+    DiagnosisSource,
+    EvidenceFact,
+    IssueCategory,
+    RuleFinding,
+    Severity,
+)
+from app.diagnosis.temp_scan import TempScanResult, scan_temp
+from app.i18n import t
+
+logger = logging.getLogger(__name__)
+
+MIN_SAMPLING_S = 10.0
+EVIDENCE_WAIT_S = 12.0
+SHORT_SAMPLING_S = 20.0
+INTENT_WEIGHT = 1.0
+SIMULATED_TEMP = TempScanResult(reclaimable_bytes=int(9.2 * 1024**3), files=4210, older_than_days=1,
+                                complete=True, simulated=True)
+
+EvidenceProvider = Callable[[], EvidenceSnapshot | None]
+ProvidersFactory = Callable[[Settings], list[AIProvider]]
+
+
+def default_providers(settings: Settings) -> list[AIProvider]:
+    """Providers to try, in order, according to the user's choice and availability."""
+    from app.ai.gemini import GeminiProvider
+    from app.ai.ollama import OllamaProvider
+
+    choice = settings.ai_provider
+    providers: list[AIProvider] = []
+    if choice in (ProviderChoice.AUTO, ProviderChoice.GEMINI) and settings.gemini_available:
+        providers.append(GeminiProvider(settings))
+    if choice in (ProviderChoice.AUTO, ProviderChoice.OLLAMA) and settings.ollama_available:
+        providers.append(OllamaProvider(settings))
+    return providers
+
+
+class DiagnosticEngine:
+    def __init__(
+        self,
+        evidence: EvidenceProvider,
+        settings: Callable[[], Settings],
+        *,
+        temp_scanner: Callable[[], TempScanResult | None] = scan_temp,
+        providers: ProvidersFactory = default_providers,
+        own_pids: frozenset[int] = frozenset({os.getpid()}),
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._evidence = evidence
+        self._settings = settings
+        self._temp_scanner = temp_scanner
+        self._providers = providers
+        self._own_pids = own_pids
+        self._sleep = sleep
+        self._clock = clock
+        self.min_sampling_s = MIN_SAMPLING_S
+        self.evidence_wait_s = EVIDENCE_WAIT_S
+
+    def ai_provider_names(self) -> list[str]:
+        """Names of the AI providers ``refine`` would try (empty → rules only)."""
+        try:
+            return [p.name for p in self._providers(self._settings())]
+        except AIProviderError:
+            return []
+
+    # ------------------------------------------------------------------ evidence
+    def collect_evidence(self, min_sampling_s: float = MIN_SAMPLING_S,
+                         wait_s: float = EVIDENCE_WAIT_S) -> EvidenceSnapshot | None:
+        """Wait (on the calling worker thread) until at least ``min_sampling_s`` of data exists."""
+        deadline = self._clock() + wait_s
+        ev = self._evidence()
+        while ev is not None and ev.sampling_duration_s < min_sampling_s and self._clock() < deadline:
+            self._sleep(0.5)
+            ev = self._evidence()
+        return ev
+
+    # ------------------------------------------------------------------ rules
+    def diagnose(self, problem: str, lang: str = "en") -> Diagnosis:
+        intents = classify(problem)
+        ev = self.collect_evidence(self.min_sampling_s, self.evidence_wait_s)
+        if ev is None:
+            return Diagnosis(
+                issue_category=IssueCategory.INSUFFICIENT_DATA, severity=Severity.NONE,
+                likely_contributing_factor=t("factor.insufficient", lang), confidence=0.0,
+                explanation=t("explain.insufficient", lang), limitations=[t("lim.no_monitoring", lang)],
+                language=lang, intents=intents.categories,
+            )
+
+        def temp() -> TempScanResult | None:
+            if ev.is_simulated:
+                return SIMULATED_TEMP  # never mix this laptop's temp folder into a simulation
+            try:
+                return self._temp_scanner()
+            except OSError:
+                return None
+
+        ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, own_pids=self._own_pids)
+        findings = run_rules(ev, ctx)
+        return self._compose(findings, ev, intents.categories, intents.explicit, lang)
+
+    def _compose(self, findings: list[RuleFinding], ev: EvidenceSnapshot, intents: list[IssueCategory],
+                 explicit: set[IssueCategory], lang: str) -> Diagnosis:
+        triggered = [f for f in findings if f.triggered]
+        limitations = _common_limitations(ev, lang)
+        for f in findings:
+            limitations.extend(f.limitations)
+        for category in explicit:
+            if category in PROBLEM_CATEGORIES and not any(f.category is category for f in triggered):
+                limitations.append(t("lim.intent_mismatch", lang, topic=t(f"topic.{category.value}", lang)))
+
+        if not triggered:
+            confidence, basis = no_issue_confidence(sampling_s=ev.sampling_duration_s,
+                                                    data_problems=len(ev.errors) + (ev.restricted_process_count > 0))
+            limitations.append(t("lim.intermittent", lang))
+            return Diagnosis(
+                issue_category=IssueCategory.NO_ISSUE_DETECTED, severity=Severity.NONE,
+                likely_contributing_factor=t("factor.none", lang), confidence=confidence, confidence_basis=basis,
+                evidence=[_all_normal_fact(ev, lang)] + [e for f in findings for e in f.evidence],
+                ruled_out=_dedupe([r for f in findings for r in f.ruled_out]),
+                recommended_action_id=None, explanation=t("explain.no_issue", lang),
+                limitations=_dedupe(limitations), language=lang, intents=intents, findings=findings,
+                evidence_taken_at=ev.taken_at, sampling_duration_s=ev.sampling_duration_s,
+                is_simulated=ev.is_simulated,
+            )
+
+        # Primary finding: severity rank + confidence, plus one severity level when it matches
+        # what the user described (their words decide between comparable findings).
+        primary = max(triggered, key=lambda f: (
+            SEVERITY_RANK[f.severity] + f.confidence + (INTENT_WEIGHT if f.category in intents else 0.0)))
+        action_id, params = primary.recommended_action_id, dict(primary.action_params)
+        if not is_eligible(action_id, primary.category, params):
+            action_id, params = ActionId.CREATE_IT_TICKET.value, {}
+        explanation = _explanation(primary, lang, action_id, params)
+        ruled_out = list(primary.ruled_out) + [r for f in findings if not f.triggered for r in f.ruled_out]
+        evidence = list(primary.evidence) + [e for f in triggered if f is not primary for e in f.evidence]
+        return Diagnosis(
+            issue_category=primary.category, severity=primary.severity,
+            likely_contributing_factor=primary.contributing_factor or t("factor.none", lang),
+            confidence=primary.confidence, confidence_basis=primary.confidence_basis,
+            evidence=evidence, ruled_out=_dedupe(ruled_out), recommended_action_id=action_id,
+            action_params=params, explanation=explanation, limitations=_dedupe(limitations), language=lang,
+            intents=intents, findings=findings, evidence_taken_at=ev.taken_at,
+            sampling_duration_s=ev.sampling_duration_s, is_simulated=ev.is_simulated,
+        )
+
+    # ------------------------------------------------------------------ AI
+    def refine(self, diagnosis: Diagnosis, problem: str) -> Diagnosis:
+        """Ask AI providers to explain the findings. Falls back to ``diagnosis`` on any failure."""
+        if diagnosis.issue_category is IssueCategory.INSUFFICIENT_DATA:
+            return diagnosis
+        settings = self._settings()
+        try:
+            providers = self._providers(settings)
+        except AIProviderError as exc:
+            providers = []
+            logger.info("AI providers unavailable", extra={"context": {"reason": str(exc)}})
+        if not providers:
+            return diagnosis
+        notes: list[str] = []
+        for provider in providers:
+            request = build_request(diagnosis, problem,
+                                    anonymize_processes=provider.is_cloud and not settings.share_process_names_with_cloud_ai)
+            started = self._clock()
+            try:
+                assessment = validate_assessment(provider.assess(request), request)
+            except (AIProviderError, AIValidationError) as exc:
+                kind = "rejected" if isinstance(exc, AIValidationError) else "failed"
+                notes.append(f"{provider.name} {kind}: {exc}")
+                logger.warning("AI provider %s", kind, extra={"context": {"provider": provider.name,
+                                                                         "reason": str(exc)[:300]}})
+                continue
+            logger.info("AI explanation accepted", extra={"context": {
+                "provider": provider.name, "seconds": round(self._clock() - started, 1)}})
+            return _merge(diagnosis, assessment, provider.name, notes)
+        # Every provider failed or was rejected: keep the rule-based diagnosis and say why.
+        return diagnosis.model_copy(update={
+            "ai_notes": diagnosis.ai_notes + notes,
+            "limitations": diagnosis.limitations + [
+                t("lim.ai_unavailable", diagnosis.language, reason=_short_reason(notes))],
+        })
+
+
+def fix_for(diagnosis: Diagnosis) -> FixRecommendation | None:
+    """Localized preview of the diagnosis' recommended registry action (if any)."""
+    if not diagnosis.recommended_action_id:
+        return None
+    if not is_eligible(diagnosis.recommended_action_id, diagnosis.issue_category, diagnosis.action_params):
+        return None
+    return recommendation(diagnosis.recommended_action_id, diagnosis.action_params, diagnosis.language)
+
+
+# ---- helpers --------------------------------------------------------------------------------------
+def _dedupe(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
+
+
+def _common_limitations(ev: EvidenceSnapshot, lang: str) -> list[str]:
+    out = []
+    if ev.is_simulated:
+        out.append(t("lim.simulated", lang))
+    if ev.sampling_duration_s < SHORT_SAMPLING_S:
+        out.append(t("lim.short_sampling", lang, seconds=round(ev.sampling_duration_s)))
+    if ev.restricted_process_count:
+        out.append(t("lim.restricted", lang, count=ev.restricted_process_count))
+    if ev.errors:
+        out.append(t("lim.collection_errors", lang, sources=", ".join(_error_sources(ev.errors))))
+    return out
+
+
+def _error_sources(errors: list[CollectionError]) -> list[str]:
+    return list(dict.fromkeys(e.source for e in errors))
+
+
+def _all_normal_fact(ev: EvidenceSnapshot, lang: str) -> EvidenceFact:
+    disk = system_disk(ev)
+    net = ev.network.state.value.replace("_", " ") if ev.network else "not checked"
+    params = {"cpu": round(ev.cpu_percent_avg), "mem": round(ev.memory.percent),
+              "mount": disk.mount if disk else "—", "disk": round(disk.percent) if disk else 0, "net": net}
+    return EvidenceFact(id="GEN1", kind=EvidenceKind.OBSERVED, key="ev.all_normal", params=params,
+                        text=t("ev.all_normal", lang, **params))
+
+
+def _explanation(primary: RuleFinding, lang: str, action_id: str | None, params: dict) -> str:
+    text = t("explain.problem", lang, sev=t(f"sev.{primary.severity.value}", lang),
+             topic=t(f"topic.{primary.category.value}", lang), factor=primary.contributing_factor or "")
+    return text + " " + _action_sentence(lang, action_id, params)
+
+
+def _action_sentence(lang: str, action_id: str | None, params: dict) -> str:
+    if not action_id or action_id == ActionId.CREATE_IT_TICKET.value:
+        return t("explain.suggest_ticket", lang)
+    return t("explain.suggest_action", lang, action=t(f"action.{action_id}.title", lang, **params))
+
+
+def _short_reason(notes: list[str]) -> str:
+    return "; ".join(n.split(":")[0] for n in notes)
+
+
+def _merge(diagnosis: Diagnosis, ai: AIAssessment, provider: str, notes: list[str]) -> Diagnosis:
+    """Combine a validated AI explanation with rule-derived facts."""
+    finding = next((f for f in diagnosis.findings if f.category is ai.issue_category and f.triggered), None)
+    if finding is None:  # validated "no issue detected"
+        severity, confidence, basis = diagnosis.severity, diagnosis.confidence, diagnosis.confidence_basis
+        evidence, params = diagnosis.evidence, {}
+    else:
+        severity, confidence, basis = finding.severity, finding.confidence, finding.confidence_basis
+        cited = set(ai.supporting_evidence_ids)
+        evidence = sorted(finding.evidence, key=lambda e: e.id not in cited) + [
+            e for e in diagnosis.evidence if e.id not in {x.id for x in finding.evidence}]
+        params = dict(finding.action_params)
+    action = ai.recommended_action_id.strip() or None
+    if action and action != (finding.recommended_action_id if finding else None):
+        params = {}  # only the ticket action can differ from the rule's choice; it takes no params
+    explanation = ai.explanation_localized.strip() + " " + _action_sentence(diagnosis.language, action, params)
+    source = DiagnosisSource.GEMINI if provider == "gemini" else DiagnosisSource.OLLAMA
+    return diagnosis.model_copy(update={
+        "issue_category": ai.issue_category, "severity": severity, "confidence": confidence,
+        "confidence_basis": basis, "evidence": evidence,
+        "likely_contributing_factor": ai.likely_contributing_factor_localized.strip(),
+        "explanation": explanation, "recommended_action_id": action, "action_params": params,
+        "ruled_out": _dedupe(diagnosis.ruled_out + [r.strip() for r in ai.ruled_out_localized if r.strip()]),
+        "limitations": _dedupe(diagnosis.limitations + [x.strip() for x in ai.limitations_localized if x.strip()]),
+        "source": source,
+        "ai_notes": diagnosis.ai_notes + notes + [
+            f"Explanation written by {provider}; severity, confidence, evidence and actions come from Unstuck's rules."],
+    })

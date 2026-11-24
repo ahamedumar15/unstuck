@@ -51,7 +51,19 @@ class Spacing:
 
 SPACING = Spacing()
 
-FONT_FAMILY = '"Segoe UI Variable Text", "Segoe UI", "Nirmala UI", "Inter", sans-serif'
+FONT_FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Nirmala UI", "Inter"]
+FONT_FAMILY = ", ".join(f'"{f}"' for f in FONT_FAMILIES) + ", sans-serif"
+
+
+def application_font():  # noqa: ANN201
+    """App-wide font with an explicit fallback chain: Segoe UI for Latin, Nirmala UI for
+    Sinhala and Tamil (stylesheet family lists alone don't drive glyph fallback)."""
+    from PySide6.QtGui import QFont
+
+    font = QFont()
+    font.setFamilies(FONT_FAMILIES)
+    font.setPointSize(10)
+    return font
 
 STATE_COLORS: dict[HealthState, str] = {
     HealthState.OK: PALETTE.ok,
@@ -90,7 +102,6 @@ def build_stylesheet(p: Palette = PALETTE) -> str:
     QWidget {{
         background: transparent;
         color: {p.text};
-        font-family: {FONT_FAMILY};
         font-size: 10pt;
     }}
     QMainWindow, QWidget#AppRoot, QStackedWidget#Pages, QWidget#PageBody, QScrollArea > QWidget > QWidget {{
