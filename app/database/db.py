@@ -103,10 +103,31 @@ MIGRATIONS: tuple[Migration, ...] = (
         );
         """,
     ),
+    Migration(
+        version=2,
+        description="user preferences and fix titles",
+        sql="""
+        -- Non-secret user preferences set from the Settings page. Never stores API keys.
+        CREATE TABLE user_preferences (
+            key         TEXT PRIMARY KEY,
+            value_json  TEXT NOT NULL,
+            updated_at  TEXT NOT NULL
+        );
+
+        ALTER TABLE fix_history ADD COLUMN action_title TEXT;
+        """,
+    ),
 )
 
 EXPECTED_TABLES = frozenset(
-    {"audit_logs", "fix_history", "diagnostic_sessions", "tickets", "weekly_metrics"}
+    {
+        "audit_logs",
+        "fix_history",
+        "diagnostic_sessions",
+        "tickets",
+        "weekly_metrics",
+        "user_preferences",
+    }
 )
 
 

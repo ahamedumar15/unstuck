@@ -1,0 +1,344 @@
+"""Settings: AI providers, language, privacy, demo mode and system readiness.
+
+Changes are validated and saved to the local database (non-secret values only). The Gemini
+API key is never entered or stored here — it is read from the environment / .env file.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QSizePolicy, QVBoxLayout, QWidget
+
+from app import __version__
+from app.config import PROJECT_ROOT, AIProvider, Language
+from app.core.errors import ConfigError
+from app.core.health import check_ollama
+from app.core.models import HealthCheckResult, HealthState
+from app.ui.components.badges import Pill, StatusBadge
+from app.ui.components.banner import Banner
+from app.ui.components.card import Card
+from app.ui.components.common import button, clear_layout, divider, icon_label, label, repolish
+from app.ui.components.health_panel import HealthPanel
+from app.ui.components.page import Page
+from app.ui.components.responsive_grid import ResponsiveGrid
+from app.ui.components.toggle import ToggleSwitch
+from app.ui.pages.assistant_page import LANGUAGE_OPTIONS
+from app.ui.services import UiServices
+from app.ui.styles.theme import PALETTE
+from app.ui.workers import run_in_background
+
+PROVIDER_OPTIONS: list[tuple[AIProvider, str]] = [
+    (AIProvider.AUTO, "Automatic (best available)"),
+    (AIProvider.GEMINI, "Google Gemini (cloud, free tier)"),
+    (AIProvider.OLLAMA, "Ollama / Gemma (local)"),
+    (AIProvider.RULES, "Offline rules only"),
+]
+
+NEVER_COLLECTED = ["Keystrokes", "Screenshots", "Browsing history", "Window titles", "Personal files"]
+
+
+def setting_row(title: str, description: str, control: QWidget) -> QWidget:
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 4, 0, 4)
+    layout.setSpacing(16)
+    text = QVBoxLayout()
+    text.setSpacing(2)
+    text.addWidget(label(title))
+    if description:
+        text.addWidget(label(description, "faint", wrap=True))
+    layout.addLayout(text, 1)
+    layout.addWidget(control)
+    return row
+
+
+def _combo(options: list[tuple[Any, str]], width: int = 210) -> QComboBox:
+    combo = QComboBox()
+    for value, text in options:
+        combo.addItem(text, value)
+    combo.setMinimumWidth(width)
+    return combo
+
+
+def _line_edit(width: int = 210) -> QLineEdit:
+    edit = QLineEdit()
+    edit.setMinimumWidth(width)
+    return edit
+
+
+class SettingsPage(Page):
+    def __init__(self, services: UiServices) -> None:
+        super().__init__("Settings", "Choose how Unstuck thinks, talks and handles your data.")
+        self.services = services
+
+        self.discard_button = button("Discard", variant="ghost")
+        self.save_button = button("Save changes", icon_name="approve")
+        self.discard_button.clicked.connect(self.refresh)
+        self.save_button.clicked.connect(self.save)
+        self.header_actions.addWidget(self.discard_button)
+        self.header_actions.addWidget(self.save_button)
+
+        self.error_slot = QVBoxLayout()
+        self.body.addLayout(self.error_slot)
+
+        grid = ResponsiveGrid(min_column_width=460, max_columns=2)
+        grid.add(self._build_ai_card())
+        grid.add(self._build_gemini_card())
+        grid.add(self._build_ollama_card())
+        grid.add(self._build_language_card())
+        grid.add(self._build_privacy_card())
+        grid.add(self._build_demo_card())
+        self.body.addWidget(grid)
+
+        readiness = Card("System readiness", icon_name="shield")
+        self.health_panel = HealthPanel(services.ctx.health_check)
+        readiness.body.addWidget(self.health_panel)
+        self.body.addWidget(readiness)
+        self.body.addWidget(self._build_about_card())
+        self.body.addStretch(1)
+
+        for signal in (
+            self.provider_combo.currentIndexChanged,
+            self.gemini_model_edit.textChanged,
+            self.ollama_url_edit.textChanged,
+            self.ollama_model_edit.textChanged,
+            self.language_combo.currentIndexChanged,
+        ):
+            signal.connect(self._update_dirty)
+        for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle):
+            toggle.toggled.connect(self._update_dirty)
+        self._health_started = False
+
+    # ------------------------------------------------------------------ cards
+    def _build_ai_card(self) -> Card:
+        card = Card("AI provider", icon_name="robot")
+        self.provider_combo = _combo(PROVIDER_OPTIONS)
+        self.provider_combo.setAccessibleName("AI provider")
+        card.body.addWidget(setting_row("Provider", "Which engine explains problems. Rules always work offline.",
+                                        self.provider_combo))
+        self.offline_toggle = ToggleSwitch()
+        self.offline_toggle.setAccessibleName("Offline mode")
+        card.body.addWidget(setting_row("Offline mode", "Never contact any AI service, even if configured.",
+                                        self.offline_toggle))
+        card.body.addStretch(1)
+        return card
+
+    def _build_gemini_card(self) -> Card:
+        card = Card("Google Gemini", icon_name="cloud")
+        self.gemini_key_badge = StatusBadge(HealthState.SKIPPED)
+        card.body.addWidget(setting_row(
+            "API key",
+            "Read from GEMINI_API_KEY in your .env file. Unstuck never stores keys in its database.",
+            self.gemini_key_badge,
+        ))
+        self.gemini_model_edit = _line_edit()
+        self.gemini_model_edit.setAccessibleName("Gemini model")
+        self.gemini_model_edit.setPlaceholderText("gemini-2.5-flash")
+        card.body.addWidget(setting_row("Model", "Any Gemini model your key can use.", self.gemini_model_edit))
+        env_button = button("Open .env folder", variant="ghost", icon_name="folder")
+        env_button.clicked.connect(lambda: self._open_folder(PROJECT_ROOT))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(env_button)
+        card.body.addLayout(row)
+        card.body.addStretch(1)
+        return card
+
+    def _build_ollama_card(self) -> Card:
+        card = Card("Ollama (local)", icon_name="laptop")
+        self.ollama_toggle = ToggleSwitch()
+        self.ollama_toggle.setAccessibleName("Use Ollama")
+        card.body.addWidget(setting_row("Use Ollama", "Run Gemma locally — nothing leaves this laptop.",
+                                        self.ollama_toggle))
+        self.ollama_url_edit = _line_edit()
+        self.ollama_url_edit.setAccessibleName("Ollama URL")
+        card.body.addWidget(setting_row("Server URL", "", self.ollama_url_edit))
+        self.ollama_model_edit = _line_edit()
+        self.ollama_model_edit.setAccessibleName("Ollama model")
+        card.body.addWidget(setting_row("Model", "", self.ollama_model_edit))
+        test_row = QHBoxLayout()
+        self.ollama_result = StatusBadge(HealthState.SKIPPED, text="Not tested")
+        self.ollama_result_detail = label("", "faint", wrap=True)
+        test_col = QVBoxLayout()
+        test_col.setSpacing(2)
+        test_col.addWidget(self.ollama_result)
+        test_col.addWidget(self.ollama_result_detail)
+        test_row.addLayout(test_col, 1)
+        self.ollama_test_button = button("Test connection", variant="ghost", icon_name="lightning")
+        self.ollama_test_button.clicked.connect(self.test_ollama)
+        test_row.addWidget(self.ollama_test_button)
+        card.body.addLayout(test_row)
+        card.body.addStretch(1)
+        return card
+
+    def _build_language_card(self) -> Card:
+        card = Card("Language", icon_name="translate")
+        self.language_combo = _combo(LANGUAGE_OPTIONS)
+        self.language_combo.setAccessibleName("Default language")
+        card.body.addWidget(setting_row("Default language", "Used by the assistant and voice features.",
+                                        self.language_combo))
+        card.body.addStretch(1)
+        return card
+
+    def _build_privacy_card(self) -> Card:
+        card = Card("Privacy", icon_name="lock")
+        card.body.addWidget(label("NEVER COLLECTED", "section"))
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
+        for item in NEVER_COLLECTED:
+            chips.addWidget(Pill(item, PALETTE.ok))
+        chips.addStretch(1)
+        card.body.addLayout(chips)
+        card.body.addWidget(divider())
+        self.share_toggle = ToggleSwitch()
+        self.share_toggle.setAccessibleName("Share process names with cloud AI")
+        card.body.addWidget(setting_row(
+            "Share process names with cloud AI",
+            "Process names can reveal what you work on. Local providers never send data off this laptop.",
+            self.share_toggle,
+        ))
+        card.body.addStretch(1)
+        return card
+
+    def _build_demo_card(self) -> Card:
+        card = Card("Demo mode", icon_name="flask")
+        self.demo_toggle = ToggleSwitch()
+        self.demo_toggle.setAccessibleName("Demo mode")
+        card.body.addWidget(setting_row(
+            "Show sample data",
+            "Fills pages with clearly labelled DEMO DATA for presentations. Nothing is executed or saved.",
+            self.demo_toggle,
+        ))
+        card.body.addStretch(1)
+        return card
+
+    def _build_about_card(self) -> Card:
+        card = Card("About", icon_name="info")
+        row = QHBoxLayout()
+        row.addWidget(icon_label("sparkle", PALETTE.violet, 16))
+        row.addWidget(label(f"Unstuck {__version__}"))
+        # A long path has no wrap points; let it clip (full path in the tooltip) rather than
+        # forcing the whole page wider than the window.
+        path_label = label(f"·  Logs: {self.services.ctx.log_file}", "faint")
+        path_label.setToolTip(str(self.services.ctx.log_file))
+        path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row.addWidget(path_label, 1)
+        logs_button = button("Open logs folder", variant="ghost", icon_name="folder")
+        logs_button.clicked.connect(lambda: self._open_folder(self.services.ctx.log_file.parent))
+        row.addWidget(logs_button)
+        card.body.addLayout(row)
+        return card
+
+    # ------------------------------------------------------------------ form <-> settings
+    def form_values(self) -> dict[str, Any]:
+        return {
+            # Qt stores enum item data as plain strings; convert back.
+            "ai_provider": AIProvider(self.provider_combo.currentData()),
+            "offline_mode": self.offline_toggle.isChecked(),
+            "gemini_model": self.gemini_model_edit.text().strip(),
+            "ollama_enabled": self.ollama_toggle.isChecked(),
+            "ollama_url": self.ollama_url_edit.text().strip(),
+            "ollama_model": self.ollama_model_edit.text().strip(),
+            "language": Language(self.language_combo.currentData()),
+            "share_process_names_with_cloud_ai": self.share_toggle.isChecked(),
+            "demo_mode": self.demo_toggle.isChecked(),
+        }
+
+    def changes(self) -> dict[str, Any]:
+        current = self.services.ctx.settings
+        return {k: v for k, v in self.form_values().items() if getattr(current, k) != v}
+
+    def refresh(self) -> None:
+        s = self.services.ctx.settings
+        widgets = (self.provider_combo, self.gemini_model_edit, self.ollama_url_edit, self.ollama_model_edit,
+                   self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
+                   self.demo_toggle)
+        for w in widgets:
+            w.blockSignals(True)
+        self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
+        self.offline_toggle.setChecked(s.offline_mode)
+        self.gemini_model_edit.setText(s.gemini_model)
+        self.ollama_toggle.setChecked(s.ollama_enabled)
+        self.ollama_url_edit.setText(s.ollama_url)
+        self.ollama_model_edit.setText(s.ollama_model)
+        self.language_combo.setCurrentIndex(self.language_combo.findData(s.language))
+        self.share_toggle.setChecked(s.share_process_names_with_cloud_ai)
+        self.demo_toggle.setChecked(s.demo_mode)
+        for w in widgets:
+            w.blockSignals(False)
+
+        has_key = s.gemini_api_key is not None and bool(s.gemini_api_key.get_secret_value())
+        if has_key:
+            self.gemini_key_badge.set_state(HealthState.OK, "Configured")
+        else:
+            self.gemini_key_badge.set_state(HealthState.SKIPPED, "Not set")
+        clear_layout(self.error_slot)
+        self._set_invalid(self.ollama_url_edit, False)
+        self._update_dirty()
+        if not self._health_started:
+            self._health_started = True
+            self.health_panel.refresh()
+
+    def _update_dirty(self) -> None:
+        dirty = bool(self.changes())
+        self.save_button.setEnabled(dirty)
+        self.discard_button.setEnabled(dirty)
+        self.gemini_model_edit.setEnabled(not self.offline_toggle.isChecked())
+
+    @staticmethod
+    def _set_invalid(widget: QWidget, invalid: bool) -> None:
+        widget.setProperty("invalid", invalid)
+        repolish(widget)
+
+    def save(self) -> None:
+        changes = self.changes()
+        if not changes:
+            return
+        clear_layout(self.error_slot)
+        try:
+            self.services.ctx.update_preferences(changes)
+        except ConfigError as exc:
+            self._set_invalid(self.ollama_url_edit, "ollama_url" in str(exc))
+            self.error_slot.addWidget(Banner("error", f"Not saved — {exc}"))
+            return
+        self.services.notify("Settings saved.")
+        # update_preferences publishes SETTINGS_CHANGED; the window refreshes every page.
+
+    # ------------------------------------------------------------------ actions
+    def test_ollama(self) -> None:
+        try:
+            probe_settings = self.services.ctx.settings.with_preferences(
+                {"ollama_enabled": True, "offline_mode": False,
+                 "ollama_url": self.ollama_url_edit.text().strip(),
+                 "ollama_model": self.ollama_model_edit.text().strip()}
+            )
+        except ConfigError as exc:
+            self._show_ollama_result(HealthState.ERROR, "Invalid settings", str(exc))
+            return
+        self.ollama_test_button.setEnabled(False)
+        self.ollama_result.set_state(HealthState.SKIPPED, "Testing…")
+        self.ollama_result_detail.setText("")
+        run_in_background(
+            lambda: check_ollama(probe_settings),
+            self._ollama_done,
+            lambda exc: self._show_ollama_result(HealthState.ERROR, "Test failed", str(exc)),
+            receiver=self,
+        )
+
+    def _ollama_done(self, result: HealthCheckResult) -> None:
+        text = {HealthState.OK: "Connected", HealthState.WARNING: "Not ready"}.get(result.state, "Not connected")
+        self._show_ollama_result(result.state, text, result.detail)
+
+    def _show_ollama_result(self, state: HealthState, text: str, detail: str) -> None:
+        self.ollama_test_button.setEnabled(True)
+        self.ollama_result.set_state(state, text)
+        self.ollama_result_detail.setText(detail)
+
+    def _open_folder(self, path) -> None:  # noqa: ANN001
+        path.mkdir(parents=True, exist_ok=True)
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.services.notify(f"Couldn't open {path}")
+

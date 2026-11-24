@@ -42,9 +42,34 @@ def default_data_dir() -> Path:
     return PROJECT_ROOT / "data"
 
 
+class AIProvider(StrEnum):
+    AUTO = "auto"  # best available: Gemini → Ollama → rules
+    GEMINI = "gemini"
+    OLLAMA = "ollama"
+    RULES = "rules"  # offline rule engine only
+
+
+# Non-secret settings the user may change from the Settings page. Saved preferences
+# override environment/.env values. Secrets (the API key) are never editable here.
+USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
+    {
+        "ai_provider",
+        "gemini_model",
+        "ollama_enabled",
+        "ollama_url",
+        "ollama_model",
+        "language",
+        "demo_mode",
+        "offline_mode",
+        "share_process_names_with_cloud_ai",
+    }
+)
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    ai_provider: AIProvider = AIProvider.AUTO
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
 
@@ -60,6 +85,23 @@ class Settings(BaseModel):
     language: Language = Language.ENGLISH
     demo_mode: bool = False
     offline_mode: bool = False
+
+    # Privacy: process names can reveal what someone is working on. Off by default for
+    # cloud AI; local providers (Ollama, rules) never send data off the machine.
+    share_process_names_with_cloud_ai: bool = False
+
+    def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
+        """Return validated settings with user preferences applied.
+
+        Unknown or non-editable keys are ignored. Raises ConfigError on invalid values.
+        """
+        updates = {k: v for k, v in preferences.items() if k in USER_EDITABLE_FIELDS}
+        if not updates:
+            return self
+        try:
+            return Settings.model_validate({**self.model_dump(), **updates})
+        except ValidationError as exc:
+            raise ConfigError(f"Invalid preference: {_format_errors(exc)}") from exc
 
     @field_validator("log_level")
     @classmethod
@@ -98,6 +140,10 @@ class Settings(BaseModel):
         if self.gemini_api_key and self.gemini_api_key.get_secret_value():
             return [self.gemini_api_key.get_secret_value()]
         return []
+
+
+def _format_errors(exc: ValidationError) -> str:
+    return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
 
 
 def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
@@ -140,6 +186,7 @@ def load_settings(
     try:
         language_raw = (get("UNSTUCK_LANGUAGE") or "en").lower()
         return Settings(
+            ai_provider=AIProvider((get("UNSTUCK_AI_PROVIDER") or "auto").lower()),
             gemini_api_key=SecretStr(api_key) if api_key else None,
             gemini_model=get("GEMINI_MODEL") or "gemini-2.5-flash",
             ollama_enabled=_parse_bool("OLLAMA_ENABLED", get("OLLAMA_ENABLED"), False),
@@ -152,13 +199,21 @@ def load_settings(
             language=Language(language_raw),
             demo_mode=_parse_bool("UNSTUCK_DEMO_MODE", get("UNSTUCK_DEMO_MODE"), False),
             offline_mode=_parse_bool("UNSTUCK_OFFLINE_MODE", get("UNSTUCK_OFFLINE_MODE"), False),
+            share_process_names_with_cloud_ai=_parse_bool(
+                "UNSTUCK_SHARE_PROCESS_NAMES", get("UNSTUCK_SHARE_PROCESS_NAMES"), False
+            ),
         )
-    except ValueError as exc:  # includes pydantic ValidationError and bad Language
-        if isinstance(exc, ValidationError):
-            details = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        else:
-            details = str(exc)
+    except ValueError as exc:  # includes pydantic ValidationError and bad enum values
+        details = _format_errors(exc) if isinstance(exc, ValidationError) else str(exc)
         raise ConfigError(f"Invalid configuration: {details}") from exc
 
 
-__all__ = ["PROJECT_ROOT", "Language", "Settings", "load_settings", "default_data_dir"]
+__all__ = [
+    "PROJECT_ROOT",
+    "USER_EDITABLE_FIELDS",
+    "AIProvider",
+    "Language",
+    "Settings",
+    "load_settings",
+    "default_data_dir",
+]

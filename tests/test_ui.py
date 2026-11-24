@@ -1,41 +1,449 @@
+"""UI behaviour tests (offscreen Qt)."""
+
 from __future__ import annotations
 
-import pytest
+from collections.abc import Iterator
+from datetime import timedelta
 
-from app.core.models import HealthState
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from app.core.models import (
+    EvidenceKind,
+    HealthCheckResult,
+    HealthState,
+    Ticket,
+    TicketSeverity,
+    VerificationVerdict,
+    utc_now,
+)
 from app.core.orchestrator import AppContext
+from app.ui.components.badges import DemoBadge
+from app.ui.components.chat import Decision, EvidenceCard, FixCard, MessageRow, Sender
+from app.ui.components.sidebar import NAV_ITEMS
+from app.ui.services import PageKey
 
 pytestmark = pytest.mark.gui
 
 
-def test_main_window_shows_real_health_report(qtbot, ctx: AppContext) -> None:
+@pytest.fixture
+def window(qtbot, ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> Iterator:
     from app.ui.main_window import MainWindow
+    from app.ui.pages.assistant_page import AssistantPage
 
-    window = MainWindow(ctx)
-    qtbot.addWidget(window)
-    page = window.health_page
-    assert len(page.cards) == len(ctx.health_check().checks)
-    names = {card.result.name for card in page.cards}
-    assert "Local database" in names
-    assert page.overall_badge.state in {HealthState.OK, HealthState.WARNING}
-
-
-def test_rerun_button_refreshes_and_audits(qtbot, ctx: AppContext) -> None:
-    from PySide6.QtCore import Qt
-
-    from app.ui.main_window import MainWindow
-
-    window = MainWindow(ctx)
-    qtbot.addWidget(window)
-    before = sum(1 for e in ctx.audit.list_recent() if e.event_type == "health.checked")
-    qtbot.mouseClick(window.health_page.rerun_button, Qt.MouseButton.LeftButton)
-    after = sum(1 for e in ctx.audit.list_recent() if e.event_type == "health.checked")
-    assert after == before + 1
-    assert window.health_page.rerun_button.isEnabled()
+    monkeypatch.setattr(AssistantPage, "THINKING_DELAY_MS", 0)
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.resize(1280, 820)
+    win.show()
+    qtbot.waitExposed(win)
+    yield win
 
 
-def test_stylesheet_builds() -> None:
+def _visible_demo_badges(win) -> list[DemoBadge]:  # noqa: ANN001
+    page = win.stack.currentWidget()
+    return [b for b in page.findChildren(DemoBadge) if b.isVisibleTo(page)]
+
+
+# --- navigation & layout -----------------------------------------------------------------
+
+
+def test_all_six_pages_render_and_sidebar_navigates(qtbot, window) -> None:
+    assert len(NAV_ITEMS) == 6
+    for key, _, _ in NAV_ITEMS:
+        qtbot.mouseClick(window.sidebar.buttons[key], Qt.MouseButton.LeftButton)
+        assert window.stack.currentWidget() is window.pages[key]
+        assert window.sidebar.buttons[key].isChecked()
+        assert window.pages[key].isVisible()
+
+
+def test_footer_settings_shortcut_and_keyboard_shortcuts(qtbot, window) -> None:
+    from PySide6.QtGui import QShortcut
+
+    qtbot.mouseClick(window.sidebar.settings_button, Qt.MouseButton.LeftButton)
+    assert window.current is PageKey.SETTINGS
+    shortcuts = {s.key().toString(): s for s in window.findChildren(QShortcut)}
+    shortcuts["Ctrl+3"].activated.emit()
+    assert window.current is PageKey.HEALTH
+
+
+def test_footer_shows_device_and_status(window) -> None:
+    import socket
+
+    assert window.sidebar.device_label.text() == (socket.gethostname() or "This device")
+    assert window.sidebar.status_label.text()  # Online / Offline / Network unknown
+
+
+def test_page_transition_removes_effect(qtbot, window) -> None:
+    window.navigate(PageKey.HEALTH)
+    page = window.pages[PageKey.HEALTH]
+    qtbot.waitUntil(lambda: page.graphicsEffect() is None, timeout=2000)
+
+
+def test_resize_collapses_sidebar_and_reflows(qtbot, window) -> None:
+    overview = window.pages[PageKey.OVERVIEW]
+    window.resize(1400, 860)
+    qtbot.waitUntil(lambda: overview.metric_grid.columns == 4)
+    assert not window.sidebar.compact
+    window.resize(900, 640)
+    qtbot.waitUntil(lambda: window.sidebar.compact)
+    qtbot.waitUntil(lambda: overview.metric_grid.columns < 4)
+    assert all(not btn.text() for btn in window.sidebar.buttons.values())
+
+
+@pytest.mark.parametrize("demo", [False, True])
+def test_no_horizontal_overflow_at_minimum_size(qtbot, window, ctx: AppContext, demo: bool) -> None:
+    ctx.update_preferences({"demo_mode": demo})
+    window.resize(window.minimumSize())
+    for key in PageKey:
+        window.navigate(key, animate=False)
+        QApplication.processEvents()
+        page = window.pages[key]
+        if page.scroll is not None:
+            need, have = page.scroll.widget().minimumSizeHint().width(), page.scroll.viewport().width()
+        else:
+            need, have = page.minimumSizeHint().width(), page.width()
+        assert need <= have, f"{key.value} overflows: needs {need}px, has {have}px"
+
+
+# --- overview ------------------------------------------------------------------------------
+
+
+def test_overview_without_monitoring_shows_no_fake_numbers(window) -> None:
+    page = window.pages[PageKey.OVERVIEW]
+    for card in (page.cpu_card, page.ram_card, page.disk_card, page.network_card, page.minutes_card):
+        assert card.value_label.text() == "—"
+    assert _visible_demo_badges(window) == []
+    assert page.banner_slot.itemAt(0).widget().kind == "warning"
+
+
+def test_demo_banner_toggles_demo_mode_everywhere(qtbot, window, ctx: AppContext) -> None:
+    page = window.pages[PageKey.OVERVIEW]
+    qtbot.mouseClick(page.banner_slot.itemAt(0).widget().action_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.demo_mode
+    assert ctx.repos.preferences.get_all()["demo_mode"] is True
+    assert page.cpu_card.value_label.text() == "72%"
+    for card in (page.cpu_card, page.ram_card, page.disk_card, page.network_card, page.minutes_card):
+        assert card.demo_badge.isVisibleTo(page), "every demo value must carry a DEMO badge"
+    assert window.sidebar.mode_pill.isVisibleTo(window)
+    assert window.toast.isVisible()
+
+
+def test_diagnose_button_opens_assistant(qtbot, window) -> None:
+    qtbot.mouseClick(window.pages[PageKey.OVERVIEW].diagnose_button, Qt.MouseButton.LeftButton)
+    assert window.current is PageKey.ASSISTANT
+
+
+def test_overview_shows_real_activity(window, ctx: AppContext) -> None:
+    ctx.repos.sessions.create("s1", "Outlook frozen")
+    page = window.pages[PageKey.OVERVIEW]
+    page.refresh()
+    texts = {lbl.text() for lbl in page.activity_card.findChildren(type(page.title_label))}
+    assert "Outlook frozen" in texts
+    assert not page.activity_demo_badge.isVisibleTo(page)
+
+
+# --- assistant -----------------------------------------------------------------------------
+
+
+def _assistant(window):  # noqa: ANN001, ANN202
+    window.navigate(PageKey.ASSISTANT, animate=False)
+    return window.pages[PageKey.ASSISTANT]
+
+
+def _messages(page) -> list[MessageRow]:  # noqa: ANN001
+    # Widgets added to a visible layout are shown on the next event-loop pass, and removed
+    # ones are deleted later — flush both before inspecting the conversation.
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QApplication.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    return [w for w in page.column_widget.findChildren(MessageRow) if not w.isHidden()]
+
+
+def test_assistant_is_honest_without_engine(qtbot, window, ctx: AppContext) -> None:
+    from app.ui.pages.assistant_page import NOT_CONNECTED_REPLY
+
+    page = _assistant(window)
+    qtbot.keyClicks(page.input, "My laptop is slow")
+    qtbot.mouseClick(page.send_button, Qt.MouseButton.LeftButton)
+    msgs = _messages(page)
+    assert [m.sender for m in msgs] == [Sender.USER, Sender.ASSISTANT]
+    assert msgs[-1].text_label.text() == NOT_CONNECTED_REPLY
+    assert page.fix_cards == []
+    entry = ctx.audit.list_recent(1)[0]
+    assert entry.event_type == "assistant.message" and "My laptop" not in str(entry.details)
+
+
+def test_send_button_state(qtbot, window) -> None:
+    page = _assistant(window)
+    assert not page.send_button.isEnabled()
+    qtbot.keyClicks(page.input, "   ")
+    assert not page.send_button.isEnabled()
+    qtbot.keyClicks(page.input, "hi")
+    assert page.send_button.isEnabled()
+
+
+def test_enter_sends_shift_enter_newlines(qtbot, window) -> None:
+    page = _assistant(window)
+    qtbot.keyClicks(page.input, "line one")
+    qtbot.keyClick(page.input, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert "\n" in page.input.toPlainText()
+    qtbot.keyClick(page.input, Qt.Key.Key_Return)
+    assert page.input.toPlainText() == ""
+    assert _messages(page)[0].text_label.text() == "line one"  # trailing newline stripped
+
+
+def test_demo_diagnosis_flow_approve(qtbot, window, ctx: AppContext) -> None:
+    ctx.update_preferences({"demo_mode": True})
+    page = _assistant(window)
+    qtbot.mouseClick(page.suggestion_buttons[0], Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(page.fix_cards) == 1, timeout=2000)
+    evidence = page.column_widget.findChildren(EvidenceCard)[0]
+    assert {e.kind for e in evidence.evidence} == {EvidenceKind.OBSERVED, EvidenceKind.ASSUMPTION}
+    card: FixCard = page.fix_cards[0]
+    assert card.approve_button.isEnabled() and card.reject_button.isEnabled()
+
+    qtbot.mouseClick(card.approve_button, Qt.MouseButton.LeftButton)
+    assert card.decision is Decision.APPROVED
+    assert not card.approve_button.isEnabled() and not card.reject_button.isEnabled()
+    assert "nothing was executed" in card.status_label.text()
+    entry = ctx.audit.list_recent(1)[0]
+    assert entry.event_type == "fix.demo_decision"
+    assert entry.details == {"action_id": card.recommendation.action_id, "approved": True,
+                             "executed": False, "demo": True}
+    assert ctx.repos.fixes.list_recent() == []  # demo decisions never become history
+
+
+def test_demo_diagnosis_flow_reject(qtbot, window, ctx: AppContext) -> None:
+    ctx.update_preferences({"demo_mode": True})
+    page = _assistant(window)
+    page.send("disk is full")
+    qtbot.waitUntil(lambda: len(page.fix_cards) == 1, timeout=2000)
+    card = page.fix_cards[0]
+    assert card.recommendation.action_id == "clean_temp_files"
+    qtbot.mouseClick(card.reject_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(card.approve_button, Qt.MouseButton.LeftButton)  # disabled: ignored
+    assert card.decision is Decision.REJECTED
+    decisions = [e for e in ctx.audit.list_recent() if e.event_type == "fix.demo_decision"]
+    assert len(decisions) == 1 and decisions[0].details["approved"] is False
+
+
+def test_thinking_indicator_blocks_double_send(qtbot, window, ctx: AppContext, monkeypatch) -> None:
+    from app.ui.pages.assistant_page import AssistantPage
+
+    monkeypatch.setattr(AssistantPage, "THINKING_DELAY_MS", 150)
+    ctx.update_preferences({"demo_mode": True})
+    page = _assistant(window)
+    page.send("slow")
+    assert page.busy and page.thinking is not None
+    page.send("slow again")
+    assert len([m for m in _messages(page) if m.sender is Sender.USER]) == 1
+    qtbot.waitUntil(lambda: not page.busy, timeout=2000)
+    assert page.thinking is None
+
+
+def test_mic_button_explains_unavailability(qtbot, window) -> None:
+    page = _assistant(window)
+    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
+    assert window.toast.isVisible() and "Voice input" in window.toast.text()
+
+
+def test_language_selector_persists_and_localizes(qtbot, window, ctx: AppContext) -> None:
+    from app.config import Language
+    from app.ui.pages.assistant_page import PLACEHOLDERS
+
+    page = _assistant(window)
+    page.language_combo.setCurrentIndex(page.language_combo.findData(Language.SINHALA))
+    assert ctx.settings.language is Language.SINHALA
+    assert page.input.placeholderText() == PLACEHOLDERS[Language.SINHALA]
+
+
+def test_new_conversation_clears(qtbot, window) -> None:
+    page = _assistant(window)
+    page.send("hello")
+    assert _messages(page)
+    qtbot.mouseClick(page.new_button, Qt.MouseButton.LeftButton)
+    assert _messages(page) == []
+    assert page.welcome is not None and not page.welcome.isHidden()
+
+
+# --- device health -------------------------------------------------------------------------
+
+
+def test_device_health_disconnected_then_demo(qtbot, window, ctx: AppContext) -> None:
+    window.navigate(PageKey.HEALTH, animate=False)
+    page = window.pages[PageKey.HEALTH]
+    assert page.stack.currentWidget() is page.disconnected_view
+    qtbot.mouseClick(page.disconnected_view.action_button, Qt.MouseButton.LeftButton)
+    assert page.stack.currentWidget() is page.content
+    assert page.cpu_chart.chart.series is not None and page.cpu_chart.chart.series.is_demo
+    assert page.process_table.rowCount() == 6
+    assert page.cpu_chart.demo_badge.isVisibleTo(page)
+
+
+# --- fix history & tickets -------------------------------------------------------------------
+
+
+def test_fix_history_empty_then_real_rows(window, ctx: AppContext) -> None:
+    window.navigate(PageKey.HISTORY, animate=False)
+    page = window.pages[PageKey.HISTORY]
+    assert page.stack.currentWidget() is page.empty_view
+    ctx.repos.sessions.create("s1", "Teams lagging", started_at=utc_now() - timedelta(minutes=3))
+    ctx.repos.fixes.add(session_id="s1", action_id="restart_teams", action_title="Restart Teams",
+                        preview_text="p", approved=True, verdict=VerificationVerdict.RESOLVED)
+    ctx.repos.sessions.finish("s1", status="resolved", diagnosis_summary="Teams CPU 40%")
+    page.refresh()
+    assert page.stack.currentWidget() is page.table_card
+    assert page.table.rowCount() == 1
+    texts = [page.table.item(0, c).text() for c in (1, 2, 3)]
+    assert texts == ["Teams lagging", "Teams CPU 40%", "Restart Teams"]
+    assert "min" in page.table.item(0, 5).text()
+    assert not page.demo_badge.isVisibleTo(page)
+
+
+def test_fix_history_demo_is_labelled(window, ctx: AppContext) -> None:
+    ctx.update_preferences({"demo_mode": True})
+    window.navigate(PageKey.HISTORY, animate=False)
+    page = window.pages[PageKey.HISTORY]
+    assert page.table.rowCount() == 4 and page.demo_badge.isVisibleTo(page)
+
+
+def test_tickets_empty_then_detail_and_copy(qtbot, window, ctx: AppContext) -> None:
+    window.navigate(PageKey.TICKETS, animate=False)
+    page = window.pages[PageKey.TICKETS]
+    assert page.stack.currentWidget() is page.empty_view
+    for i, title in enumerate(["Printer offline", "VPN fails"]):
+        ctx.repos.tickets.add(Ticket(
+            id=f"T-{i}", session_id=None, created_at=utc_now() + timedelta(seconds=i), title=title,
+            severity=TicketSeverity.HIGH, status="draft", summary="sum", body_markdown="## Problem\nDetails",
+        ))
+    page.refresh()
+    assert page.list.count() == 2
+    assert page.detail.title_label.text() == "VPN fails"
+    page.list.setCurrentRow(1)
+    assert page.detail.title_label.text() == "Printer offline"
+    assert "Details" in page.detail.browser.toPlainText()
+    qtbot.mouseClick(page.detail.copy_button, Qt.MouseButton.LeftButton)
+    assert QApplication.clipboard().text().startswith("# Printer offline")
+
+
+def test_ticket_markdown_styling_keeps_lists_and_shrinks_headings() -> None:
+    from PySide6.QtGui import QTextDocument
+
+    from app.ui.pages.tickets_page import style_markdown_document
+
+    doc = QTextDocument()
+    doc.setMarkdown("## Evidence\n- one\n- two\n- three\n\n## Request\nPlease check.\n")
+
+    def list_items(d: QTextDocument) -> int:
+        block, count = d.begin(), 0
+        while block.isValid():
+            count += block.textList() is not None
+            block = block.next()
+        return count
+
+    before = list_items(doc)
+    style_markdown_document(doc)
+    assert before == 3 and list_items(doc) == 3
+    heading = doc.begin()
+    assert heading.blockFormat().headingLevel() == 2
+    assert heading.charFormat().fontPointSize() == 11.5 or heading.begin().fragment().charFormat().fontPointSize() == 11.5
+
+
+# --- settings --------------------------------------------------------------------------------
+
+
+def _settings(window):  # noqa: ANN001, ANN202
+    window.navigate(PageKey.SETTINGS, animate=False)
+    return window.pages[PageKey.SETTINGS]
+
+
+def test_settings_save_and_discard(qtbot, window, ctx: AppContext) -> None:
+    page = _settings(window)
+    assert not page.save_button.isEnabled()
+    page.ollama_model_edit.setText("gemma3:1b")
+    assert page.save_button.isEnabled()
+    qtbot.mouseClick(page.discard_button, Qt.MouseButton.LeftButton)
+    assert page.ollama_model_edit.text() == ctx.settings.ollama_model
+
+    page.ollama_model_edit.setText("gemma3:1b")
+    page.share_toggle.setChecked(True)
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.ollama_model == "gemma3:1b"
+    assert ctx.settings.share_process_names_with_cloud_ai
+    assert ctx.repos.preferences.get_all() == {"ollama_model": "gemma3:1b",
+                                               "share_process_names_with_cloud_ai": True}
+    assert not page.save_button.isEnabled()
+
+
+def test_settings_invalid_value_shows_error_and_saves_nothing(qtbot, window, ctx: AppContext) -> None:
+    page = _settings(window)
+    page.ollama_url_edit.setText("localhost:11434")
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert page.error_slot.count() == 1
+    assert page.ollama_url_edit.property("invalid") is True
+    assert ctx.repos.preferences.get_all() == {}
+
+
+def test_settings_has_no_api_key_input(window) -> None:
+    from PySide6.QtWidgets import QLineEdit
+
+    page = _settings(window)
+    names = {e.accessibleName() for e in page.findChildren(QLineEdit)}
+    assert not any("key" in n.lower() for n in names)
+    assert page.gemini_key_badge.text == "Not set"
+
+
+def test_settings_demo_toggle(qtbot, window, ctx: AppContext) -> None:
+    page = _settings(window)
+    page.demo_toggle.click()
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.demo_mode
+    assert window.sidebar.mode_pill.isVisibleTo(window)
+
+
+def test_ollama_test_runs_in_background(qtbot, window, monkeypatch) -> None:
+    from app.ui.pages import settings_page
+
+    calls = []
+
+    def fake_check(settings):  # noqa: ANN001, ANN202
+        calls.append(settings)
+        return HealthCheckResult(name="Ollama", state=HealthState.OK, detail="running", optional=True)
+
+    monkeypatch.setattr(settings_page, "check_ollama", fake_check)
+    page = _settings(window)
+    page.ollama_url_edit.setText("http://127.0.0.1:9999")
+    qtbot.mouseClick(page.ollama_test_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: page.ollama_result.text == "Connected", timeout=3000)
+    assert calls[0].ollama_url == "http://127.0.0.1:9999" and calls[0].ollama_enabled
+    assert page.ollama_test_button.isEnabled()
+
+
+def test_ollama_test_rejects_invalid_url_without_network(qtbot, window, monkeypatch) -> None:
+    from app.ui.pages import settings_page
+
+    monkeypatch.setattr(settings_page, "check_ollama", lambda s: pytest.fail("must not probe"))
+    page = _settings(window)
+    page.ollama_url_edit.setText("nope")
+    qtbot.mouseClick(page.ollama_test_button, Qt.MouseButton.LeftButton)
+    assert page.ollama_result.state is HealthState.ERROR
+
+
+def test_readiness_checks_load_in_background(qtbot, window) -> None:
+    panel = _settings(window).health_panel
+    qtbot.waitUntil(lambda: panel.report is not None, timeout=5000)
+    assert panel.stack.currentWidget() is panel.grid
+    assert {c.result.name for c in panel.cards} >= {"Local database", "System metrics"}
+    assert panel.rerun_button.isEnabled()
+
+
+def test_stylesheet_and_icons_resolve() -> None:
+    from app.ui.icons import ICONS, icon
     from app.ui.styles.theme import build_stylesheet
 
-    qss = build_stylesheet()
-    assert "QPushButton" in qss and "#4c8dff" in qss
+    assert "QPushButton" in build_stylesheet()
+    for name in ICONS:
+        assert not icon(name).isNull(), name

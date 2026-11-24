@@ -4,9 +4,10 @@ These versions were verified together on Windows 11 (build 26200) with Python 3.
 Every package listed is free and open source.
 
 | Package | Version | Licence | Why |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | PySide6-Essentials | 6.12.0 | LGPLv3 | Desktop UI (Qt 6). Essentials only: Unstuck needs Core/Gui/Widgets, and the full `PySide6` meta-package adds WebEngine/Addons, which would bloat the PyInstaller build by hundreds of MB. |
 | pyqtgraph | 0.14.0 | MIT | Fast live performance charts (pulls in numpy) |
+| qtawesome | 1.4.2 | MIT | Professional icon set (Phosphor icons, MIT), so we don't hand-draw SVGs. Pulls in qtpy 2.4.3 (MIT). Added in Phase 1. |
 | psutil | 7.2.2 | BSD-3 | CPU, memory, disk, process and network metrics |
 | pydantic | 2.14.4 | MIT | Typed, validated models and settings |
 | python-dotenv | 1.2.4 | BSD-3 | Loads the optional `.env` file |

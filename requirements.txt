@@ -4,6 +4,7 @@
 # UI — Essentials only (QtCore/Gui/Widgets); avoids ~500 MB of WebEngine/Addons in builds
 PySide6-Essentials==6.12.0
 pyqtgraph==0.14.0
+qtawesome==1.4.2  # Phosphor icon set (pulls in qtpy)
 
 # System + data
 psutil==7.2.2

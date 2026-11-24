@@ -67,3 +67,4 @@ class EventNames:
     APP_STARTED = "app.started"
     APP_STOPPING = "app.stopping"
     HEALTH_CHECKED = "health.checked"
+    SETTINGS_CHANGED = "settings.changed"
