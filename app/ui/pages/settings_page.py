@@ -10,7 +10,7 @@ from typing import Any
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 
 from app import __version__
 from app.config import PROJECT_ROOT, AIProvider, Language
@@ -90,6 +90,7 @@ class SettingsPage(Page):
         grid.add(self._build_ollama_card())
         grid.add(self._build_language_card())
         grid.add(self._build_privacy_card())
+        grid.add(self._build_network_card())
         grid.add(self._build_demo_card())
         self.body.addWidget(grid)
 
@@ -106,9 +107,12 @@ class SettingsPage(Page):
             self.ollama_url_edit.textChanged,
             self.ollama_model_edit.textChanged,
             self.language_combo.currentIndexChanged,
+            self.network_host_edit.textChanged,
+            self.network_port_spin.valueChanged,
         ):
             signal.connect(self._update_dirty)
-        for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle):
+        for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
+                       self.network_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -203,6 +207,27 @@ class SettingsPage(Page):
         card.body.addStretch(1)
         return card
 
+    def _build_network_card(self) -> Card:
+        card = Card("Network checks", icon_name="network")
+        self.network_toggle = ToggleSwitch()
+        self.network_toggle.setAccessibleName("Network checks")
+        card.body.addWidget(setting_row(
+            "Check connectivity every 10 s",
+            "Opens and closes a TCP connection to the test endpoint (no data sent). If it fails, two "
+            "public addresses (1.1.1.1, 8.8.8.8) are tried to tell an internet outage from an endpoint outage.",
+            self.network_toggle,
+        ))
+        self.network_host_edit = _line_edit()
+        self.network_host_edit.setAccessibleName("Network test host")
+        card.body.addWidget(setting_row("Test endpoint", "Host name or IPv4 address.", self.network_host_edit))
+        self.network_port_spin = QSpinBox()
+        self.network_port_spin.setRange(1, 65535)
+        self.network_port_spin.setAccessibleName("Network test port")
+        self.network_port_spin.setMinimumWidth(110)
+        card.body.addWidget(setting_row("Port", "", self.network_port_spin))
+        card.body.addStretch(1)
+        return card
+
     def _build_demo_card(self) -> Card:
         card = Card("Demo mode", icon_name="flask")
         self.demo_toggle = ToggleSwitch()
@@ -245,6 +270,9 @@ class SettingsPage(Page):
             "language": Language(self.language_combo.currentData()),
             "share_process_names_with_cloud_ai": self.share_toggle.isChecked(),
             "demo_mode": self.demo_toggle.isChecked(),
+            "network_checks_enabled": self.network_toggle.isChecked(),
+            "network_test_host": self.network_host_edit.text().strip(),
+            "network_test_port": self.network_port_spin.value(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -255,7 +283,7 @@ class SettingsPage(Page):
         s = self.services.ctx.settings
         widgets = (self.provider_combo, self.gemini_model_edit, self.ollama_url_edit, self.ollama_model_edit,
                    self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
-                   self.demo_toggle)
+                   self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -267,6 +295,9 @@ class SettingsPage(Page):
         self.language_combo.setCurrentIndex(self.language_combo.findData(s.language))
         self.share_toggle.setChecked(s.share_process_names_with_cloud_ai)
         self.demo_toggle.setChecked(s.demo_mode)
+        self.network_toggle.setChecked(s.network_checks_enabled)
+        self.network_host_edit.setText(s.network_test_host)
+        self.network_port_spin.setValue(s.network_test_port)
         for w in widgets:
             w.blockSignals(False)
 
@@ -277,6 +308,7 @@ class SettingsPage(Page):
             self.gemini_key_badge.set_state(HealthState.SKIPPED, "Not set")
         clear_layout(self.error_slot)
         self._set_invalid(self.ollama_url_edit, False)
+        self._set_invalid(self.network_host_edit, False)
         self._update_dirty()
         if not self._health_started:
             self._health_started = True
@@ -287,6 +319,8 @@ class SettingsPage(Page):
         self.save_button.setEnabled(dirty)
         self.discard_button.setEnabled(dirty)
         self.gemini_model_edit.setEnabled(not self.offline_toggle.isChecked())
+        self.network_host_edit.setEnabled(self.network_toggle.isChecked())
+        self.network_port_spin.setEnabled(self.network_toggle.isChecked())
 
     @staticmethod
     def _set_invalid(widget: QWidget, invalid: bool) -> None:
@@ -302,6 +336,7 @@ class SettingsPage(Page):
             self.services.ctx.update_preferences(changes)
         except ConfigError as exc:
             self._set_invalid(self.ollama_url_edit, "ollama_url" in str(exc))
+            self._set_invalid(self.network_host_edit, "network_test_host" in str(exc))
             self.error_slot.addWidget(Banner("error", f"Not saved — {exc}"))
             return
         self.services.notify("Settings saved.")

@@ -8,8 +8,8 @@
 | `app/core` | Bootstrap (`orchestrator`), event bus, shared models, logging, errors, health checks | 0 |
 | `app/database` | SQLite, versioned migrations, repositories | 0 |
 | `app/ui` | PySide6 window, six pages, reusable components, theme, icons | 1 |
-| `app/demo` | Clearly labelled sample data and a scripted demo assistant (demo mode only) | 1 |
-| `app/monitoring` | psutil collectors (CPU, memory, disk, processes, network) | 2 |
+| `app/demo` | Labelled sample history, the scripted demo assistant, and the scenario simulator | 1–2 |
+| `app/monitoring` | Backends, collectors, store, background service, evidence snapshots ([MONITORING.md](MONITORING.md)) | 2 |
 | `app/diagnosis` | Rule engine; evidence vs. assumption separation | later |
 | `app/ai` | Optional Gemini / Ollama providers behind one interface | later |
 | `app/actions` | Allow-listed actions: registry, validator, preview, executor | later |
@@ -30,6 +30,7 @@ everything except widgets is testable headlessly.
 5. Apply saved user preferences on top of the environment settings. An invalid saved
    value is logged and ignored, so it can never stop the app from starting.
 6. Record `app.started` in the audit log.
+7. The GUI then calls `ctx.start_monitoring()`. The headless `--check` mode doesn't.
 
 ## Settings precedence
 
@@ -55,17 +56,22 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
 
 ## Data sources and demo mode
 
-Pages get device data through the `core.data_source.DeviceDataSource` protocol:
+Pages get device data through the `core.data_source.DeviceDataSource` protocol, served by
+`monitoring.manager.MonitoringManager`:
 
-| Mode | Source | Behaviour |
+| Mode | Backend | Behaviour |
 | --- | --- | --- |
-| Demo mode on | `demo.data.DemoDeviceSource` | Static sample data, every value badged **DEMO DATA** |
-| Demo mode off, Phase 1 | `NotConnectedSource` | Returns nothing; pages show "not connected" states |
-| Phase 2+ | live psutil source | Real measurements |
+| Demo mode off | `PsutilBackend` | Real measurements of this laptop |
+| Demo mode on | `demo.simulator.SimulatedBackend` | Simulated values through the same collectors; every value badged **DEMO DATA** |
+| Monitoring not started (`--check`, tests) | `NotConnectedSource` | Returns nothing; pages show "not running" states |
 
-Demo data is never animated (so it can't pass as live) and never written to the database.
-`TicketRepository.add` rejects demo tickets. Fix History, Tickets and recent activity read
-the real database whenever demo mode is off.
+Toggling demo mode swaps the backend (only one service runs). Sample *history* (activity,
+fix history, tickets) in demo mode comes from `demo.data` and is never written to the
+database. `TicketRepository.add` rejects demo tickets.
+
+The main window reads the store on a 1 s `QTimer` and calls `live_update()` on the visible
+page. All collection happens on background threads, and process enumeration in a helper
+process. See [MONITORING.md](MONITORING.md).
 
 ## Database migrations
 

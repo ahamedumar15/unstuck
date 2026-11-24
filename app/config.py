@@ -62,8 +62,16 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "demo_mode",
         "offline_mode",
         "share_process_names_with_cloud_ai",
+        "network_checks_enabled",
+        "network_test_host",
+        "network_test_port",
     }
 )
+
+# Windows' own connectivity-check host: Windows already contacts it, so probing it reveals
+# nothing new about the user.
+DEFAULT_TEST_HOST = "www.msftconnecttest.com"
+DEFAULT_TEST_PORT = 80
 
 
 class Settings(BaseModel):
@@ -89,6 +97,11 @@ class Settings(BaseModel):
     # Privacy: process names can reveal what someone is working on. Off by default for
     # cloud AI; local providers (Ollama, rules) never send data off the machine.
     share_process_names_with_cloud_ai: bool = False
+
+    # Network checks: periodic TCP probes to a test endpoint (no data is sent).
+    network_checks_enabled: bool = True
+    network_test_host: str = DEFAULT_TEST_HOST
+    network_test_port: int = DEFAULT_TEST_PORT
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
         """Return validated settings with user preferences applied.
@@ -117,6 +130,21 @@ class Settings(BaseModel):
         if not value.startswith(("http://", "https://")):
             raise ValueError("OLLAMA_URL must start with http:// or https://")
         return value.rstrip("/")
+
+    @field_validator("network_test_host")
+    @classmethod
+    def _valid_host(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(c.isspace() for c in value) or "/" in value or ":" in value:
+            raise ValueError("test host must be a bare host name or IPv4 address (no scheme, path or port)")
+        return value
+
+    @field_validator("network_test_port")
+    @classmethod
+    def _valid_port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            raise ValueError("test port must be between 1 and 65535")
+        return value
 
     @field_validator("gemini_model", "ollama_model")
     @classmethod
@@ -155,6 +183,15 @@ def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
     if value in _FALSE:
         return False
     raise ConfigError(f"{name} must be a boolean (true/false), got {raw!r}")
+
+
+def _parse_int(name: str, raw: str | None, default: int) -> int:
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a whole number, got {raw!r}") from None
 
 
 def _resolve_path(raw: str | None, default: Path) -> Path:
@@ -202,6 +239,12 @@ def load_settings(
             share_process_names_with_cloud_ai=_parse_bool(
                 "UNSTUCK_SHARE_PROCESS_NAMES", get("UNSTUCK_SHARE_PROCESS_NAMES"), False
             ),
+            network_checks_enabled=_parse_bool(
+                "UNSTUCK_NETWORK_CHECKS", get("UNSTUCK_NETWORK_CHECKS"), True
+            ),
+            network_test_host=get("UNSTUCK_NETWORK_TEST_HOST") or DEFAULT_TEST_HOST,
+            network_test_port=_parse_int("UNSTUCK_NETWORK_TEST_PORT", get("UNSTUCK_NETWORK_TEST_PORT"),
+                                         DEFAULT_TEST_PORT),
         )
     except ValueError as exc:  # includes pydantic ValidationError and bad enum values
         details = _format_errors(exc) if isinstance(exc, ValidationError) else str(exc)

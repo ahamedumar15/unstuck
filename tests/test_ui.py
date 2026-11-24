@@ -33,7 +33,9 @@ def window(qtbot, ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> Iterator:
     from app.ui.pages.assistant_page import AssistantPage
 
     monkeypatch.setattr(AssistantPage, "THINKING_DELAY_MS", 0)
+    ctx.start_monitoring()  # mocked live data (FakeBackend), collected synchronously
     win = MainWindow(ctx)
+    win.live_timer.stop()  # tests drive updates explicitly
     qtbot.addWidget(win)
     win.resize(1280, 820)
     win.show()
@@ -110,24 +112,63 @@ def test_no_horizontal_overflow_at_minimum_size(qtbot, window, ctx: AppContext, 
 # --- overview ------------------------------------------------------------------------------
 
 
-def test_overview_without_monitoring_shows_no_fake_numbers(window) -> None:
+def test_overview_shows_live_measurements(window, fake_backend) -> None:
     page = window.pages[PageKey.OVERVIEW]
-    for card in (page.cpu_card, page.ram_card, page.disk_card, page.network_card, page.minutes_card):
-        assert card.value_label.text() == "—"
+    assert page.cpu_card.value_label.text() == "37%"
+    assert "8 logical cores" in page.cpu_card.caption_label.text()
+    assert page.ram_card.value_label.text() == "62%"
+    assert page.disk_card.value_label.text() == "40%"
+    assert page.network_card.value_label.text() == "Online"
+    assert page.process_table.item(0, 0).text() == "Teams.exe"
+    assert page.minutes_card.value_label.text() == "—"  # never invented
     assert _visible_demo_badges(window) == []
+    assert page.banner_slot.count() == 0  # live data: no disclaimer needed
+
+
+def test_overview_live_update_tracks_changes(window, ctx: AppContext, fake_backend) -> None:
+    page = window.pages[PageKey.OVERVIEW]
+    fake_backend.cpu = 96.0
+    ctx.monitoring.tick()
+    window.live_update()
+    assert page.cpu_card.value_label.text() == "96%"
+    assert page.status_badge.state is HealthState.ERROR
+    assert "CPU usage is 96%" in page.status_reasons.text()
+
+
+def test_overview_distinguishes_endpoint_failure(window, ctx: AppContext, fake_backend) -> None:
+    fake_backend.reachable = {"1.1.1.1": 12.0}  # the internet works, the test endpoint doesn't
+    ctx.monitoring.tick()
+    window.live_update()
+    page = window.pages[PageKey.OVERVIEW]
+    assert page.network_card.value_label.text() == "Online"
+    assert "test endpoint not answering" in page.network_card.caption_label.text()
+    fake_backend.reachable = {}
+    ctx.monitoring.tick()
+    window.live_update()
+    assert page.network_card.value_label.text() == "No internet"
+
+
+def test_overview_when_monitoring_not_running(window, ctx: AppContext) -> None:
+    ctx.monitoring.stop()
+    page = window.pages[PageKey.OVERVIEW]
+    page.refresh()
+    for card in (page.cpu_card, page.ram_card, page.disk_card, page.network_card):
+        assert card.value_label.text() == "—"
     assert page.banner_slot.itemAt(0).widget().kind == "warning"
 
 
-def test_demo_banner_toggles_demo_mode_everywhere(qtbot, window, ctx: AppContext) -> None:
+def test_demo_mode_switches_to_labelled_simulation(qtbot, window, ctx: AppContext) -> None:
+    window.services.set_demo_mode(True)
     page = window.pages[PageKey.OVERVIEW]
-    qtbot.mouseClick(page.banner_slot.itemAt(0).widget().action_button, Qt.MouseButton.LeftButton)
-    assert ctx.settings.demo_mode
-    assert ctx.repos.preferences.get_all()["demo_mode"] is True
-    assert page.cpu_card.value_label.text() == "72%"
+    assert ctx.settings.demo_mode and ctx.repos.preferences.get_all()["demo_mode"] is True
+    assert ctx.data_source.is_demo
     for card in (page.cpu_card, page.ram_card, page.disk_card, page.network_card, page.minutes_card):
-        assert card.demo_badge.isVisibleTo(page), "every demo value must carry a DEMO badge"
+        assert card.demo_badge.isVisibleTo(page), "every simulated value must carry a DEMO badge"
+    assert page.banner_slot.itemAt(0).widget().kind == "demo"
     assert window.sidebar.mode_pill.isVisibleTo(window)
     assert window.toast.isVisible()
+    qtbot.mouseClick(page.banner_slot.itemAt(0).widget().action_button, Qt.MouseButton.LeftButton)
+    assert not ctx.data_source.is_demo and _visible_demo_badges(window) == []
 
 
 def test_diagnose_button_opens_assistant(qtbot, window) -> None:
@@ -272,15 +313,77 @@ def test_new_conversation_clears(qtbot, window) -> None:
 # --- device health -------------------------------------------------------------------------
 
 
-def test_device_health_disconnected_then_demo(qtbot, window, ctx: AppContext) -> None:
+def _health(window):  # noqa: ANN001, ANN202
     window.navigate(PageKey.HEALTH, animate=False)
-    page = window.pages[PageKey.HEALTH]
-    assert page.stack.currentWidget() is page.disconnected_view
-    qtbot.mouseClick(page.disconnected_view.action_button, Qt.MouseButton.LeftButton)
+    return window.pages[PageKey.HEALTH]
+
+
+def test_device_health_shows_live_data(window, ctx: AppContext, fake_backend) -> None:
+    from app.core.data_source import Metric
+
+    page = _health(window)
     assert page.stack.currentWidget() is page.content
-    assert page.cpu_chart.chart.series is not None and page.cpu_chart.chart.series.is_demo
-    assert page.process_table.rowCount() == 6
+    assert not page.simulation_card.isVisibleTo(page)
+    for _ in range(3):
+        ctx.monitoring.tick()
+    window.live_update()
+    assert page.cpu_chart.chart.series is not None and len(page.cpu_chart.chart.series.values) == 4
+    assert not page.cpu_chart.chart.series.is_demo
+    assert page.cpu_chart.value_label.text() == "37%"
+    assert "8 logical / 4 physical cores" in page.cpu_chart.caption.text()
+    assert "6.0 GB available" in page.ram_chart.caption.text()
+    assert page.process_table.rowCount() == 3 and page.process_table.columnCount() == 6
+    assert page.process_table.item(0, 5).text() == "running"
+    assert "3 processes running" in page.process_summary.text()
+    assert page.network_state_pill.text() == "Online"
+    assert ctx.data_source.history(Metric.LATENCY) is not None
+    assert page.disk_io_label.text().startswith("Disk activity: read")
+
+
+def test_device_health_process_sort_toggle(qtbot, window) -> None:
+    page = _health(window)
+    qtbot.mouseClick(page.process_mode.button(1), Qt.MouseButton.LeftButton)
+    assert page.process_table.item(0, 0).text() == "chrome.exe"  # largest memory
+
+
+def test_device_health_reports_collection_problems(window, ctx: AppContext, fake_backend) -> None:
+    page = _health(window)
+    fake_backend.raise_on.add("processes")
+    fake_backend.disk_problems = ["E: access denied"]
+    ctx.monitoring.tick()
+    window.live_update()
+    banner = page.notes_slot.itemAt(0).widget()
+    assert "processes" in banner.text_label.text() and "access denied" in banner.text_label.text()
+
+
+def test_device_health_loading_state_before_first_sample(window, ctx: AppContext) -> None:
+    from app.monitoring.service import MonitoringService
+
+    page = _health(window)
+    ctx.monitoring.service = MonitoringService(ctx.monitoring.service.backend)  # nothing sampled yet
+    page.live_update()
+    assert page.stack.currentWidget() is page.loading_view
+
+
+def test_simulation_scenarios_start_and_stop_from_ui(qtbot, window, ctx: AppContext) -> None:
+    from app.demo.simulator import Scenario
+
+    window.services.set_demo_mode(True)
+    page = _health(window)
+    assert page.simulation_card.isVisibleTo(page)
+    page.scenario_toggles[Scenario.HIGH_CPU].click()
+    assert ctx.monitoring.scenarios.is_active(Scenario.HIGH_CPU)
+    ctx.monitoring.tick()
+    window.live_update()
+    assert float(page.cpu_chart.value_label.text().rstrip("%")) >= 90
+    assert page.process_table.item(0, 0).text() == "DemoCpuHog.exe"
     assert page.cpu_chart.demo_badge.isVisibleTo(page)
+    entry = ctx.audit.list_recent(1)[0]
+    assert entry.event_type == "demo.scenario_started" and entry.details == {"scenario": "high_cpu"}
+
+    page.scenario_toggles[Scenario.HIGH_CPU].click()
+    assert not ctx.monitoring.scenarios.is_active(Scenario.HIGH_CPU)
+    assert ctx.audit.list_recent(1)[0].event_type == "demo.scenario_stopped"
 
 
 # --- fix history & tickets -------------------------------------------------------------------
@@ -394,6 +497,22 @@ def test_settings_has_no_api_key_input(window) -> None:
     names = {e.accessibleName() for e in page.findChildren(QLineEdit)}
     assert not any("key" in n.lower() for n in names)
     assert page.gemini_key_badge.text == "Not set"
+
+
+def test_settings_network_checks(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page = _settings(window)
+    page.network_host_edit.setText("bad host")
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert page.network_host_edit.property("invalid") is True
+    assert ctx.settings.network_test_host == "test.example"
+
+    page.network_host_edit.setText("test.example")
+    page.network_toggle.click()
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.network_checks_enabled is False
+    fake_backend.connect_calls.clear()
+    ctx.monitoring.tick()
+    assert fake_backend.connect_calls == []  # applied to the running monitor immediately
 
 
 def test_settings_demo_toggle(qtbot, window, ctx: AppContext) -> None:

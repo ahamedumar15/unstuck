@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QTimer
 from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QMainWindow, QStackedWidget, QWidget
 
@@ -22,6 +22,7 @@ from app.ui.services import PageKey, UiServices
 
 COMPACT_BELOW = 1100  # window width at which the sidebar collapses to icons
 TRANSITION_MS = 180
+LIVE_UPDATE_MS = 1000
 
 
 class MainWindow(QMainWindow):
@@ -72,7 +73,19 @@ class MainWindow(QMainWindow):
         self._update_status()
         self._unsubscribe = ctx.events.subscribe(EventNames.SETTINGS_CHANGED, self._settings_changed)
 
+        # Live refresh: read the monitoring store once a second (cheap, non-blocking — the
+        # collectors run on their own threads).
+        self.live_timer = QTimer(self)
+        self.live_timer.setInterval(LIVE_UPDATE_MS)
+        self.live_timer.timeout.connect(self.live_update)
+        self.live_timer.start()
+
         self.navigate(PageKey.OVERVIEW, animate=False)
+
+    def live_update(self) -> None:
+        page = self.pages.get(self.current) if self.current else None
+        if page is not None and hasattr(page, "live_update") and not self.isMinimized():
+            page.live_update()
 
     # ------------------------------------------------------------------ navigation
     def navigate(self, key: PageKey, animate: bool = True) -> None:

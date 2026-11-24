@@ -1,18 +1,15 @@
-"""Static, deterministic sample data for demo mode. Not measurements of this device."""
+"""Static sample history for demo mode: activity, fix history, tickets, weekly summary.
+
+Live device readings in demo mode come from ``app.demo.simulator`` instead.
+"""
 
 from __future__ import annotations
 
-import math
 from datetime import timedelta
 
-from app.core.data_source import Metric
 from app.core.models import (
     ActivityItem,
-    DiskUsage,
     FixRecord,
-    MetricSeries,
-    ProcessInfo,
-    SystemSnapshot,
     Ticket,
     TicketSeverity,
     VerificationVerdict,
@@ -20,55 +17,6 @@ from app.core.models import (
     utc_now,
 )
 from app.database.repositories import week_start
-
-_POINTS = 60  # one sample every 2 s → 2 minutes of history
-
-
-def _wave(base: float, amp: float, period: float, phase: float = 0.0, noise: float = 0.0) -> list[float]:
-    # Deterministic pseudo-variation (no randomness, so tests and screenshots are stable).
-    return [
-        round(
-            base
-            + amp * math.sin(i / period + phase)
-            + noise * math.sin(i * 2.7 + phase * 3.1),
-            1,
-        )
-        for i in range(_POINTS)
-    ]
-
-
-class DemoDeviceSource:
-    connected = True
-    is_demo = True
-
-    def snapshot(self) -> SystemSnapshot:
-        return SystemSnapshot(
-            is_demo=True,
-            cpu_percent=72.0,
-            memory_used_gb=12.4,
-            memory_total_gb=16.0,
-            disks=[DiskUsage(mount="C:\\", used_gb=402.0, total_gb=475.0)],
-            network_online=True,
-            latency_ms=38.0,
-            top_processes=[
-                ProcessInfo(pid=4120, name="Teams.exe", cpu_percent=31.5, memory_mb=1480.0),
-                ProcessInfo(pid=8832, name="chrome.exe", cpu_percent=18.2, memory_mb=2210.0),
-                ProcessInfo(pid=1204, name="OneDrive.exe", cpu_percent=9.7, memory_mb=310.0),
-                ProcessInfo(pid=6620, name="Outlook.exe", cpu_percent=4.1, memory_mb=640.0),
-                ProcessInfo(pid=3316, name="MsMpEng.exe", cpu_percent=3.3, memory_mb=280.0),
-                ProcessInfo(pid=9020, name="Code.exe", cpu_percent=2.0, memory_mb=720.0),
-            ],
-        )
-
-    def history(self, metric: Metric) -> MetricSeries:
-        seconds = [float((_POINTS - 1 - i) * 2) for i in range(_POINTS)]
-        if metric is Metric.CPU:
-            values, name, unit = _wave(62, 14, 6.0, noise=5), "CPU", "%"
-        elif metric is Metric.MEMORY:
-            values, name, unit = _wave(76, 3, 14.0, phase=1.0, noise=0.8), "Memory", "%"
-        else:
-            values, name, unit = _wave(42, 9, 4.0, phase=2.0, noise=6), "Latency", "ms"
-        return MetricSeries(name=name, unit=unit, seconds_ago=seconds, values=values, is_demo=True)
 
 
 def demo_activity() -> list[ActivityItem]:

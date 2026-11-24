@@ -10,10 +10,21 @@ from app.core.data_source import Metric, NotConnectedSource
 from app.core.errors import ConfigError
 from app.core.events import EventNames
 from app.core.logging_config import shutdown_logging
-from app.core.models import DiskUsage, EvidenceKind, HealthState, RiskLevel, SystemSnapshot
+from app.core.models import (
+    CpuReading,
+    DiskUsage,
+    EvidenceKind,
+    HealthState,
+    MemoryGrowth,
+    MemoryReading,
+    NetworkReport,
+    NetworkState,
+    RiskLevel,
+    SystemSnapshot,
+)
 from app.core.orchestrator import AppContext, bootstrap
 from app.demo.assistant import demo_diagnose
-from app.demo.data import DemoDeviceSource, demo_activity, demo_fix_history, demo_tickets, demo_weekly_summary
+from app.demo.data import demo_activity, demo_fix_history, demo_tickets, demo_weekly_summary
 
 # --- settings / preferences ----------------------------------------------------------
 
@@ -78,26 +89,31 @@ def test_corrupt_saved_preference_does_not_block_startup(settings) -> None:
 # --- data sources ---------------------------------------------------------------------
 
 
-def test_data_source_follows_demo_mode(ctx: AppContext) -> None:
+def test_data_source_follows_monitoring_and_demo_mode(ctx: AppContext) -> None:
     source = ctx.data_source
-    assert isinstance(source, NotConnectedSource)
+    assert isinstance(source, NotConnectedSource)  # monitoring not started yet
     assert source.snapshot() is None and source.history(Metric.CPU) is None
+    ctx.start_monitoring()
+    assert ctx.data_source.connected and not ctx.data_source.is_demo
+    assert ctx.data_source.snapshot().cpu_percent == 37.0  # mocked live data
     ctx.update_preferences({"demo_mode": True})
     assert ctx.data_source.is_demo and ctx.data_source.snapshot().is_demo
+    ctx.update_preferences({"demo_mode": False})
+    assert not ctx.data_source.is_demo
 
 
-def test_demo_data_is_always_labelled() -> None:
-    source = DemoDeviceSource()
-    assert source.snapshot().is_demo
-    assert all(source.history(m).is_demo for m in Metric)
+def test_evidence_from_context(ctx: AppContext) -> None:
+    assert ctx.evidence() is None
+    ctx.start_monitoring()
+    evidence = ctx.evidence()
+    assert evidence.cpu.percent == 37.0 and evidence.top_cpu_processes[0].name == "Teams.exe"
+
+
+def test_sample_history_is_always_labelled() -> None:
     assert all(i.is_demo for i in demo_activity())
     assert all(r.is_demo for r in demo_fix_history())
     assert all(t.is_demo for t in demo_tickets())
     assert demo_weekly_summary().is_demo
-
-
-def test_demo_history_is_deterministic() -> None:
-    assert DemoDeviceSource().history(Metric.CPU) == DemoDeviceSource().history(Metric.CPU)
 
 
 @pytest.mark.parametrize("problem", ["laptop slow", "disk is full", "wifi keeps dropping"])
@@ -112,9 +128,15 @@ def test_demo_diagnosis_separates_evidence_and_is_low_risk(problem: str) -> None
 # --- assessment -------------------------------------------------------------------------
 
 
-def _snap(cpu: float = 10, used: float = 4, disk_used: float = 100, online: bool = True) -> SystemSnapshot:
-    return SystemSnapshot(cpu_percent=cpu, memory_used_gb=used, memory_total_gb=16,
-                          disks=[DiskUsage(mount="C:\\", used_gb=disk_used, total_gb=500)], network_online=online)
+def _snap(cpu: float = 10, used: float = 4, disk_used: float = 100,
+          network: NetworkState = NetworkState.ONLINE, growth: list[MemoryGrowth] | None = None) -> SystemSnapshot:
+    return SystemSnapshot(
+        cpu=CpuReading(percent=cpu),
+        memory=MemoryReading(total_gb=16, available_gb=16 - used, used_gb=used, percent=used / 16 * 100),
+        disks=[DiskUsage(mount="C:\\", used_gb=disk_used, total_gb=500)],
+        network=NetworkReport(state=network, detail="x"),
+        memory_growth=growth or [],
+    )
 
 
 def test_assessment_levels() -> None:
@@ -122,4 +144,17 @@ def test_assessment_levels() -> None:
     warn = assess_snapshot(_snap(cpu=75))
     assert warn.state is HealthState.WARNING and warn.reasons == ["CPU usage is 75%"]
     assert assess_snapshot(_snap(disk_used=490)).state is HealthState.ERROR
-    assert assess_snapshot(_snap(online=False)).state is HealthState.WARNING
+    assert assess_snapshot(_snap(network=NetworkState.NO_INTERNET)).state is HealthState.WARNING
+    assert assess_snapshot(_snap(network=NetworkState.DEGRADED)).state is HealthState.WARNING
+
+
+def test_endpoint_outage_is_not_a_device_problem() -> None:
+    assert assess_snapshot(_snap(network=NetworkState.ENDPOINT_UNREACHABLE)).state is HealthState.OK
+    assert assess_snapshot(_snap(network=NetworkState.CHECKS_DISABLED)).state is HealthState.OK
+
+
+def test_memory_growth_raises_attention() -> None:
+    growth = MemoryGrowth(pid=1, name="app.exe", start_mb=300, current_mb=900, rate_mb_per_min=120,
+                          observed_seconds=300, samples=150)
+    result = assess_snapshot(_snap(growth=[growth]))
+    assert result.state is HealthState.WARNING and "app.exe memory grew 600 MB in 5 min" in result.reasons

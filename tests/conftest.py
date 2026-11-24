@@ -14,12 +14,18 @@ from app.config import Settings, load_settings
 from app.core.logging_config import shutdown_logging
 from app.core.orchestrator import AppContext, bootstrap
 from app.database.db import Database
+from app.monitoring.manager import MonitoringManager
+from tests.fakes import FakeBackend
 
 
 @pytest.fixture
 def env(tmp_path: Path) -> dict[str, str]:
-    """An isolated environment: no real .env, all data under tmp_path, offline."""
-    return {"UNSTUCK_DATA_DIR": str(tmp_path / "data"), "UNSTUCK_OFFLINE_MODE": "true"}
+    """An isolated environment: no real .env, all data under tmp_path, offline, test endpoint."""
+    return {
+        "UNSTUCK_DATA_DIR": str(tmp_path / "data"),
+        "UNSTUCK_OFFLINE_MODE": "true",
+        "UNSTUCK_NETWORK_TEST_HOST": "test.example",
+    }
 
 
 @pytest.fixture
@@ -35,7 +41,16 @@ def db(settings: Settings) -> Database:
 
 
 @pytest.fixture
-def ctx(settings: Settings) -> Iterator[AppContext]:
-    context = bootstrap(settings, console_logging=False)
+def fake_backend() -> FakeBackend:
+    return FakeBackend()
+
+
+@pytest.fixture
+def ctx(settings: Settings, fake_backend: FakeBackend) -> Iterator[AppContext]:
+    """App context whose live monitoring reads mocked system data, synchronously (no threads).
+    Tests advance monitoring with ``ctx.monitoring.tick()``."""
+    manager = MonitoringManager(live_backend=lambda: fake_backend, threaded=False)
+    context = bootstrap(settings, console_logging=False, monitoring=manager)
     yield context
+    context.monitoring.stop()
     shutdown_logging()

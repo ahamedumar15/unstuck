@@ -10,10 +10,10 @@ measures whether things improved. If they didn't, it drafts an evidence-backed I
 Everything runs locally. AI is optional: a free Gemini key or a local Ollama/Gemma model
 can be added, and a rule-based engine always works offline.
 
-> **Status: Phase 1 (desktop UI).** All six pages work: Overview, AI Assistant, Device
-> Health, Fix History, IT Tickets and Settings. Live monitoring arrives in Phase 2. Until
-> then pages show honest "not connected" states. To preview the full experience with
-> clearly labelled sample data, turn on **Demo mode** (Settings, or the banner on Overview).
+> **Status: Phase 2 (real monitoring).** Overview and Device Health show live CPU, memory,
+> disk, process and network data measured on this laptop, without freezing the UI. Demo mode
+> runs a labelled simulation with startable scenarios (growing memory, high CPU, low disk,
+> network instability). The diagnosis engine arrives in the next phase.
 
 ## Requirements
 
@@ -63,6 +63,9 @@ variables take precedence. See [.env.example](.env.example).
 | `UNSTUCK_DEMO_MODE` | `false` | Demo mode |
 | `UNSTUCK_OFFLINE_MODE` | `false` | Never contact any AI service |
 | `UNSTUCK_SHARE_PROCESS_NAMES` | `false` | Allow process names to be sent to cloud AI |
+| `UNSTUCK_NETWORK_CHECKS` | `true` | Periodic TCP connectivity checks |
+| `UNSTUCK_NETWORK_TEST_HOST` | `www.msftconnecttest.com` | Connectivity test endpoint |
+| `UNSTUCK_NETWORK_TEST_PORT` | `80` | Test endpoint port |
 
 Changes made on the Settings page are saved locally and override these values. The API
 key can only be set in the environment or `.env`.
@@ -71,7 +74,8 @@ key can only be set in the environment or `.env`.
 
 - **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons.
 - **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line.
-- **Demo mode** fills every page with sample data marked **DEMO DATA**. Nothing is executed or saved.
+- **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings.
+- **Demo mode** switches to a simulation marked **DEMO DATA**. Start and stop scenarios on Device Health. Nothing is executed or saved.
 - **Settings → Test connection** checks a local Ollama server.
 
 ## Privacy and safety
@@ -85,4 +89,4 @@ key can only be set in the environment or `.env`.
 ## Project layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layer map, startup sequence and
-migration rules, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.
+migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.

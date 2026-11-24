@@ -7,8 +7,8 @@ from datetime import datetime
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from app.core.assessment import assess_snapshot
-from app.core.models import ActivityItem, HealthState, SystemSnapshot, WeeklySummary
+from app.core.assessment import NETWORK_TEXT, assess_snapshot
+from app.core.models import ActivityItem, DiskUsage, HealthState, NetworkState, SystemSnapshot, WeeklySummary
 from app.demo.data import demo_activity, demo_weekly_summary
 from app.ui.components.badges import DemoBadge, StatusBadge, verdict_pill
 from app.ui.components.card import Card
@@ -21,6 +21,24 @@ from app.ui.components.state_view import StateKind, StateView
 from app.ui.pages.shared import data_source_banner, relative_time
 from app.ui.services import PageKey, UiServices
 from app.ui.styles.theme import PALETTE
+
+
+NETWORK_COLORS: dict[NetworkState, str] = {
+    NetworkState.ONLINE: PALETTE.ok,
+    NetworkState.ENDPOINT_UNREACHABLE: PALETTE.ok,
+    NetworkState.DEGRADED: PALETTE.warning,
+    NetworkState.DNS_FAILURE: PALETTE.warning,
+    NetworkState.NO_INTERNET: PALETTE.error,
+    NetworkState.NO_NETWORK: PALETTE.error,
+}
+
+
+def system_disk(snapshot: SystemSnapshot) -> DiskUsage | None:
+    """The Windows system drive (C:) if present, otherwise the first readable drive."""
+    for disk in snapshot.disks:
+        if disk.mount.upper().startswith("C:"):
+            return disk
+    return snapshot.disks[0] if snapshot.disks else None
 
 
 def greeting(now: datetime | None = None) -> str:
@@ -80,10 +98,7 @@ class OverviewPage(Page):
         self.process_card.add_header_widget(self.process_demo_badge)
         self.process_table = ProcessTable(show_pid=False)
         self.process_card.body.addWidget(self.process_table)
-        self.process_empty = StateView(
-            StateKind.DISCONNECTED, "No live process data", "Process monitoring connects in the next update.",
-            compact=True,
-        )
+        self.process_empty = StateView(StateKind.LOADING, "Reading processes…", compact=True)
         self.process_card.body.addWidget(self.process_empty)
         self.process_card.body.addStretch(1)
 
@@ -111,8 +126,7 @@ class OverviewPage(Page):
             self.banner_slot.addWidget(banner)
 
         source = self.services.ctx.data_source
-        snapshot = source.snapshot()
-        self._show_snapshot(snapshot)
+        self._show_snapshot(source.snapshot(), connected=source.connected)
 
         if source.is_demo:
             self._show_summary(demo_weekly_summary())
@@ -125,13 +139,22 @@ class OverviewPage(Page):
             except Exception:
                 self._show_activity_error()
 
-    def _show_snapshot(self, snapshot: SystemSnapshot | None) -> None:
+    def live_update(self) -> None:
+        """Called every second by the main window while this page is visible."""
+        source = self.services.ctx.data_source
+        self._show_snapshot(source.snapshot(), connected=source.connected)
+
+    def _show_snapshot(self, snapshot: SystemSnapshot | None, *, connected: bool) -> None:
         if snapshot is None:
-            self.status_badge.set_state(HealthState.SKIPPED, "Not connected")
-            self.status_headline.setText("Live device status isn't available yet")
-            self.status_reasons.setText("Device monitoring connects in the next update.")
+            measuring = connected
+            self.status_badge.set_state(HealthState.SKIPPED, "Measuring…" if measuring else "Not connected")
+            self.status_headline.setText("Taking the first readings…" if measuring
+                                         else "Live device status isn't available")
+            self.status_reasons.setText("This takes a couple of seconds." if measuring
+                                        else "Monitoring isn't running.")
+            reason = "Measuring…" if measuring else "Not connected"
             for card in (self.cpu_card, self.ram_card, self.disk_card, self.network_card):
-                card.set_unavailable("Not connected")
+                card.set_unavailable(reason)
             self.process_table.hide()
             self.process_empty.show()
             self.process_demo_badge.hide()
@@ -143,31 +166,51 @@ class OverviewPage(Page):
         self.status_headline.setText(assessment.headline)
         self.status_reasons.setText(" · ".join(assessment.reasons) or "No readings above warning levels.")
 
-        self.cpu_card.set_value(f"{snapshot.cpu_percent:.0f}%", "Across all cores", percent=snapshot.cpu_percent,
-                                is_demo=demo)
+        cpu = snapshot.cpu
+        cpu_caption = f"{cpu.logical_cores} logical cores" if cpu.logical_cores else "All cores"
+        if cpu.frequency_mhz:
+            cpu_caption += f" · {cpu.frequency_mhz / 1000:.1f} GHz"
+        self.cpu_card.set_value(f"{cpu.percent:.0f}%", cpu_caption, percent=cpu.percent, is_demo=demo)
+        mem = snapshot.memory
         self.ram_card.set_value(
-            f"{snapshot.memory_percent:.0f}%",
-            f"{snapshot.memory_used_gb:.1f} of {snapshot.memory_total_gb:.0f} GB",
-            percent=snapshot.memory_percent, is_demo=demo,
+            f"{mem.percent:.0f}%", f"{mem.used_gb:.1f} of {mem.total_gb:.0f} GB · {mem.available_gb:.1f} GB free",
+            percent=mem.percent, is_demo=demo,
         )
-        if snapshot.disks:
-            disk = snapshot.disks[0]
-            self.disk_card.set_value(
-                f"{disk.percent:.0f}%", f"{disk.mount} · {disk.total_gb - disk.used_gb:.0f} GB free",
-                percent=disk.percent, is_demo=demo,
-            )
+        disk = system_disk(snapshot)
+        if disk is not None:
+            self.disk_card.set_value(f"{disk.percent:.0f}%", f"{disk.mount} · {disk.available_gb:.0f} GB free",
+                                     percent=disk.percent, is_demo=demo)
         else:
-            self.disk_card.set_unavailable("No drives reported")
-        if snapshot.network_online:
-            latency = f"{snapshot.latency_ms:.0f} ms latency" if snapshot.latency_ms is not None else "Latency unknown"
-            self.network_card.set_value("Online", latency, is_demo=demo, value_color=PALETTE.ok)
-        else:
-            self.network_card.set_value("Offline", "No connection", is_demo=demo, value_color=PALETTE.warning)
+            self.disk_card.set_unavailable("Reading drives…" if not snapshot.errors else "No readable drives")
+        self._show_network(snapshot, demo)
 
-        self.process_table.set_processes(snapshot.top_processes, limit=5)
-        self.process_table.show()
-        self.process_empty.hide()
-        self.process_demo_badge.setVisible(demo)
+        if snapshot.top_processes:
+            self.process_table.set_processes(snapshot.top_processes, limit=5)
+            self.process_table.show()
+            self.process_empty.hide()
+        else:
+            self.process_table.hide()
+            self.process_empty.show()
+        self.process_demo_badge.setVisible(demo and bool(snapshot.top_processes))
+
+    def _show_network(self, snapshot: SystemSnapshot, demo: bool) -> None:
+        report = snapshot.network
+        if report is None:
+            self.network_card.set_unavailable("Checking…")
+            return
+        text = NETWORK_TEXT[report.state]
+        color = NETWORK_COLORS.get(report.state, PALETTE.text_faint)
+        if report.state in {NetworkState.ONLINE, NetworkState.DEGRADED}:
+            caption = f"{report.latency_ms:.0f} ms to test endpoint" if report.latency_ms is not None else ""
+            if report.connection_loss_percent:
+                caption += f" · {report.connection_loss_percent:.0f}% failed connections"
+        elif report.state is NetworkState.ENDPOINT_UNREACHABLE:
+            caption = "Internet OK · test endpoint not answering"
+        elif report.state is NetworkState.CHECKING:
+            caption = "First check runs within 10 s"
+        else:
+            caption = report.detail
+        self.network_card.set_value(text, caption, is_demo=demo, value_color=color)
 
     def _show_summary(self, summary: WeeklySummary) -> None:
         if summary.minutes_saved is None:

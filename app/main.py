@@ -84,9 +84,13 @@ def run_gui() -> int:
         QMessageBox.critical(None, APP_NAME, f"{exc.user_message}\n\n{exc}")
         return 2
 
+    ctx.start_monitoring()  # background threads; the UI only reads the results
     window = MainWindow(ctx)
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        ctx.monitoring.stop()
 
 
 def main(argv: list[str] | None = None) -> int:

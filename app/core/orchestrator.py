@@ -15,13 +15,14 @@ from typing import Any
 
 from app import __version__
 from app.config import USER_EDITABLE_FIELDS, Settings, load_settings
-from app.core.data_source import DeviceDataSource, NotConnectedSource
+from app.core.data_source import DeviceDataSource
 from app.core.errors import ConfigError
 from app.core.events import EventBus, EventNames
 from app.core.health import run_health_checks
 from app.core.logging_config import configure_logging
-from app.core.models import AuditActor, HealthReport
+from app.core.models import AuditActor, EvidenceSnapshot, HealthReport
 from app.database.db import Database
+from app.monitoring.manager import MonitoringManager
 from app.database.repositories import (
     AuditLogRepository,
     DiagnosticSessionRepository,
@@ -62,7 +63,8 @@ class AppContext:
     events: EventBus
     repos: Repositories
     log_file: Path
-    _live_source: DeviceDataSource | None = field(default=None)
+    monitoring: MonitoringManager = field(default_factory=MonitoringManager)
+    _monitoring_started: bool = field(default=False)
 
     @property
     def audit(self) -> AuditLogRepository:
@@ -70,12 +72,17 @@ class AppContext:
 
     @property
     def data_source(self) -> DeviceDataSource:
-        """Device data for the UI: demo data in demo mode, otherwise live (Phase 2) or not connected."""
-        if self.settings.demo_mode:
-            from app.demo.data import DemoDeviceSource
+        """Device data for the UI: live monitoring, the demo simulator, or not connected
+        (before ``start_monitoring`` is called, e.g. in the headless ``--check`` mode)."""
+        return self.monitoring.source
 
-            return DemoDeviceSource()
-        return self._live_source or NotConnectedSource()
+    def start_monitoring(self) -> None:
+        self.monitoring.start(self.settings)
+        self._monitoring_started = True
+
+    def evidence(self) -> EvidenceSnapshot | None:
+        """Standard evidence object from the last 30 s of monitoring (None if not running)."""
+        return self.monitoring.evidence()
 
     def health_check(self) -> HealthReport:
         report = run_health_checks(self.settings, self.db)
@@ -109,11 +116,14 @@ class AppContext:
             actor=AuditActor.USER,
             details=serialized,
         )
+        if self._monitoring_started:
+            self.monitoring.apply(new_settings)  # switches live ↔ simulated, updates network checks
         self.events.publish(EventNames.SETTINGS_CHANGED, changed=sorted(changed))
         return new_settings
 
     def shutdown(self) -> None:
         self.events.publish(EventNames.APP_STOPPING)
+        self.monitoring.stop()
         self.audit.append("app.stopped", "Unstuck stopped")
         logger.info("Unstuck stopped")
 
@@ -128,7 +138,12 @@ def _apply_saved_preferences(base: Settings, repos: Repositories) -> Settings:
         return base
 
 
-def bootstrap(settings: Settings | None = None, *, console_logging: bool = True) -> AppContext:
+def bootstrap(
+    settings: Settings | None = None,
+    *,
+    console_logging: bool = True,
+    monitoring: MonitoringManager | None = None,
+) -> AppContext:
     """Create the application context. Raises ConfigError / DatabaseError on fatal problems."""
     base = settings or load_settings()
     log_file = configure_logging(base.log_dir, base.log_level, secrets=base.secret_values(), console=console_logging)
@@ -160,6 +175,7 @@ def bootstrap(settings: Settings | None = None, *, console_logging: bool = True)
         events=EventBus(),
         repos=repos,
         log_file=log_file,
+        monitoring=monitoring or MonitoringManager(),
     )
     ctx.audit.append("app.started", f"Unstuck {__version__} started", details={"demo_mode": effective.demo_mode})
     ctx.events.publish(EventNames.APP_STARTED)

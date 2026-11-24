@@ -68,15 +68,26 @@ class AuditLogEntry(BaseModel):
     session_id: str | None = None
 
 
-# --- System metrics (populated by demo data in Phase 1, live monitoring from Phase 2) ---
+# --- System monitoring ---------------------------------------------------------------
+# Readings come from live monitoring (``is_demo=False``) or the demo simulator (``True``).
 
-class ProcessInfo(BaseModel):
+
+class CpuReading(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    pid: int
-    name: str
-    cpu_percent: float
-    memory_mb: float
+    percent: float
+    logical_cores: int | None = None
+    physical_cores: int | None = None
+    frequency_mhz: float | None = None  # None when Windows doesn't report it
+
+
+class MemoryReading(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    total_gb: float
+    available_gb: float
+    used_gb: float
+    percent: float
 
 
 class DiskUsage(BaseModel):
@@ -85,30 +96,186 @@ class DiskUsage(BaseModel):
     mount: str
     used_gb: float
     total_gb: float
+    free_gb: float | None = None
 
     @property
     def percent(self) -> float:
         return 0.0 if self.total_gb <= 0 else min(100.0, self.used_gb / self.total_gb * 100)
 
+    @property
+    def available_gb(self) -> float:
+        return self.free_gb if self.free_gb is not None else max(0.0, self.total_gb - self.used_gb)
+
+
+class DiskIo(BaseModel):
+    """System-wide disk throughput, computed from counter deltas."""
+
+    model_config = ConfigDict(frozen=True)
+
+    read_bytes_per_s: float
+    write_bytes_per_s: float
+
+
+class ProcessInfo(BaseModel):
+    """Only non-sensitive fields: no command line, path, user, or window title."""
+
+    model_config = ConfigDict(frozen=True)
+
+    pid: int
+    name: str
+    cpu_percent: float  # share of total machine CPU (0–100), like Task Manager
+    memory_mb: float
+    memory_percent: float | None = None
+    status: str | None = None
+
+
+class MemoryGrowth(BaseModel):
+    """A process whose memory rose steadily while observed. Not proof of a leak."""
+
+    model_config = ConfigDict(frozen=True)
+
+    pid: int
+    name: str
+    start_mb: float
+    current_mb: float
+    rate_mb_per_min: float
+    observed_seconds: float
+    samples: int
+
+    @property
+    def growth_mb(self) -> float:
+        return self.current_mb - self.start_mb
+
+
+class NetworkState(StrEnum):
+    CHECKING = "checking"  # no check completed yet
+    ONLINE = "online"
+    DEGRADED = "degraded"  # reachable, but slow or losing connections
+    ENDPOINT_UNREACHABLE = "endpoint_unreachable"  # internet works; the test endpoint doesn't
+    DNS_FAILURE = "dns_failure"  # internet works; name resolution fails
+    NO_INTERNET = "no_internet"  # adapter up, nothing reachable
+    NO_NETWORK = "no_network"  # no adapter connected
+    CHECKS_DISABLED = "checks_disabled"
+
+
+class NetworkInterface(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    is_up: bool
+    is_virtual: bool = False
+    speed_mbps: float | None = None
+    sent_bytes_per_s: float | None = None
+    recv_bytes_per_s: float | None = None
+    errors: int = 0
+    drops: int = 0
+
+
+class NetworkReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    state: NetworkState
+    checked_at: datetime | None = None
+    endpoint: str | None = None
+    latency_ms: float | None = None
+    connection_loss_percent: float | None = None
+    """Failed TCP connection attempts to the endpoint, as a percentage (not ICMP loss)."""
+    attempts: int = 0
+    dns_ok: bool | None = None
+    reference_reachable: bool | None = None
+    interfaces: list[NetworkInterface] = Field(default_factory=list)
+    detail: str = ""
+
+    @property
+    def internet_ok(self) -> bool:
+        return self.state in {
+            NetworkState.ONLINE, NetworkState.DEGRADED,
+            NetworkState.ENDPOINT_UNREACHABLE, NetworkState.DNS_FAILURE,
+        }
+
+
+class CollectionError(BaseModel):
+    """A metric that could not be collected (shown to the user, never hidden)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source: str
+    message: str
+    occurred_at: datetime = Field(default_factory=utc_now)
+
 
 class SystemSnapshot(BaseModel):
-    """One point-in-time reading of the device. ``is_demo`` marks sample data."""
+    """Latest reading of the device. ``is_demo`` marks simulated data."""
 
     model_config = ConfigDict(frozen=True)
 
     taken_at: datetime = Field(default_factory=utc_now)
     is_demo: bool = False
-    cpu_percent: float
-    memory_used_gb: float
-    memory_total_gb: float
+    cpu: CpuReading
+    memory: MemoryReading
     disks: list[DiskUsage] = Field(default_factory=list)
-    network_online: bool
-    latency_ms: float | None = None
-    top_processes: list[ProcessInfo] = Field(default_factory=list)
+    disk_io: DiskIo | None = None
+    network: NetworkReport | None = None
+    top_processes: list[ProcessInfo] = Field(default_factory=list)  # by CPU
+    top_memory_processes: list[ProcessInfo] = Field(default_factory=list)
+    process_count: int | None = None
+    restricted_process_count: int = 0  # processes Windows wouldn't let us read fully
+    memory_growth: list[MemoryGrowth] = Field(default_factory=list)
+    errors: list[CollectionError] = Field(default_factory=list)
+    simulated_scenarios: list[str] = Field(default_factory=list)
+
+    # Convenience accessors used across the UI.
+    @property
+    def cpu_percent(self) -> float:
+        return self.cpu.percent
 
     @property
     def memory_percent(self) -> float:
-        return 0.0 if self.memory_total_gb <= 0 else self.memory_used_gb / self.memory_total_gb * 100
+        return self.memory.percent
+
+    @property
+    def memory_used_gb(self) -> float:
+        return self.memory.used_gb
+
+    @property
+    def memory_total_gb(self) -> float:
+        return self.memory.total_gb
+
+    @property
+    def network_online(self) -> bool | None:
+        """True/False once checked; None while unknown or checks are disabled."""
+        if self.network is None or self.network.state in {NetworkState.CHECKING, NetworkState.CHECKS_DISABLED}:
+            return None
+        return self.network.internet_ok
+
+    @property
+    def latency_ms(self) -> float | None:
+        return self.network.latency_ms if self.network else None
+
+
+class EvidenceSnapshot(BaseModel):
+    """Standard evidence object captured for a diagnosis. Stays on this device."""
+
+    model_config = ConfigDict(frozen=True)
+
+    taken_at: datetime
+    sampling_started_at: datetime
+    sampling_duration_s: float
+    sample_count: int
+    cpu_percent_avg: float
+    cpu_percent_max: float
+    cpu: CpuReading
+    memory: MemoryReading
+    disks: list[DiskUsage]
+    disk_io: DiskIo | None
+    network: NetworkReport | None
+    top_cpu_processes: list[ProcessInfo]
+    top_memory_processes: list[ProcessInfo]
+    memory_growth: list[MemoryGrowth]
+    restricted_process_count: int
+    errors: list[CollectionError]
+    is_simulated: bool
+    simulated_scenarios: list[str]
 
 
 class MetricSeries(BaseModel):

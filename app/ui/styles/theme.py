@@ -145,6 +145,8 @@ def build_stylesheet(p: Palette = PALETTE) -> str:
         border-radius: 15px; padding: 6px 14px; font-weight: 500;
     }}
     QPushButton[variant="chip"]:hover {{ border-color: {p.accent}; background: {p.accent_soft}; }}
+    QPushButton[variant="chip"]:checked {{ border-color: {p.accent}; background: {p.accent_soft}; color: {p.text};
+                                          font-weight: 600; }}
 
     /* ---- inputs ---- */
     QLineEdit, QPlainTextEdit, QComboBox, QSpinBox {{

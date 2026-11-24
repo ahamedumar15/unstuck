@@ -8,10 +8,13 @@ from app.ui.components.banner import Banner
 from app.ui.services import UiServices
 
 NOT_CONNECTED_TEXT = (
-    "Live monitoring isn't connected yet — it arrives in the next update. "
-    "Nothing on this page is a measurement until then."
+    "Live monitoring isn't running, so nothing on this page is a measurement. "
+    "Restart Unstuck to start monitoring."
 )
-DEMO_TEXT = "Demo mode is on. Values marked DEMO DATA are samples, not measurements of this laptop."
+DEMO_TEXT = (
+    "Demo mode is on. Device values are SIMULATED, not measurements of this laptop. "
+    "Start scenarios from Device Health."
+)
 
 
 def data_source_banner(services: UiServices) -> Banner | None:
@@ -42,6 +45,15 @@ def relative_time(moment: datetime, now: datetime | None = None) -> str:
         return f"{int(seconds // 3600)} h ago"
     days = int(seconds // 86400)
     return "yesterday" if days == 1 else f"{days} days ago"
+
+
+def format_rate(bytes_per_s: float | None) -> str:
+    if bytes_per_s is None:
+        return "—"
+    for unit, size in (("GB/s", 1024**3), ("MB/s", 1024**2), ("KB/s", 1024)):
+        if bytes_per_s >= size:
+            return f"{bytes_per_s / size:.1f} {unit}"
+    return f"{bytes_per_s:.0f} B/s"
 
 
 def format_duration(seconds: float | None) -> str:
