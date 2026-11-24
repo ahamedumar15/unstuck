@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import socket
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.actions import temp_cleanup
+from app.actions.models import ProcessIdentity
 
 from app.monitoring.backend import (
     RawDisk,
@@ -16,6 +20,7 @@ from app.monitoring.backend import (
 
 GB = 1024**3
 MB = 1024**2
+ME = "LAPTOP\\jo"
 
 
 class FakeClock:
@@ -120,3 +125,94 @@ class FakeBackend:
         if ip not in self.reachable:
             raise ConnectionRefusedError("refused")
         return self.reachable[ip]
+
+
+class FakeActionOps:
+    """Controllable platform. Records every state-changing call."""
+
+    simulated = False
+
+    def __init__(self, temp_roots: list[Path] | None = None, extra: dict[int, list] | None = None) -> None:
+        # pid → [name, create_time, username, windows, exits_when_asked]
+        self.procs: dict[int, list] = {
+            100: ["chrome.exe", 1000.0, ME, 1, True],
+            200: ["leaky.exe", 2000.0, ME, 1, False],
+            300: ["svchost.exe", 3000.0, "NT AUTHORITY\\SYSTEM", 0, False],
+            400: ["MsMpEng.exe", 4000.0, "NT AUTHORITY\\SYSTEM", 0, False],
+            500: ["other.exe", 5000.0, "LAPTOP\\someone_else", 1, True],
+            600: ["svc.exe", 6000.0, ME, 0, False],
+            700: ["background.exe", 7000.0, ME, 0, False],
+            800: ["secret.exe", 8000.0, None, 1, True],
+            900: ["unstuck.exe", 9000.0, ME, 1, True],
+            950: ["python.exe", 9500.0, ME, 1, True],
+        }
+        self.procs.update(extra or {})
+        self.services = {600}
+        self.own = {950}
+        self.roots = temp_roots or []
+        self.recycle = (12, 2 * GB)
+        self.calls: list[tuple] = []
+        self.dns_fails = False
+
+    def identity(self, pid):  # noqa: ANN001, ANN201
+        p = self.procs.get(pid)
+        return ProcessIdentity(pid=pid, name=p[0], create_time=p[1], username=p[2]) if p else None
+
+    def current_username(self):  # noqa: ANN201
+        return ME
+
+    def service_pids(self):  # noqa: ANN201
+        return set(self.services)
+
+    def own_pids(self):  # noqa: ANN201
+        return set(self.own)
+
+    def process_memory_mb(self, pid):  # noqa: ANN001, ANN201
+        return 1500.0 if pid in self.procs else None
+
+    def window_count(self, pid):  # noqa: ANN001, ANN201
+        return self.procs[pid][3] if pid in self.procs else 0
+
+    def request_close(self, pid):  # noqa: ANN001, ANN201
+        self.calls.append(("request_close", pid))
+        p = self.procs.get(pid)
+        if not p or p[3] == 0:
+            return 0
+        if p[4]:
+            del self.procs[pid]
+        return p[3]
+
+    def wait_for_exit(self, identity, timeout_s):  # noqa: ANN001, ANN201
+        return not identity.same_process(self.identity(identity.pid))
+
+    def terminate(self, identity):  # noqa: ANN001, ANN201
+        self.calls.append(("terminate", identity.pid))
+        self.procs.pop(identity.pid, None)
+
+    def approved_temp_roots(self):  # noqa: ANN201
+        roots = []
+        for r in self.roots:
+            try:
+                roots.append(temp_cleanup.validate_root(r))
+            except (OSError, temp_cleanup.UnsafeRootError):
+                pass
+        return roots
+
+    def scan_temp(self, older_than_days, time_budget_s=20.0):  # noqa: ANN001, ANN201
+        return temp_cleanup.scan(self.approved_temp_roots(), older_than_days)
+
+    def clean_temp(self, older_than_days):  # noqa: ANN001, ANN201
+        self.calls.append(("clean_temp", older_than_days))
+        return temp_cleanup.clean(self.approved_temp_roots(), older_than_days)
+
+    def recycle_bin_info(self):  # noqa: ANN201
+        return self.recycle
+
+    def empty_recycle_bin(self):  # noqa: ANN201
+        self.calls.append(("empty_recycle_bin",))
+        self.recycle = (0, 0)
+
+    def flush_dns(self):  # noqa: ANN201
+        self.calls.append(("flush_dns",))
+        if self.dns_fails:
+            raise OSError("DnsFlushResolverCache failed")

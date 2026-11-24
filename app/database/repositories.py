@@ -216,14 +216,15 @@ class FixHistoryRepository:
         decided_at: datetime | None = None,
         executed_at: datetime | None = None,
         result_status: str | None = None,
+        result_detail: str | None = None,
         verdict: VerificationVerdict = VerificationVerdict.NOT_RUN,
         params: Mapping[str, Any] | None = None,
     ) -> int:
         with self._db.connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO fix_history (session_id, action_id, action_title, action_params_json,
-                       preview_text, approved, decided_at, executed_at, result_status, verdict)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       preview_text, approved, decided_at, executed_at, result_status, result_detail, verdict)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     session_id,
                     action_id,
@@ -234,6 +235,7 @@ class FixHistoryRepository:
                     (decided_at or utc_now()).isoformat(),
                     executed_at.isoformat() if executed_at else None,
                     result_status,
+                    result_detail,
                     verdict.value,
                 ),
             )

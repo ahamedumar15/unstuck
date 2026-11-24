@@ -1,110 +1,155 @@
-"""The fixed registry of actions Unstuck may ever recommend.
+"""The fixed registry of actions. Nothing outside ``REGISTRY`` can ever be previewed or run.
 
-Neither the rules nor an AI model can invent an action: a recommendation is valid only if
-its ID is in ``ACTIONS`` and ``is_eligible`` accepts its parameters. Execution (with
-approval, safety validation and verification) is implemented in the actions phase.
+Neither the rules nor an AI model can invent an action: an action ID must be a registry key,
+its parameters must validate against the action's strict model, and execution only happens
+through ``ActionExecutor`` with a matching, unexpired, single-use human approval.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
-from app.core.models import FixRecommendation, RiskLevel
+from pydantic import BaseModel, ValidationError
+
+from app.actions.params import CleanTempParams, EndProcessParams, NoParams, ProcessParams
+from app.actions.process_safety import RESERVED_PIDS, is_protected_name
+from app.core.models import RiskLevel
 from app.diagnosis.schema import IssueCategory, ParamValue
-from app.i18n import t
+
+if TYPE_CHECKING:
+    from app.actions.handlers import ActionContext, PreviewParts
+    from app.actions.models import ActionPreview, ExecutionResult
 
 
 class ActionId(StrEnum):
     CLOSE_APP = "close_app"
+    END_LEAKING_PROCESS = "end_leaking_process"
     CLEAN_TEMP_FILES = "clean_temp_files"
+    EMPTY_RECYCLE_BIN = "empty_recycle_bin"
     FLUSH_DNS = "flush_dns"
     CREATE_IT_TICKET = "create_it_ticket"
 
 
 @dataclass(frozen=True, slots=True)
-class ActionSpec:
+class ActionDefinition:
     id: ActionId
     categories: frozenset[IssueCategory]
     risk: RiskLevel
     reversible: bool
     changes_system: bool
-    required_params: tuple[str, ...] = ()
+    executable: bool
+    params_model: type[BaseModel]
+    preconditions: tuple[str, ...]  # documented checks performed by the preview/validator
+    verification: tuple[str, ...]  # what the verification engine must measure afterwards
+    preview: Callable[[ActionContext, BaseModel], PreviewParts]
+    execute: Callable[[ActionContext, BaseModel, ActionPreview], ExecutionResult]
+
+    @property
+    def display_name_key(self) -> str:
+        return f"action.{self.id.value}.title"
+
+    @property
+    def description_key(self) -> str:
+        return f"action.{self.id.value}.description"
+
+    @property
+    def recovery_key(self) -> str:
+        return f"action.{self.id.value}.recovery"
 
 
-ACTIONS: dict[ActionId, ActionSpec] = {
-    ActionId.CLOSE_APP: ActionSpec(
-        ActionId.CLOSE_APP, frozenset({IssueCategory.HIGH_MEMORY, IssueCategory.HIGH_CPU}),
-        RiskLevel.MEDIUM, reversible=True, changes_system=True, required_params=("pid", "name"),
-    ),
-    ActionId.CLEAN_TEMP_FILES: ActionSpec(
-        ActionId.CLEAN_TEMP_FILES, frozenset({IssueCategory.LOW_DISK}),
-        RiskLevel.LOW, reversible=False, changes_system=True, required_params=("days", "gb"),
-    ),
-    ActionId.FLUSH_DNS: ActionSpec(
-        ActionId.FLUSH_DNS, frozenset({IssueCategory.NETWORK}),
-        RiskLevel.LOW, reversible=True, changes_system=True,
-    ),
-    ActionId.CREATE_IT_TICKET: ActionSpec(
-        ActionId.CREATE_IT_TICKET, frozenset(IssueCategory),
-        RiskLevel.LOW, reversible=True, changes_system=False,
-    ),
-}
+def _build() -> dict[ActionId, ActionDefinition]:
+    from app.actions import handlers as h
 
-# Processes Unstuck must never close: Windows components, security software, the shell,
-# and Unstuck itself. Compared case-insensitively.
-PROTECTED_PROCESS_NAMES: frozenset[str] = frozenset(
-    n.lower()
-    for n in (
-        "System", "Registry", "Secure System", "MemCompression", "Memory Compression", "Idle",
-        "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "lsaiso.exe",
-        "svchost.exe", "dwm.exe", "explorer.exe", "sihost.exe", "fontdrvhost.exe", "ctfmon.exe",
-        "spoolsv.exe", "audiodg.exe", "taskhostw.exe", "RuntimeBroker.exe", "conhost.exe", "dllhost.exe",
-        "SearchIndexer.exe", "SearchHost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe",
-        "TextInputHost.exe", "WmiPrvSE.exe", "wlanext.exe", "SecurityHealthService.exe",
-        "SecurityHealthSystray.exe", "MsMpEng.exe", "NisSrv.exe", "MpDefenderCoreService.exe",
-        "smartscreen.exe", "SgrmBroker.exe", "WUDFHost.exe", "LsaIso.exe", "System Idle Process",
-        "python.exe", "pythonw.exe", "Unstuck.exe",
-    )
-)
+    proc_checks = ("process still running with the previewed PID, name and start time",
+                   "not a Windows, security or antivirus process", "not a Windows service",
+                   "owned by the current user", "not Unstuck itself")
+    return {
+        ActionId.CLOSE_APP: ActionDefinition(
+            ActionId.CLOSE_APP, frozenset({IssueCategory.HIGH_MEMORY, IssueCategory.HIGH_CPU}),
+            RiskLevel.MEDIUM, reversible=True, changes_system=True, executable=True, params_model=ProcessParams,
+            preconditions=(*proc_checks, "has a window that can receive a normal close request"),
+            verification=("process_exited", "memory_released", "cpu_reduced"),
+            preview=h.preview_close_app, execute=h.execute_close_app,
+        ),
+        ActionId.END_LEAKING_PROCESS: ActionDefinition(
+            ActionId.END_LEAKING_PROCESS, frozenset({IssueCategory.HIGH_MEMORY}),
+            RiskLevel.MEDIUM, reversible=True, changes_system=True, executable=True, params_model=EndProcessParams,
+            preconditions=(*proc_checks, "currently shows steady memory growth",
+                           "forced end only after a graceful close failed and the user approved it"),
+            verification=("process_exited", "memory_released"),
+            preview=h.preview_end_process, execute=h.execute_end_process,
+        ),
+        ActionId.CLEAN_TEMP_FILES: ActionDefinition(
+            ActionId.CLEAN_TEMP_FILES, frozenset({IssueCategory.LOW_DISK}),
+            RiskLevel.LOW, reversible=False, changes_system=True, executable=True, params_model=CleanTempParams,
+            preconditions=("only the current user's temp folder", "paths resolved and contained",
+                           "no links/junctions/reparse points", "only old, writable regular files",
+                           "locked files skipped", "never directories"),
+            verification=("disk_free_increased",),
+            preview=h.preview_clean_temp, execute=h.execute_clean_temp,
+        ),
+        ActionId.EMPTY_RECYCLE_BIN: ActionDefinition(
+            ActionId.EMPTY_RECYCLE_BIN, frozenset({IssueCategory.LOW_DISK}),
+            RiskLevel.MEDIUM, reversible=False, changes_system=True, executable=True, params_model=NoParams,
+            preconditions=("Recycle Bin not empty", "item count and size disclosed and unchanged since approval"),
+            verification=("disk_free_increased",),
+            preview=h.preview_empty_recycle_bin, execute=h.execute_empty_recycle_bin,
+        ),
+        ActionId.FLUSH_DNS: ActionDefinition(
+            ActionId.FLUSH_DNS, frozenset({IssueCategory.NETWORK}),
+            RiskLevel.LOW, reversible=True, changes_system=True, executable=True, params_model=NoParams,
+            preconditions=("user-level Windows API; no administrator rights",),
+            verification=("dns_resolves", "network_state"),
+            preview=h.preview_flush_dns, execute=h.execute_flush_dns,
+        ),
+        ActionId.CREATE_IT_TICKET: ActionDefinition(
+            ActionId.CREATE_IT_TICKET, frozenset(IssueCategory),
+            RiskLevel.LOW, reversible=True, changes_system=False, executable=False, params_model=NoParams,
+            preconditions=("drafted locally; never sent without review",),
+            verification=(),
+            preview=h.preview_ticket, execute=h.execute_ticket,
+        ),
+    }
+
+
+_REGISTRY: dict[ActionId, ActionDefinition] | None = None
+
+
+def registry() -> dict[ActionId, ActionDefinition]:
+    global _REGISTRY
+    if _REGISTRY is None:
+        _REGISTRY = _build()
+    return _REGISTRY
+
+
+def get_definition(action_id: str) -> ActionDefinition | None:
+    try:
+        return registry()[ActionId(action_id)]
+    except ValueError:
+        return None
 
 
 def is_protected_process(name: str | None, pid: int | None = None, own_pids: frozenset[int] = frozenset()) -> bool:
-    if pid is not None and (pid <= 4 or pid in own_pids):
+    """Static check used while *diagnosing* (live checks happen again in preview/execution)."""
+    if pid is not None and (pid in RESERVED_PIDS or pid in own_pids):
         return True
-    return not name or name.strip().lower() in PROTECTED_PROCESS_NAMES
+    return is_protected_name(name)
 
 
 def is_eligible(action_id: str | None, category: IssueCategory, params: dict[str, ParamValue]) -> bool:
-    """Is this action allowed for this diagnosis category with these parameters?"""
+    """May this action be *recommended* for this diagnosis category with these parameters?"""
     if action_id is None:
         return True
+    definition = get_definition(action_id)
+    if definition is None or category not in definition.categories:
+        return False
     try:
-        spec = ACTIONS[ActionId(action_id)]
-    except ValueError:
-        return False  # not in the registry: never allowed
-    if category not in spec.categories:
+        validated = definition.params_model.model_validate(params)
+    except ValidationError:
         return False
-    if any(p not in params for p in spec.required_params):
+    if isinstance(validated, ProcessParams) and is_protected_process(validated.name, validated.pid):
         return False
-    if spec.id is ActionId.CLOSE_APP:
-        pid = params.get("pid")
-        if not isinstance(pid, int) or is_protected_process(str(params.get("name")), pid):
-            return False
     return True
-
-
-def recommendation(action_id: str, params: dict[str, ParamValue], lang: str = "en") -> FixRecommendation:
-    """Localized, user-facing preview of a registry action."""
-    spec = ACTIONS[ActionId(action_id)]
-    p = {k: v for k, v in params.items()}
-    key = f"action.{spec.id.value}"
-    return FixRecommendation(
-        action_id=spec.id.value,
-        title=t(f"{key}.title", lang, **p),
-        summary=t(f"{key}.summary", lang, **p),
-        will_do=[t(f"{key}.do1", lang, **p), t(f"{key}.do2", lang, **p)],
-        will_not_do=[t(f"{key}.dont1", lang, **p), t(f"{key}.dont2", lang, **p)],
-        risk=spec.risk,
-        reversible=spec.reversible,
-    )

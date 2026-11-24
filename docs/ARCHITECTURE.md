@@ -13,7 +13,7 @@
 | `app/diagnosis` | Intent, rules, documented confidence, engine ([DIAGNOSIS.md](DIAGNOSIS.md)) | 3 |
 | `app/i18n` | English / Sinhala / Tamil message catalog for diagnosis text | 3 |
 | `app/ai` | Gemini and Ollama providers, sanitized requests, strict output validation | 3 |
-| `app/actions` | Action registry and eligibility (3); validator, preview, executor (4) | 3–4 |
+| `app/actions` | Registry, process safety, platform ops, temp cleanup, dry-run previews, approvals, executor ([ACTIONS.md](ACTIONS.md)) | 3–4 |
 | `app/verification` | Before/after measurement, honest verdicts | later |
 | `app/tickets` | Evidence-backed IT handoff tickets | later |
 | `app/metrics` | Productivity metrics computed only from recorded history | later |

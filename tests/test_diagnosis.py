@@ -9,15 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from app.actions.registry import ActionId, is_eligible, is_protected_process, recommendation
+from app.actions.registry import ActionId, is_eligible, is_protected_process
+from app.actions.temp_cleanup import CleanupStats
 from app.config import load_settings
 from app.core.models import CollectionError, EvidenceKind, MemoryGrowth, NetworkInterface, NetworkState
 from app.diagnosis.confidence import no_issue_confidence, rule_confidence
-from app.diagnosis.engine import SIMULATED_TEMP, DiagnosticEngine, fix_for
+from app.diagnosis.engine import DiagnosticEngine
 from app.diagnosis.intent import classify
 from app.diagnosis.rules import RuleContext, cpu_rule, disk_rule, memory_rule, network_rule
 from app.diagnosis.schema import DiagnosisSource, IssueCategory, Severity
-from app.diagnosis.temp_scan import TempScanResult, scan_temp
+from app.diagnosis.temp_scan import TempScanResult
 from app.i18n import MESSAGES, t
 from tests.diag_helpers import evidence, network, proc
 
@@ -63,6 +64,7 @@ def test_memory_growth_detected_even_without_high_total() -> None:
     f = memory_rule(evidence(mem_pct=60, growth=[growth]), ctx())
     assert f.triggered and f.severity is Severity.MEDIUM  # fast growth raises LOW → MEDIUM
     assert f.contributing_factor == "leaky.exe using steadily more memory"
+    assert f.recommended_action_id == "end_leaking_process"  # graceful first; force needs its own approval
     assert f.action_params == {"pid": 77, "name": "leaky.exe"}
     assert any(e.key == "ev.memory_growth" and "300 MB to 900 MB" in e.text for e in f.evidence)
 
@@ -112,9 +114,18 @@ def test_low_disk_with_reclaimable_temp_files() -> None:
     temp = TempScanResult(reclaimable_bytes=5 * GB, files=900, older_than_days=1, complete=True)
     f = disk_rule(evidence(disk_used_gb=478, disk_total_gb=480), ctx("disk full", temp=temp))
     assert f.triggered and f.severity is Severity.HIGH  # 2 GB free
-    assert f.recommended_action_id == "clean_temp_files" and f.action_params == {"days": 1, "gb": 5.0}
+    assert f.recommended_action_id == "clean_temp_files" and f.action_params == {"older_than_days": 1}
     assert any(e.key == "ev.temp_reclaimable" for e in f.evidence)
     assert t("lim.temp_only") in f.limitations
+
+
+def test_low_disk_falls_back_to_recycle_bin() -> None:
+    temp = TempScanResult(reclaimable_bytes=int(0.1 * GB), files=10, older_than_days=1, complete=True)
+    c = ctx(temp=temp)
+    c.recycle_bin = lambda: (120, 3 * GB)
+    f = disk_rule(evidence(disk_used_gb=440, disk_total_gb=500), c)
+    assert f.recommended_action_id == "empty_recycle_bin"
+    assert any(e.key == "ev.recycle_bin" and "120 items (3 GB)" in e.text for e in f.evidence)
 
 
 def test_low_disk_with_little_temp_offers_ticket() -> None:
@@ -192,7 +203,8 @@ def test_example_problems_offline(text: str, ev_kwargs: dict, expected: IssueCat
     assert d.source is DiagnosisSource.RULES  # no AI involved
     assert d.evidence and d.explanation and d.likely_contributing_factor
     assert "not a confirmed cause" in d.explanation
-    assert fix_for(d) is not None  # an eligible safe action (or the IT ticket) is always offered
+    # an eligible safe action (or the IT ticket) is always offered
+    assert d.recommended_action_id and is_eligible(d.recommended_action_id, d.issue_category, d.action_params)
 
 
 def test_primary_finding_prefers_users_description_when_both_present() -> None:
@@ -204,7 +216,7 @@ def test_primary_finding_prefers_users_description_when_both_present() -> None:
 def test_no_issue_detected_is_honest() -> None:
     d = engine_for(evidence()).diagnose("My internet keeps disconnecting.")
     assert d.issue_category is IssueCategory.NO_ISSUE_DETECTED and d.severity is Severity.NONE
-    assert d.recommended_action_id is None and fix_for(d) is None
+    assert d.recommended_action_id is None
     assert d.confidence <= 0.65
     assert t("lim.intermittent") in d.limitations
     assert t("lim.intent_mismatch", topic=t("topic.network")) in d.limitations
@@ -226,13 +238,22 @@ def test_limitations_report_data_quality() -> None:
     assert t("lim.simulated") in d.limitations and d.is_simulated
 
 
-def test_simulated_evidence_never_scans_the_real_temp_folder() -> None:
-    called = []
+def test_simulated_evidence_uses_the_simulated_platform_only() -> None:
+    calls = []
+
+    class Ops:
+        def scan_temp(self, days, time_budget_s=0.0):  # noqa: ANN001, ANN202
+            return CleanupStats(files=10, bytes=6 * GB)
+
+        def recycle_bin_info(self):  # noqa: ANN202
+            return None
+
     ev = evidence(disk_used_gb=497, simulated=True)
-    eng = engine_for(ev)
-    eng._temp_scanner = lambda: called.append(1)  # noqa: SLF001
+    eng = DiagnosticEngine(lambda: ev, load_settings, ops=lambda simulated: calls.append(simulated) or Ops())
+    eng.min_sampling_s = eng.evidence_wait_s = 0
     d = eng.diagnose("disk full")
-    assert called == [] and d.action_params == {"days": 1, "gb": round(SIMULATED_TEMP.reclaimable_gb, 1)}
+    assert calls and all(calls)  # never the real laptop's temp folder during a simulation
+    assert d.recommended_action_id == "clean_temp_files"
 
 
 def test_evidence_collection_waits_for_enough_samples() -> None:
@@ -281,7 +302,7 @@ def test_localized_diagnosis_keeps_ids_and_facts(lang: str, script: str) -> None
     numbers = lambda texts: sorted(re.findall(r"\d+(?:\.\d+)?", " ".join(texts)))  # noqa: E731
     assert numbers(e.text for e in other.evidence) == numbers(e.text for e in en.evidence)
     assert "chrome.exe" in other.likely_contributing_factor
-    assert re.search(script, recommendation("close_app", {"pid": 42, "name": "chrome.exe"}, lang).title)
+    assert re.search(script, t("action.close_app.title", lang, name="chrome.exe"))
 
 
 def test_catalog_is_complete_and_consistent() -> None:
@@ -325,29 +346,13 @@ def test_registry_rejects_unknown_and_unsafe_actions() -> None:
     assert not is_eligible("close_app", IssueCategory.NETWORK, {"pid": 50, "name": "chrome.exe"})
     assert not is_eligible("close_app", IssueCategory.HIGH_CPU, {"pid": 50, "name": "lsass.exe"})
     assert not is_eligible("close_app", IssueCategory.HIGH_CPU, {"pid": 4, "name": "foo.exe"})
-    assert not is_eligible("clean_temp_files", IssueCategory.LOW_DISK, {})  # missing params
+    assert not is_eligible("clean_temp_files", IssueCategory.LOW_DISK, {"older_than_days": 99})
+    assert not is_eligible("clean_temp_files", IssueCategory.LOW_DISK, {"path": "C:\\Users"})  # unknown param
+    assert not is_eligible("close_app", IssueCategory.HIGH_CPU, {"pid": 50, "name": "..\\evil.exe"})
     assert is_eligible("close_app", IssueCategory.HIGH_CPU, {"pid": 50, "name": "chrome.exe"})
     assert is_eligible("create_it_ticket", IssueCategory.NO_ISSUE_DETECTED, {})
     assert is_protected_process("Explorer.EXE") and is_protected_process("x.exe", pid=7, own_pids=frozenset({7}))
-    assert {a.value for a in ActionId} == {"close_app", "clean_temp_files", "flush_dns", "create_it_ticket"}
+    assert {a.value for a in ActionId} == {"close_app", "end_leaking_process", "clean_temp_files",
+                                           "empty_recycle_bin", "flush_dns", "create_it_ticket"}
 
 
-# --- temp scan --------------------------------------------------------------------------------------------
-
-
-def test_temp_scan_counts_only_old_files(tmp_path: Path) -> None:
-    old, new = tmp_path / "old.tmp", tmp_path / "sub" / "new.tmp"
-    new.parent.mkdir()
-    old.write_bytes(b"x" * 5000)
-    new.write_bytes(b"y" * 7000)
-    two_days_ago = time.time() - 2 * 86400
-    os.utime(old, (two_days_ago, two_days_ago))
-    result = scan_temp(tmp_path, older_than_days=1)
-    assert result.reclaimable_bytes == 5000 and result.files == 1 and result.complete
-
-
-def test_temp_scan_respects_budget(tmp_path: Path) -> None:
-    for i in range(5):
-        (tmp_path / f"{i}.tmp").write_bytes(b"z")
-    result = scan_temp(tmp_path, older_than_days=0, now=time.time() + 10, max_files=2)
-    assert not result.complete and result.files == 2

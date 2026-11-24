@@ -22,6 +22,9 @@ from app.core.events import EventBus, EventNames
 from app.core.health import run_health_checks
 from app.core.logging_config import configure_logging
 from app.core.models import AuditActor, EvidenceSnapshot, HealthReport
+from app.actions.approvals import ApprovalManager
+from app.actions.executor import ActionExecutor
+from app.actions.preview import ActionPreviewer
 from app.database.db import Database
 from app.diagnosis.engine import DiagnosticEngine
 from app.diagnosis.schema import Diagnosis
@@ -69,13 +72,28 @@ class AppContext:
     monitoring: MonitoringManager = field(default_factory=MonitoringManager)
     _monitoring_started: bool = field(default=False)
     _engine: DiagnosticEngine | None = field(default=None)
+    _actions: ActionExecutor | None = field(default=None)
 
     @property
     def engine(self) -> DiagnosticEngine:
         """The diagnostic engine, reading evidence from the active monitor and current settings."""
         if self._engine is None:
-            self._engine = DiagnosticEngine(lambda: self.monitoring.evidence(), lambda: self.settings)
+            self._engine = DiagnosticEngine(lambda: self.monitoring.evidence(), lambda: self.settings,
+                                            ops=self.monitoring.ops_for)
         return self._engine
+
+    @property
+    def actions(self) -> ActionExecutor:
+        """Preview → approve → execute. The only path that changes anything on the system."""
+        if self._actions is None:
+            def evidence():  # noqa: ANN202
+                return self.monitoring.evidence()
+
+            self._actions = ActionExecutor(
+                ActionPreviewer(self.monitoring.ops_for, evidence), ApprovalManager(), self.monitoring.ops_for,
+                self.repos.audit, self.repos.fixes, evidence,
+            )
+        return self._actions
 
     def record_diagnosis(self, problem: str, diagnosis: Diagnosis, session_id: str | None = None,
                          *, refined: bool = False) -> str | None:

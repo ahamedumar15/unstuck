@@ -74,6 +74,8 @@ class ScenarioController:
         self._clock = clock
         self._lock = threading.Lock()
         self._started: dict[Scenario, float] = {}
+        self.closed_pids: set[int] = set()  # simulated apps closed by demo actions
+        self.recycle_bin_emptied = False
 
     def start(self, scenario: Scenario) -> None:
         with self._lock:
@@ -86,6 +88,8 @@ class ScenarioController:
     def stop_all(self) -> None:
         with self._lock:
             self._started.clear()
+            self.closed_pids.clear()
+            self.recycle_bin_emptied = False
 
     def is_active(self, scenario: Scenario) -> bool:
         with self._lock:
@@ -103,6 +107,9 @@ class ScenarioController:
     def active_names(self) -> list[str]:
         return [SCENARIOS[s].title for s in self.active()]
 
+
+DEMO_CPU_HOG = (7777, "DemoCpuHog.exe")
+DEMO_LEAK = (6666, "DemoLeak.exe")
 
 # (pid, name, share of total CPU %, resident memory MB)
 _BASELINE_PROCESSES: list[tuple[int, str, float, float]] = [
@@ -180,6 +187,8 @@ class SimulatedBackend:
     def processes(self) -> RawProcessSample:
         procs: list[RawProcess] = []
         for pid, name, share, mem in _BASELINE_PROCESSES:
+            if pid in self.controller.closed_pids:
+                continue
             cpu = max(0.0, share + self._noise(share * 0.3)) * CORES
             procs.append(self._proc(pid, name, cpu, mem + self._noise(mem * 0.01)))
         if self.controller.is_active(Scenario.HIGH_CPU):

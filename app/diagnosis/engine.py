@@ -16,12 +16,12 @@ import os
 import time
 from collections.abc import Callable
 
-from app.actions.registry import ActionId, is_eligible, recommendation
+from app.actions.registry import ActionId, is_eligible
 from app.ai.base import AIAssessment, AIProvider, AIProviderError, AIValidationError, validate_assessment
 from app.ai.context import build_request
 from app.config import AIProvider as ProviderChoice
 from app.config import Settings
-from app.core.models import CollectionError, EvidenceKind, EvidenceSnapshot, FixRecommendation
+from app.core.models import CollectionError, EvidenceKind, EvidenceSnapshot
 from app.diagnosis.confidence import no_issue_confidence
 from app.diagnosis.intent import classify
 from app.diagnosis.rules import RuleContext, run_rules, system_disk
@@ -35,7 +35,8 @@ from app.diagnosis.schema import (
     RuleFinding,
     Severity,
 )
-from app.diagnosis.temp_scan import TempScanResult, scan_temp
+from app.actions.platform import SystemOps
+from app.diagnosis.temp_scan import TempScanResult
 from app.i18n import t
 
 logger = logging.getLogger(__name__)
@@ -44,8 +45,7 @@ MIN_SAMPLING_S = 10.0
 EVIDENCE_WAIT_S = 12.0
 SHORT_SAMPLING_S = 20.0
 INTENT_WEIGHT = 1.0
-SIMULATED_TEMP = TempScanResult(reclaimable_bytes=int(9.2 * 1024**3), files=4210, older_than_days=1,
-                                complete=True, simulated=True)
+TEMP_ESTIMATE_BUDGET_S = 3.0  # diagnosis only needs a lower-bound estimate; the preview counts fully
 
 EvidenceProvider = Callable[[], EvidenceSnapshot | None]
 ProvidersFactory = Callable[[Settings], list[AIProvider]]
@@ -71,7 +71,9 @@ class DiagnosticEngine:
         evidence: EvidenceProvider,
         settings: Callable[[], Settings],
         *,
-        temp_scanner: Callable[[], TempScanResult | None] = scan_temp,
+        ops: Callable[[bool], SystemOps] | None = None,
+        temp_scanner: Callable[[], TempScanResult | None] | None = None,
+        recycle_bin: Callable[[], tuple[int, int] | None] | None = None,
         providers: ProvidersFactory = default_providers,
         own_pids: frozenset[int] = frozenset({os.getpid()}),
         sleep: Callable[[float], None] = time.sleep,
@@ -79,7 +81,9 @@ class DiagnosticEngine:
     ) -> None:
         self._evidence = evidence
         self._settings = settings
+        self._ops = ops
         self._temp_scanner = temp_scanner
+        self._recycle_bin = recycle_bin
         self._providers = providers
         self._own_pids = own_pids
         self._sleep = sleep
@@ -117,15 +121,30 @@ class DiagnosticEngine:
                 language=lang, intents=intents.categories,
             )
 
+        # Measurements come from the same platform the actions would use: the real laptop,
+        # or the simulator in demo mode (never mixed).
         def temp() -> TempScanResult | None:
-            if ev.is_simulated:
-                return SIMULATED_TEMP  # never mix this laptop's temp folder into a simulation
             try:
-                return self._temp_scanner()
-            except OSError:
+                if self._temp_scanner is not None:
+                    return self._temp_scanner()
+                if self._ops is None:
+                    return None
+                stats = self._ops(ev.is_simulated).scan_temp(1, time_budget_s=TEMP_ESTIMATE_BUDGET_S)
+                return TempScanResult(reclaimable_bytes=stats.bytes, files=stats.files, older_than_days=1,
+                                      complete=stats.complete, simulated=ev.is_simulated)
+            except (OSError, ValueError, RuntimeError):
                 return None
 
-        ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, own_pids=self._own_pids)
+        def recycle() -> tuple[int, int] | None:
+            try:
+                if self._recycle_bin is not None:
+                    return self._recycle_bin()
+                return self._ops(ev.is_simulated).recycle_bin_info() if self._ops is not None else None
+            except (OSError, RuntimeError):
+                return None
+
+        ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, recycle_bin=recycle,
+                          own_pids=self._own_pids)
         findings = run_rules(ev, ctx)
         return self._compose(findings, ev, intents.categories, intents.explicit, lang)
 
@@ -209,15 +228,6 @@ class DiagnosticEngine:
             "limitations": diagnosis.limitations + [
                 t("lim.ai_unavailable", diagnosis.language, reason=_short_reason(notes))],
         })
-
-
-def fix_for(diagnosis: Diagnosis) -> FixRecommendation | None:
-    """Localized preview of the diagnosis' recommended registry action (if any)."""
-    if not diagnosis.recommended_action_id:
-        return None
-    if not is_eligible(diagnosis.recommended_action_id, diagnosis.issue_category, diagnosis.action_params):
-        return None
-    return recommendation(diagnosis.recommended_action_id, diagnosis.action_params, diagnosis.language)
 
 
 # ---- helpers --------------------------------------------------------------------------------------

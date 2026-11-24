@@ -24,9 +24,11 @@ from PySide6.QtWidgets import (
 from app.config import Language
 from app.core.errors import ConfigError
 from app.core.models import AuditActor
-from app.diagnosis.engine import fix_for
+from app.actions.registry import is_eligible
 from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory
-from app.ui.components.chat import Decision, FixCard, MessageRow, Sender, ThinkingIndicator
+from app.ui.action_flow import ActionFlow
+from app.ui.components.action_card import ActionCard
+from app.ui.components.chat import MessageRow, Sender, ThinkingIndicator
 from app.ui.components.diagnosis_card import DiagnosisCard
 from app.ui.workers import run_in_background
 from app.ui.components.common import button, clear_layout, icon_label, label
@@ -95,7 +97,7 @@ class AssistantPage(Page):
         super().__init__("AI Assistant", "", scrollable=False)
         self.services = services
         self.busy = False
-        self.fix_cards: list[FixCard] = []
+        self.action_flows: dict[int, list[ActionFlow]] = {}
         self.diagnosis_cards: list[DiagnosisCard] = []
 
         # header: language + new conversation
@@ -228,7 +230,7 @@ class AssistantPage(Page):
             item = self.column.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
-        self.fix_cards = []
+        self.action_flows = {}
         self.diagnosis_cards = []
         self.thinking = None
         self.busy = False
@@ -348,40 +350,32 @@ class AssistantPage(Page):
         card.set_diagnosis(refined)
         card.set_ai_status(refined.ai_notes[-1] if refined.ai_notes else "", busy=False)
         self.services.ctx.record_diagnosis(problem, refined, session_id=session_id, refined=True)
-        # Only replace the fix card if the user hasn't decided yet.
-        existing = [c for c in self.fix_cards if c.parent() is not None and c.property("slot_id") == id(fix_slot)]
-        if all(c.decision is Decision.PENDING for c in existing):
-            for c in existing:
-                self.fix_cards.remove(c)
+        # Only replace the fix if the user hasn't acted on it yet and the action changed.
+        flows = self.action_flows.get(id(fix_slot), [])
+        untouched = all(f.card.state.value in ("loading", "preview") for f in flows)
+        changed = refined.recommended_action_id != (flows[0].action_id if flows else None)
+        if untouched and changed:
             clear_layout(fix_slot)
+            self.action_flows[id(fix_slot)] = []
             self._show_fix(fix_slot, refined, session_id)
 
     def _show_fix(self, slot: QVBoxLayout, diagnosis: Diagnosis, session_id: str | None) -> None:
-        rec = fix_for(diagnosis)
-        if rec is None:
+        """Show a dry-run card for the recommended registry action (never anything else)."""
+        action_id = diagnosis.recommended_action_id
+        if not action_id or not is_eligible(action_id, diagnosis.issue_category, diagnosis.action_params):
             return
-        # The lambdas resolve ``card`` when clicked (after assignment); FixCard guards double clicks.
-        card = FixCard(
-            rec,
-            on_approve=lambda: self._decided(card, diagnosis, session_id, True),
-            on_reject=lambda: self._decided(card, diagnosis, session_id, False),
+        flow = ActionFlow(
+            self.services, slot, action_id, dict(diagnosis.action_params),
+            why=diagnosis.likely_contributing_factor, session_id=session_id, lang=diagnosis.language,
+            simulated=diagnosis.is_simulated,
         )
-        card.setProperty("slot_id", id(slot))
-        slot.addWidget(card)
-        self.fix_cards.append(card)
+        self.action_flows.setdefault(id(slot), []).append(flow)
 
-    def _decided(self, card: FixCard, diagnosis: Diagnosis, session_id: str | None, approved: bool) -> None:
-        rec = card.recommendation
-        self.services.ctx.audit.append(
-            "fix.approved" if approved else "fix.declined",
-            f"User {'approved' if approved else 'declined'} '{rec.title}' (not executed: execution arrives in "
-            "the next update)",
-            actor=AuditActor.USER, session_id=session_id,
-            details={"action_id": rec.action_id, "params": diagnosis.action_params, "approved": approved,
-                     "executed": False, "simulated": diagnosis.is_simulated},
-        )
-        if approved:
-            card.set_status("Approved and recorded. Running fixes is added in the next update, so nothing "
-                            "was changed on your laptop yet.")
-        else:
-            card.set_status("Declined. Nothing was changed.")
+    @property
+    def action_cards(self) -> list[ActionCard]:
+        cards = []
+        for flows in self.action_flows.values():
+            for flow in flows:
+                cards.append(flow.card)
+                cards.extend(child.card for child in flow.children)
+        return cards

@@ -9,6 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QDialog,
     QHBoxLayout,
     QProgressBar,
     QPushButton,
@@ -35,7 +36,9 @@ from app.ui.components.badges import DemoBadge, Pill
 from app.ui.components.banner import Banner
 from app.ui.components.card import Card
 from app.ui.components.chart import LineChart
-from app.ui.components.common import clear_layout, divider, icon_label, label
+from app.i18n import t
+from app.ui.action_flow import ActionFlow
+from app.ui.components.common import button, clear_layout, divider, icon_label, label
 from app.ui.components.page import Page
 from app.ui.components.process_table import ProcessTable
 from app.ui.components.responsive_grid import ResponsiveGrid
@@ -211,10 +214,19 @@ class DeviceHealthPage(Page):
             self.process_card.add_header_widget(btn)
         self.process_demo_badge = DemoBadge()
         self.process_card.add_header_widget(self.process_demo_badge)
+        self.close_app_button = button("Close selected app…", variant="ghost", icon_name="reject")
+        self.close_app_button.setToolTip("Shows a dry run first. Nothing happens until you approve it.")
+        self.close_app_button.setEnabled(False)
+        self.close_app_button.clicked.connect(self.close_selected_app)
         self.process_summary = label("", "faint", wrap=True)
-        self.process_card.body.addWidget(self.process_summary)
+        summary_row = QHBoxLayout()
+        summary_row.addWidget(self.process_summary, 1)
+        summary_row.addWidget(self.close_app_button, alignment=Qt.AlignmentFlag.AlignTop)
+        self.process_card.body.addLayout(summary_row)
         self.process_table = ProcessTable(show_pid=True, detailed=True)
+        self.process_table.itemSelectionChanged.connect(self._selection_changed)
         self.process_card.body.addWidget(self.process_table)
+        self.close_dialog: QDialog | None = None
         col.addWidget(self.process_card)
         col.addStretch(1)
         return content
@@ -363,10 +375,52 @@ class DeviceHealthPage(Page):
                 self.growth_list.addWidget(divider())
             self.growth_list.addWidget(_growth_row(growth))
 
+    def selected_process(self) -> tuple[int, str] | None:
+        rows = self.process_table.selectionModel().selectedRows() if self.process_table.selectionModel() else []
+        if not rows:
+            return None
+        row = rows[0].row()
+        name_item, pid_item = self.process_table.item(row, 0), self.process_table.item(row, 1)
+        if name_item is None or pid_item is None:
+            return None
+        return int(pid_item.text()), name_item.text()
+
+    def _selection_changed(self) -> None:
+        self.close_app_button.setEnabled(self.selected_process() is not None)
+
+    def close_selected_app(self) -> None:
+        """The user picked an app: show a dry run of closing it gracefully (approval required)."""
+        selected = self.selected_process()
+        if selected is None:
+            return
+        pid, name = selected
+        lang = self.services.ctx.settings.language.value
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Close {name}")
+        dialog.setMinimumWidth(560)
+        dialog.setStyleSheet(f"QDialog {{ background: {PALETTE.bg}; }}")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 16)
+        self.close_flow = ActionFlow(
+            self.services, layout, "close_app", {"pid": pid, "name": name}, why=t("ui.why_selected", lang),
+            session_id=None, lang=lang, simulated=self.services.ctx.data_source.is_demo,
+        )
+        close = button("Close window", variant="ghost")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        self.close_dialog = dialog
+        dialog.open()
+
     def _update_processes(self, snapshot: SystemSnapshot) -> None:
         by_memory = self.process_mode.checkedId() == 1
         processes = snapshot.top_memory_processes if by_memory else snapshot.top_processes
+        selected = self.selected_process()
         self.process_table.set_processes(processes[:10])
+        if selected is not None:  # keep the user's selection across live refreshes
+            for row in range(self.process_table.rowCount()):
+                if self.process_table.item(row, 1) and int(self.process_table.item(row, 1).text()) == selected[0]:
+                    self.process_table.selectRow(row)
+                    break
         total = snapshot.process_count
         summary = f"{total} processes running" if total is not None else "Reading processes…"
         if snapshot.restricted_process_count:

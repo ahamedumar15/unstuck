@@ -1,0 +1,198 @@
+"""Dry-run confirmation card: what will happen, why, target, benefit, consequences, risk —
+with APPROVE FIX / REJECT FIX, then the execution result."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
+
+from app.actions.approvals import APPROVAL_TTL_S
+from app.actions.models import ActionPreview, ActionStatus, ExecutionResult
+from app.core.models import RiskLevel
+from app.i18n import t
+from app.ui.components.badges import DemoBadge, Pill
+from app.ui.components.common import button, clear_layout, icon_label, label
+from app.ui.components.state_view import Spinner
+from app.ui.styles.theme import PALETTE, tint
+
+RISK_COLOR = {RiskLevel.LOW: PALETTE.ok, RiskLevel.MEDIUM: PALETTE.warning, RiskLevel.HIGH: PALETTE.error}
+STATUS_STYLE = {
+    ActionStatus.SUCCEEDED: ("approve", PALETTE.ok),
+    ActionStatus.PARTIAL: ("warning", PALETTE.warning),
+    ActionStatus.NEEDS_USER: ("info", PALETTE.warning),
+    ActionStatus.FAILED: ("error", PALETTE.error),
+    ActionStatus.BLOCKED: ("shield", PALETTE.error),
+    ActionStatus.NOT_AVAILABLE: ("info", PALETTE.neutral),
+}
+
+
+class CardState(StrEnum):
+    LOADING = "loading"
+    PREVIEW = "preview"
+    RUNNING = "running"
+    DONE = "done"
+    REJECTED = "rejected"
+
+
+class ActionCard(QFrame):
+    approve_clicked = Signal()
+    reject_clicked = Signal()
+    review_again_clicked = Signal()
+    force_clicked = Signal()
+
+    def __init__(self, lang: str = "en", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.lang = lang
+        self.state = CardState.LOADING
+        self.preview: ActionPreview | None = None
+        self.result: ExecutionResult | None = None
+        self.setObjectName("ActionCard")
+        self.setStyleSheet(
+            f"QFrame#ActionCard {{ background: {PALETTE.surface_alt}; border: 1px solid {tint(PALETTE.accent, 0.4)};"
+            "border-radius: 10px; }"
+        )
+        self._col = QVBoxLayout(self)
+        self._col.setContentsMargins(14, 12, 14, 14)
+        self._col.setSpacing(8)
+        self.approve_button = button(t("ui.approve", lang), icon_name="approve")
+        self.reject_button = button(t("ui.reject", lang), variant="ghost", icon_name="reject")
+        self.approve_button.clicked.connect(self._approve)
+        self.reject_button.clicked.connect(self._reject)
+        self.set_loading()
+
+    # ------------------------------------------------------------------ states
+    def _reset(self) -> None:
+        for b in (self.approve_button, self.reject_button):
+            b.setParent(None)
+        clear_layout(self._col)
+
+    def set_loading(self, text: str = "Preparing a dry run (nothing is changed)…") -> None:
+        self._reset()
+        self.state = CardState.LOADING
+        row = QHBoxLayout()
+        row.addWidget(Spinner(16))
+        row.addWidget(label(text, "muted"), 1)
+        self._col.addLayout(row)
+
+    def set_preview(self, preview: ActionPreview) -> None:
+        self._reset()
+        self.state, self.preview, lang = CardState.PREVIEW, preview, preview.language
+        head = QHBoxLayout()
+        head.addWidget(icon_label("wrench", PALETTE.accent, 15))
+        head.addWidget(label(t("ui.dry_run", lang), "faint"), 1)
+        head.addWidget(Pill(t("ui.risk", lang, risk=t(f"risk.{preview.risk.value}", lang)), RISK_COLOR[preview.risk]))
+        head.addWidget(Pill(t("ui.reversible" if preview.reversible else "ui.irreversible", lang),
+                            PALETTE.accent if preview.reversible else PALETTE.warning))
+        if preview.simulated:
+            head.addWidget(DemoBadge())
+        self._col.addLayout(head)
+        self.title_label = label(preview.title, "cardTitle", wrap=True)
+        self._col.addWidget(self.title_label)
+
+        if preview.why:
+            self._section(t("ui.why", lang), [preview.why], "info", PALETTE.text_muted)
+        self._section(t("ui.what_will_happen", lang), preview.what_will_happen, "arrow_right", PALETTE.accent)
+        self._section(t("ui.affected", lang), preview.affected, "magnifier", PALETTE.text_muted)
+        if preview.expected_benefit:
+            self._section(t("ui.benefit", lang), [preview.expected_benefit], "trend", PALETTE.ok)
+        self._section(t("ui.consequences", lang), preview.consequences, "warning", PALETTE.warning)
+        if preview.recovery:
+            self._section(t("ui.recovery", lang), [preview.recovery], "refresh", PALETTE.text_muted)
+
+        if preview.blocked_reasons:
+            box = QFrame()
+            box.setObjectName("Blocked")
+            box.setStyleSheet(f"QFrame#Blocked {{ background: {tint(PALETTE.error, 0.08)}; border: 1px solid "
+                              f"{tint(PALETTE.error, 0.35)}; border-radius: 8px; }}")
+            col = QVBoxLayout(box)
+            col.setContentsMargins(10, 8, 10, 8)
+            col.addWidget(label(t("ui.cannot_run", lang), "cardTitle"))
+            for reason in preview.blocked_reasons:
+                col.addWidget(label(reason, wrap=True))
+            self.blocked_box = box
+            self._col.addWidget(box)
+
+        actions = QHBoxLayout()
+        expiry = label(t("ui.expires", lang, seconds=int(APPROVAL_TTL_S)), "faint")
+        actions.addWidget(expiry, 1)
+        actions.addWidget(self.reject_button)
+        actions.addWidget(self.approve_button)
+        self.approve_button.setEnabled(preview.can_approve)
+        self.reject_button.setEnabled(True)
+        self._col.addLayout(actions)
+
+    def set_running(self) -> None:
+        self.state = CardState.RUNNING
+        self.approve_button.setEnabled(False)
+        self.reject_button.setEnabled(False)
+        row = QHBoxLayout()
+        row.addWidget(Spinner(14))
+        row.addWidget(label(t("ui.running", self.lang if not self.preview else self.preview.language), "muted"), 1)
+        self._col.addLayout(row)
+
+    def set_result(self, result: ExecutionResult) -> None:
+        self.state, self.result = CardState.DONE, result
+        lang = self.preview.language if self.preview else self.lang
+        title = self.preview.title if self.preview else result.action_id
+        self._reset()
+        icon_name, color = STATUS_STYLE[result.status]
+        head = QHBoxLayout()
+        head.addWidget(icon_label(icon_name, color, 16))
+        head.addWidget(label(title, "cardTitle", wrap=True), 1)
+        self.status_pill = Pill(result.status.value.replace("_", " "), color)
+        head.addWidget(self.status_pill)
+        if result.simulated:
+            head.addWidget(DemoBadge())
+        self._col.addLayout(head)
+        self.result_label = label(result.message, wrap=True)
+        self._col.addWidget(self.result_label)
+        for error in result.errors[:3]:
+            self._col.addWidget(label(error, "faint", wrap=True))
+        if result.recovery and result.status in (ActionStatus.SUCCEEDED, ActionStatus.PARTIAL):
+            self._section(t("ui.recovery", lang), [result.recovery], "refresh", PALETTE.text_muted)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.follow_button = None
+        if result.follow_up == "force_end":
+            self.follow_button = button(t("ui.review_force", lang), variant="danger", icon_name="warning")
+            self.follow_button.clicked.connect(self.force_clicked.emit)
+            row.addWidget(self.follow_button)
+        if result.status is ActionStatus.BLOCKED:
+            self.follow_button = button(t("ui.review_again", lang), variant="ghost", icon_name="refresh")
+            self.follow_button.clicked.connect(self.review_again_clicked.emit)
+            row.addWidget(self.follow_button)
+        self._col.addLayout(row)
+
+    def set_rejected(self) -> None:
+        self.state = CardState.REJECTED
+        self.approve_button.setEnabled(False)
+        self.reject_button.setEnabled(False)
+        lang = self.preview.language if self.preview else self.lang
+        self.status_label = label(t("ui.rejected", lang), "muted")
+        self._col.addWidget(self.status_label)
+
+    # ------------------------------------------------------------------ helpers
+    def _section(self, title: str, items: list[str], icon_name: str, color: str) -> None:
+        if not items:
+            return
+        self._col.addWidget(label(title.upper(), "section"))
+        for text in items:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(icon_label(icon_name, color, 13), alignment=Qt.AlignmentFlag.AlignTop)
+            row.addWidget(label(text, wrap=True), 1)
+            self._col.addLayout(row)
+
+    def _approve(self) -> None:
+        if self.state is CardState.PREVIEW and self.preview is not None and self.preview.can_approve:
+            self.approve_button.setEnabled(False)  # guard double clicks
+            self.reject_button.setEnabled(False)
+            self.approve_clicked.emit()
+
+    def _reject(self) -> None:
+        if self.state is CardState.PREVIEW:
+            self.approve_button.setEnabled(False)
+            self.reject_button.setEnabled(False)
+            self.reject_clicked.emit()

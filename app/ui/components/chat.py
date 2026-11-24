@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from enum import StrEnum
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from app.core.models import FixRecommendation, RiskLevel
-from app.ui.components.badges import DemoBadge, Pill
-from app.ui.components.common import button, icon_label, label
-from app.ui.components.responsive_grid import ResponsiveGrid
+from app.ui.components.badges import DemoBadge
+from app.ui.components.common import icon_label, label
 from app.ui.styles.theme import PALETTE, tint
 
 
@@ -78,99 +75,6 @@ class MessageRow(QWidget):
             row.addWidget(_avatar(), alignment=Qt.AlignmentFlag.AlignTop)
             row.addWidget(self.bubble, 1)
             row.addStretch(0)
-
-
-class Decision(StrEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-
-
-_RISK_COLOR = {RiskLevel.LOW: PALETTE.ok, RiskLevel.MEDIUM: PALETTE.warning, RiskLevel.HIGH: PALETTE.error}
-
-
-class FixCard(QFrame):
-    """A single recommended fix with a full preview and explicit approve / reject controls."""
-
-    def __init__(
-        self,
-        recommendation: FixRecommendation,
-        *,
-        on_approve: Callable[[], None],
-        on_reject: Callable[[], None],
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.recommendation = recommendation
-        self.decision = Decision.PENDING
-        self.setObjectName("FixCard")
-        self.setStyleSheet(
-            f"QFrame#FixCard {{ background: {PALETTE.surface_alt}; border: 1px solid {tint(PALETTE.accent, 0.4)};"
-            "border-radius: 10px; }"
-        )
-        col = QVBoxLayout(self)
-        col.setContentsMargins(14, 12, 14, 14)
-        col.setSpacing(10)
-
-        head = QHBoxLayout()
-        head.addWidget(icon_label("wrench", PALETTE.accent, 15))
-        head.addWidget(label("Recommended fix", "faint"))
-        head.addStretch(1)
-        risk = recommendation.risk
-        head.addWidget(Pill(f"{risk.value.title()} risk", _RISK_COLOR[risk]))
-        head.addWidget(
-            Pill("Reversible" if recommendation.reversible else "Not reversible",
-                 PALETTE.accent if recommendation.reversible else PALETTE.warning)
-        )
-        col.addLayout(head)
-        col.addWidget(label(recommendation.title, "cardTitle"))
-        col.addWidget(label(recommendation.summary, "muted", wrap=True))
-
-        lists = ResponsiveGrid(min_column_width=220, max_columns=2, spacing=16)
-        lists.add(self._list("What this will do", recommendation.will_do, "approve", PALETTE.ok))
-        lists.add(self._list("What it won't do", recommendation.will_not_do, "shield", PALETTE.text_muted))
-        col.addWidget(lists)
-
-        self.actions = QHBoxLayout()
-        self.actions.addStretch(1)
-        self.reject_button = button("Not now", variant="ghost", icon_name="reject")
-        self.approve_button = button("Approve && run", icon_name="approve")  # && = literal &
-        self.reject_button.clicked.connect(lambda: self._decide(Decision.REJECTED, on_reject))
-        self.approve_button.clicked.connect(lambda: self._decide(Decision.APPROVED, on_approve))
-        self.actions.addWidget(self.reject_button)
-        self.actions.addWidget(self.approve_button)
-        col.addLayout(self.actions)
-        self.status_label = label("", "muted", wrap=True)
-        self.status_label.hide()
-        col.addWidget(self.status_label)
-
-    @staticmethod
-    def _list(title: str, items: list[str], icon_name: str, color: str) -> QWidget:
-        host = QWidget()
-        col = QVBoxLayout(host)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(4)
-        col.addWidget(label(title.upper(), "section"))
-        for text in items:
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            row.addWidget(icon_label(icon_name, color, 13), alignment=Qt.AlignmentFlag.AlignTop)
-            row.addWidget(label(text, wrap=True), 1)
-            col.addLayout(row)
-        col.addStretch(1)
-        return host
-
-    def _decide(self, decision: Decision, callback: Callable[[], None]) -> None:
-        if self.decision is not Decision.PENDING:
-            return  # a decision is final; guard against double clicks
-        self.decision = decision
-        self.approve_button.setEnabled(False)
-        self.reject_button.setEnabled(False)
-        callback()
-
-    def set_status(self, text: str) -> None:
-        self.status_label.setText(text)
-        self.status_label.show()
 
 
 class ThinkingIndicator(QWidget):

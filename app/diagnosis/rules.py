@@ -45,6 +45,7 @@ class RuleContext:
     lang: str
     intents: IntentResult
     temp_scan: Callable[[], TempScanResult | None] = lambda: None
+    recycle_bin: Callable[[], tuple[int, int] | None] = lambda: None  # (items, bytes)
     own_pids: frozenset[int] = frozenset()
 
 
@@ -153,7 +154,10 @@ def memory_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
 
     action, params = None, {}
     if _closable(candidate, ctx):
-        action, params = ActionId.CLOSE_APP, {"pid": candidate.pid, "name": candidate.name}
+        # A steadily growing process gets the leak action (graceful first, forced end only
+        # after a separate approval); a merely large app gets a graceful close.
+        action = ActionId.END_LEAKING_PROCESS if growth else ActionId.CLOSE_APP
+        params = {"pid": candidate.pid, "name": candidate.name}
 
     strength_value = max(
         strength(m.percent, MEM_TRIGGER, MEM_CEILING),
@@ -229,9 +233,14 @@ def disk_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
         gb = round(scan.reclaimable_gb, 1)
         if scan.reclaimable_gb >= TEMP_WORTH_CLEANING_GB:
             facts.observed("ev.temp_reclaimable", gb=gb, days=scan.older_than_days)
-            action, params, corroborating = ActionId.CLEAN_TEMP_FILES, {"days": scan.older_than_days, "gb": gb}, 1
+            action, params, corroborating = ActionId.CLEAN_TEMP_FILES, {"older_than_days": scan.older_than_days}, 1
         else:
             facts.observed("ev.temp_small", gb=gb)
+    if action is None:
+        bin_info = ctx.recycle_bin()
+        if bin_info is not None and bin_info[1] / 1024**3 >= TEMP_WORTH_CLEANING_GB:
+            facts.observed("ev.recycle_bin", items=bin_info[0], gb=round(bin_info[1] / 1024**3, 1))
+            action, corroborating = ActionId.EMPTY_RECYCLE_BIN, corroborating + 1
     return _finding("disk", IssueCategory.LOW_DISK, ev, ctx, facts, severity=severity,
                     strength_value=strength(disk.percent, 100 - DISK_TRIGGER_FREE_PCT, 99.0),
                     corroborating=corroborating, factor_key="factor.disk_low", factor_params={"mount": disk.mount},

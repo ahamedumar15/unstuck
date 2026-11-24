@@ -10,12 +10,12 @@ measures whether things improved. If they didn't, it drafts an evidence-backed I
 Everything runs locally. AI is optional: a free Gemini key or a local Ollama/Gemma model
 can be added, and a rule-based engine always works offline.
 
-> **Status: Phase 3 (diagnostic engine).** Describe a problem in English, Sinhala or Tamil
-> and Unstuck diagnoses it from real measurements with deterministic rules (fully offline).
-> It shows the evidence, what was ruled out, a computed confidence, and one eligible safe
-> action. Gemini (free tier) or a local Gemma model via Ollama can optionally rewrite the
-> explanation; their answers are validated and never change the facts. Running fixes
-> arrives in the next phase.
+> **Status: Phase 4 (safe action engine).** Diagnoses now end in a dry-run card showing
+> exactly what will happen, to which target, the expected benefit, consequences and risk.
+> **APPROVE FIX** runs only that action from a fixed allow-list: close an app gracefully,
+> end a leaking process (forced only after a separate approval), clean old temp files, empty
+> the Recycle Bin, or flush DNS. Everything runs with your normal user rights and is fully
+> audited. **REJECT FIX** never runs anything. Before/after verification arrives next.
 
 ## Requirements
 
@@ -76,7 +76,7 @@ key can only be set in the environment or `.env`.
 
 - **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons.
 - **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
-- **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings.
+- **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
 - **Demo mode** switches to a simulation marked **DEMO DATA**. Start and stop scenarios on Device Health. Nothing is executed or saved.
 - **Settings → Test Gemini / Test connection** check your Gemini key and model, or a local Ollama server.
 - **Optional AI:** put `GEMINI_API_KEY` in `.env` (free key: https://aistudio.google.com/apikey), and/or install Ollama and run `ollama pull gemma3:1b` (or `gemma3:4b` with 8 GB+ RAM), then set `OLLAMA_ENABLED=true`.
@@ -92,4 +92,4 @@ key can only be set in the environment or `.env`.
 ## Project layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layer map, startup sequence and
-migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.
+migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, [docs/ACTIONS.md](docs/ACTIONS.md) for the action registry, safety rules and approvals, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.

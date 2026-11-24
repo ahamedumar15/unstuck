@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.i18n.actions_catalog import ACTION_MESSAGES
+
 MESSAGES: dict[str, dict[str, str]] = {
     # ---------------------------------------------------------------- evidence: memory
     "ev.memory_usage": {
@@ -55,6 +57,11 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Old temporary files total only {gb} GB, so cleaning them would not free much space.",
         "si": "පැරණි තාවකාලික ගොනු GB {gb} ක් පමණි; ඒවා ඉවත් කිරීමෙන් වැඩි ඉඩක් නොලැබේ.",
         "ta": "பழைய தற்காலிக கோப்புகள் மொத்தம் {gb} GB மட்டுமே; அவற்றை நீக்குவதால் அதிக இடம் கிடைக்காது.",
+    },
+    "ev.recycle_bin": {
+        "en": "The Recycle Bin holds {items} items ({gb} GB) that still use disk space.",
+        "si": "ප්‍රතිචක්‍රීකරණ බඳුනේ තවමත් තැටි ඉඩ භාවිත කරන අයිතම {items} ක් (GB {gb}) ඇත.",
+        "ta": "மறுசுழற்சி தொட்டியில் இன்னும் வட்டு இடத்தைப் பயன்படுத்தும் {items} உருப்படிகள் ({gb} GB) உள்ளன.",
     },
     "ev.disk_assumption": {
         "en": "Windows needs free space for updates and virtual memory; very low space can slow it down.",
@@ -302,103 +309,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "si": "මේ සඳහා ආරක්ෂිත ස්වයංක්‍රීය විසඳුමක් නැත; Unstuck හට මෙම සාක්ෂි සමඟ IT ටිකට්පතක් සකස් කළ හැක.",
         "ta": "இதற்கு பாதுகாப்பான தானியங்கி தீர்வு இல்லை; இந்த ஆதாரங்களுடன் Unstuck IT டிக்கெட்டைத் தயாரிக்கலாம்.",
     },
-    # ---------------------------------------------------------------- actions
-    "action.close_app.title": {"en": "Close {name}", "si": "{name} වසන්න", "ta": "{name} ஐ மூடு"},
-    "action.close_app.summary": {
-        "en": "Ask {name} to close so its memory and CPU are released. Save your work in it first.",
-        "si": "{name} හි මතකය සහ CPU නිදහස් කිරීමට එය වසන්න. පළමුව එහි ඔබගේ වැඩ සුරකින්න.",
-        "ta": "{name} இன் நினைவகமும் CPU உம் விடுவிக்கப்பட அதை மூடச் சொல்லும். முதலில் அதில் உள்ள உங்கள் வேலையைச் சேமிக்கவும்.",
-    },
-    "action.close_app.do1": {
-        "en": "Send {name} a normal close request (like clicking X)",
-        "si": "{name} වෙත සාමාන්‍ය වසා දැමීමේ ඉල්ලීමක් යවන්න (X ක්ලික් කිරීම වැනි)",
-        "ta": "{name} க்கு சாதாரண மூடும் கோரிக்கையை அனுப்பும் (X ஐ கிளிக் செய்வது போல)",
-    },
-    "action.close_app.do2": {
-        "en": "Measure memory and CPU again afterwards",
-        "si": "පසුව මතකය සහ CPU නැවත මනින්න",
-        "ta": "பிறகு நினைவகத்தையும் CPU வையும் மீண்டும் அளவிடும்",
-    },
-    "action.close_app.dont1": {
-        "en": "Close any other app or system process",
-        "si": "වෙනත් යෙදුමක් හෝ පද්ධති ක්‍රියාවලියක් වසා දැමීම",
-        "ta": "வேறு எந்த பயன்பாட்டையும் கணினி செயல்முறையையும் மூடுவது",
-    },
-    "action.close_app.dont2": {
-        "en": "Delete any files or settings",
-        "si": "කිසිදු ගොනුවක් හෝ සැකසුමක් මකා දැමීම",
-        "ta": "எந்த கோப்பையும் அமைப்பையும் நீக்குவது",
-    },
-    "action.clean_temp_files.title": {
-        "en": "Clean old temporary files", "si": "පැරණි තාවකාලික ගොනු පිරිසිදු කරන්න",
-        "ta": "பழைய தற்காலிக கோப்புகளை சுத்தம் செய்",
-    },
-    "action.clean_temp_files.summary": {
-        "en": "Delete temporary files older than {days} day(s) from your temp folder (about {gb} GB).",
-        "si": "ඔබගේ තාවකාලික ෆෝල්ඩරයෙන් දින {days} කට වඩා පැරණි තාවකාලික ගොනු මකන්න (GB {gb} පමණ).",
-        "ta": "உங்கள் தற்காலிக கோப்புறையிலிருந்து {days} நாளுக்கு மேல் பழைய தற்காலிக கோப்புகளை நீக்கும் (சுமார் {gb} GB).",
-    },
-    "action.clean_temp_files.do1": {
-        "en": "Delete files older than {days} day(s) in your user temp folder",
-        "si": "ඔබගේ පරිශීලක තාවකාලික ෆෝල්ඩරයේ දින {days} කට වඩා පැරණි ගොනු මකන්න",
-        "ta": "உங்கள் பயனர் தற்காலிக கோப்புறையில் {days} நாளுக்கு மேல் பழைய கோப்புகளை நீக்கும்",
-    },
-    "action.clean_temp_files.do2": {
-        "en": "Skip any file that is in use", "si": "භාවිතයේ ඇති ඕනෑම ගොනුවක් මඟ හරින්න",
-        "ta": "பயன்பாட்டில் உள்ள கோப்புகளைத் தவிர்க்கும்",
-    },
-    "action.clean_temp_files.dont1": {
-        "en": "Touch Documents, Desktop, Downloads or any personal folder",
-        "si": "Documents, Desktop, Downloads හෝ ඕනෑම පුද්ගලික ෆෝල්ඩරයක් ස්පර්ශ කිරීම",
-        "ta": "Documents, Desktop, Downloads அல்லது எந்த தனிப்பட்ட கோப்புறையையும் தொடுவது",
-    },
-    "action.clean_temp_files.dont2": {
-        "en": "Empty the Recycle Bin", "si": "ප්‍රතිචක්‍රීකරණ බඳුන හිස් කිරීම", "ta": "மறுசுழற்சி தொட்டியைக் காலி செய்வது",
-    },
-    "action.flush_dns.title": {"en": "Flush the DNS cache", "si": "DNS හැඹිලිය හිස් කරන්න", "ta": "DNS தற்காலிக சேமிப்பை அழி"},
-    "action.flush_dns.summary": {
-        "en": "Clear Windows' cached website-name lookups so they are looked up again.",
-        "si": "Windows හි හැඹිලිගත වෙබ් අඩවි නාම සෙවීම් ඉවත් කර ඒවා නැවත සොයන්න.",
-        "ta": "Windows சேமித்த இணையதள பெயர் தேடல்களை அழித்து அவற்றை மீண்டும் தேடச் செய்யும்.",
-    },
-    "action.flush_dns.do1": {
-        "en": "Run the built-in Windows DNS cache flush", "si": "Windows හි ගොඩනඟන ලද DNS හැඹිලි හිස් කිරීම ධාවනය කරන්න",
-        "ta": "Windows இன் உள்ளமைந்த DNS தற்காலிக சேமிப்பு அழிப்பை இயக்கும்",
-    },
-    "action.flush_dns.do2": {
-        "en": "Check the connection again afterwards", "si": "පසුව සම්බන්ධතාවය නැවත පරීක්ෂා කරන්න",
-        "ta": "பிறகு இணைப்பை மீண்டும் சரிபார்க்கும்",
-    },
-    "action.flush_dns.dont1": {
-        "en": "Change network settings", "si": "ජාල සැකසුම් වෙනස් කිරීම", "ta": "பிணைய அமைப்புகளை மாற்றுவது",
-    },
-    "action.flush_dns.dont2": {
-        "en": "Disconnect you from Wi-Fi", "si": "ඔබව Wi-Fi වෙතින් විසන්ධි කිරීම", "ta": "உங்களை Wi-Fi இலிருந்து துண்டிப்பது",
-    },
-    "action.create_it_ticket.title": {
-        "en": "Prepare an IT ticket", "si": "IT ටිකට්පතක් සකසන්න", "ta": "IT டிக்கெட்டைத் தயார் செய்",
-    },
-    "action.create_it_ticket.summary": {
-        "en": "Draft a ticket for IT with the evidence Unstuck collected. You review it before sending.",
-        "si": "Unstuck එකතු කළ සාක්ෂි සමඟ IT සඳහා ටිකට්පතක් සකසන්න. යැවීමට පෙර ඔබ එය සමාලෝචනය කරයි.",
-        "ta": "Unstuck சேகரித்த ஆதாரங்களுடன் IT க்கான டிக்கெட்டை வரைவு செய்யும். அனுப்பும் முன் நீங்கள் அதைச் சரிபார்க்கலாம்.",
-    },
-    "action.create_it_ticket.do1": {
-        "en": "Summarise the problem and the measured evidence", "si": "ගැටලුව සහ මනින ලද සාක්ෂි සාරාංශ කරන්න",
-        "ta": "சிக்கலையும் அளவிடப்பட்ட ஆதாரங்களையும் சுருக்கமாகக் கூறும்",
-    },
-    "action.create_it_ticket.do2": {
-        "en": "Save it locally as a draft", "si": "එය කෙටුම්පතක් ලෙස දේශීයව සුරකින්න",
-        "ta": "அதை வரைவாக உள்ளூரில் சேமிக்கும்",
-    },
-    "action.create_it_ticket.dont1": {
-        "en": "Send anything without your review", "si": "ඔබගේ සමාලෝචනයකින් තොරව කිසිවක් යැවීම",
-        "ta": "உங்கள் சரிபார்ப்பின்றி எதையும் அனுப்புவது",
-    },
-    "action.create_it_ticket.dont2": {
-        "en": "Change anything on this laptop", "si": "මෙම ලැප්ටොප් එකේ කිසිවක් වෙනස් කිරීම",
-        "ta": "இந்த லேப்டாப்பில் எதையும் மாற்றுவது",
-    },
     # ---------------------------------------------------------------- category / severity labels
     "cat.high_memory": {"en": "High memory", "si": "ඉහළ මතක භාවිතය", "ta": "அதிக நினைவகம்"},
     "cat.high_cpu": {"en": "High CPU", "si": "ඉහළ CPU භාවිතය", "ta": "அதிக CPU"},
@@ -420,3 +330,5 @@ MESSAGES: dict[str, dict[str, str]] = {
     "ui.observed": {"en": "Observed", "si": "නිරීක්ෂිත", "ta": "கவனிக்கப்பட்டது"},
     "ui.assumption": {"en": "Assumption", "si": "උපකල්පනය", "ta": "அனுமானம்"},
 }
+
+MESSAGES.update(ACTION_MESSAGES)

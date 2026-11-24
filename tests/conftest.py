@@ -15,7 +15,7 @@ from app.core.logging_config import shutdown_logging
 from app.core.orchestrator import AppContext, bootstrap
 from app.database.db import Database
 from app.monitoring.manager import MonitoringManager
-from tests.fakes import FakeBackend
+from tests.fakes import FakeActionOps, FakeBackend
 
 
 @pytest.fixture
@@ -46,10 +46,19 @@ def fake_backend() -> FakeBackend:
 
 
 @pytest.fixture
-def ctx(settings: Settings, fake_backend: FakeBackend) -> Iterator[AppContext]:
+def fake_action_ops(tmp_path: Path) -> FakeActionOps:
+    """Action platform for app-level tests: Teams.exe (PID 10) matches FakeBackend's process."""
+    temp = tmp_path / "Temp"
+    temp.mkdir(exist_ok=True)
+    return FakeActionOps([temp], extra={10: ["Teams.exe", 10.0, "LAPTOP\\jo", 1, True]})
+
+
+@pytest.fixture
+def ctx(settings: Settings, fake_backend: FakeBackend, fake_action_ops: FakeActionOps) -> Iterator[AppContext]:
     """App context whose live monitoring reads mocked system data, synchronously (no threads).
     Tests advance monitoring with ``ctx.monitoring.tick()``."""
     manager = MonitoringManager(live_backend=lambda: fake_backend, threaded=False)
+    manager._real_ops = fake_action_ops  # noqa: SLF001 — tests must never act on the real laptop
     context = bootstrap(settings, console_logging=False, monitoring=manager)
     yield context
     context.monitoring.stop()

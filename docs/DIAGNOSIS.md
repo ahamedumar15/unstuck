@@ -66,13 +66,20 @@ failed metrics plus protected processes that couldn't be read. The terms are sho
 tooltip on the confidence badge. Confidence is capped below 1 because measurements show
 correlation, not proven causation.
 
-## Action registry (`app/actions/registry.py`)
+## Recommended actions
 
-`close_app`, `clean_temp_files`, `flush_dns` and `create_it_ticket`. A recommendation is
-valid only if the ID is in the registry, allowed for the category, and has its required
-parameters. `close_app` refuses protected processes: Windows components, security
-software, the shell and Unstuck itself. Executing actions is the next phase. Until then,
-approving a fix only records the decision (`fix.approved`, `executed: false`).
+Rules recommend at most one registry action:
+- `close_app` for one large or CPU-heavy app;
+- `end_leaking_process` for a process with steady memory growth;
+- `clean_temp_files` when at least 0.5 GB of old temp files exist, otherwise
+  `empty_recycle_bin` when the Recycle Bin holds at least 0.5 GB;
+- `flush_dns` for DNS failures;
+- otherwise `create_it_ticket`.
+
+A recommendation is valid only if the ID is in the registry, is allowed for the category,
+and its parameters pass the action's strict parameter model. Protected processes are never
+recommended. What happens next (dry run, approval, re-validation, execution, audit) is
+described in [ACTIONS.md](ACTIONS.md).
 
 ## AI providers (`app/ai/`)
 
@@ -120,4 +127,4 @@ with *Nirmala UI*, which ships with Windows 10 and 11.
 Real diagnoses are stored in `diagnostic_sessions`: the structured diagnosis plus its
 evidence. Simulated (demo) diagnoses are audited but never stored. Audit events include
 `assistant.message` (length and language only, not the text), `diagnosis.completed`,
-`diagnosis.refined`, `fix.approved` and `fix.declined`.
+`diagnosis.refined`, and the `action.*` events described in ACTIONS.md.

@@ -46,8 +46,11 @@ def build_request(diagnosis: Diagnosis, problem: str, *, anonymize_processes: bo
     for finding in diagnosis.findings:
         if not finding.triggered:
             continue
-        allowed = [a for a in (finding.recommended_action_id, ActionId.CREATE_IT_TICKET.value)
-                   if a and is_eligible(a, finding.category, finding.action_params)]
+        # Each candidate action is checked with its own parameters (the ticket takes none).
+        allowed = [ActionId.CREATE_IT_TICKET.value]
+        if finding.recommended_action_id and is_eligible(finding.recommended_action_id, finding.category,
+                                                         finding.action_params):
+            allowed.append(finding.recommended_action_id)
         candidates.append(AICandidate(
             category=finding.category, severity=finding.severity.value, factor=_factor_english(finding, alias),
             evidence_ids=[f.id for f in finding.evidence], allowed_action_ids=sorted(set(allowed)),

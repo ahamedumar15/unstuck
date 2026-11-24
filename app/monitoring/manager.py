@@ -70,6 +70,7 @@ class MonitoringManager:
         self.scenarios = ScenarioController()
         self.service: MonitoringService | None = None
         self._demo: bool | None = None
+        self._real_ops = None
 
     # ------------------------------------------------------------------ lifecycle
     def start(self, settings: Settings) -> None:
@@ -111,6 +112,21 @@ class MonitoringManager:
     @property
     def source(self) -> DeviceDataSource:
         return StoreDataSource(self.service.store) if self.service is not None else NotConnectedSource()
+
+    def ops_for(self, simulated: bool):  # noqa: ANN201
+        """Action platform: the real Windows operations, or the simulator's in demo mode."""
+        if simulated:
+            from app.demo.sim_actions import SimulatedOps
+
+            backend = self.service.backend if self.service is not None else None
+            if not isinstance(backend, SimulatedBackend):
+                raise RuntimeError("simulated action requested while demo mode is off")
+            return SimulatedOps(backend)
+        if self._real_ops is None:
+            from app.actions.platform import WindowsOps
+
+            self._real_ops = WindowsOps()
+        return self._real_ops
 
     def evidence(self, window_s: float = DEFAULT_WINDOW_S) -> EvidenceSnapshot | None:
         return build_evidence(self.service.store, window_s) if self.service is not None else None
