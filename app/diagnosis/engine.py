@@ -16,6 +16,9 @@ import os
 import re
 import time
 from collections.abc import Callable
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
 
 from app.actions.registry import ActionId, is_eligible
 from app.ai.base import AIAssessment, AIProvider, AIProviderError, AIValidationError, validate_assessment
@@ -25,7 +28,7 @@ from app.config import Settings
 from app.core.models import CollectionError, EvidenceKind, EvidenceSnapshot
 from app.diagnosis.confidence import no_issue_confidence
 from app.diagnosis.intent import classify
-from app.diagnosis.rules import RuleContext, run_rules, system_disk
+from app.diagnosis.rules import TEMP_WORTH_CLEANING_GB, RuleContext, run_rules, system_disk
 from app.diagnosis.schema import (
     PROBLEM_CATEGORIES,
     SEVERITY_RANK,
@@ -33,6 +36,7 @@ from app.diagnosis.schema import (
     DiagnosisSource,
     EvidenceFact,
     IssueCategory,
+    ParamValue,
     RuleFinding,
     Severity,
 )
@@ -122,8 +126,29 @@ class DiagnosticEngine:
                 language=lang, intents=intents.categories,
             )
 
-        # Measurements come from the same platform the actions would use: the real laptop,
-        # or the simulator in demo mode (never mixed).
+        temp, recycle = self._scanners(ev)  # scan the disk once, even for two languages
+        ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, recycle_bin=recycle,
+                          own_pids=self._own_pids)
+        findings = run_rules(ev, ctx)
+        diagnosis = self._compose(findings, ev, intents.categories, intents.explicit, lang)
+        if lang != "en":
+            # English captions: the same deterministic rules on the same evidence, rendered in English
+            # (no machine translation, so numbers and names are identical).
+            en_ctx = RuleContext(lang="en", intents=intents, temp_scan=temp, recycle_bin=recycle,
+                                 own_pids=self._own_pids)
+            en = self._compose(run_rules(ev, en_ctx), ev, intents.categories, intents.explicit, "en")
+            if en.issue_category is diagnosis.issue_category:
+                diagnosis = diagnosis.model_copy(update={
+                    "english_caption": en.explanation,
+                    "english_text": {"factor": en.likely_contributing_factor, "explanation": en.explanation,
+                                     "ruled_out": en.ruled_out, "limitations": en.limitations},
+                })
+        return diagnosis
+
+    def _scanners(self, ev: EvidenceSnapshot):  # noqa: ANN202
+        """Temp-folder and Recycle Bin measurements, each taken at most once. They come from the same
+        platform the actions would use: the real laptop, or the simulator in demo mode (never mixed)."""
+
         def temp() -> TempScanResult | None:
             try:
                 if self._temp_scanner is not None:
@@ -144,24 +169,43 @@ class DiagnosticEngine:
             except (OSError, RuntimeError):
                 return None
 
-        temp, recycle = _once(temp), _once(recycle)  # scan the disk once, even for two languages
-        ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, recycle_bin=recycle,
+        return _once(temp), _once(recycle)
+
+    # ------------------------------------------------------------------ instant fixes
+    def instant_fixes(self, lang: str = "en") -> InstantFixes:
+        """Fixes the rules recommend from the current measurements, without a user message.
+
+        Only executable, eligible actions on triggered findings are returned (never a ticket, never an
+        AI suggestion). Each still goes through dry run → explicit approval → execution → verification.
+        When the disk is low, emptying a large Recycle Bin is offered as well as cleaning temp files.
+        """
+        ev = self.collect_evidence(self.min_sampling_s, self.evidence_wait_s)
+        if ev is None:
+            return InstantFixes(fixes=[], measured=False)
+        temp, recycle = self._scanners(ev)
+        ctx = RuleContext(lang=lang, intents=classify(""), temp_scan=temp, recycle_bin=recycle,
                           own_pids=self._own_pids)
-        findings = run_rules(ev, ctx)
-        diagnosis = self._compose(findings, ev, intents.categories, intents.explicit, lang)
-        if lang != "en":
-            # English captions: the same deterministic rules on the same evidence, rendered in English
-            # (no machine translation, so numbers and names are identical).
-            en_ctx = RuleContext(lang="en", intents=intents, temp_scan=temp, recycle_bin=recycle,
-                                 own_pids=self._own_pids)
-            en = self._compose(run_rules(ev, en_ctx), ev, intents.categories, intents.explicit, "en")
-            if en.issue_category is diagnosis.issue_category:
-                diagnosis = diagnosis.model_copy(update={
-                    "english_caption": en.explanation,
-                    "english_text": {"factor": en.likely_contributing_factor, "explanation": en.explanation,
-                                     "ruled_out": en.ruled_out, "limitations": en.limitations},
-                })
-        return diagnosis
+        fixes: list[InstantFix] = []
+        for finding in run_rules(ev, ctx):
+            if not finding.triggered:
+                continue
+            actions = [(finding.recommended_action_id, dict(finding.action_params))]
+            if finding.category is IssueCategory.LOW_DISK and finding.recommended_action_id != ActionId.EMPTY_RECYCLE_BIN:
+                info = recycle()
+                if info is not None and info[1] / 1024**3 >= TEMP_WORTH_CLEANING_GB:
+                    actions.append((ActionId.EMPTY_RECYCLE_BIN.value, {}))
+            for action_id, params in actions:
+                if not action_id or action_id == ActionId.CREATE_IT_TICKET:
+                    continue
+                if not is_eligible(action_id, finding.category, params):
+                    continue
+                fixes.append(InstantFix(
+                    category=finding.category, severity=finding.severity, action_id=str(action_id),
+                    params=params, factor=finding.contributing_factor or t("factor.none", lang),
+                    confidence=finding.confidence, simulated=ev.is_simulated))
+        fixes.sort(key=lambda f: (-SEVERITY_RANK[f.severity], -f.confidence))
+        return InstantFixes(fixes=fixes, measured=True, measured_at=ev.taken_at,
+                            sampling_duration_s=ev.sampling_duration_s, simulated=ev.is_simulated)
 
     def _compose(self, findings: list[RuleFinding], ev: EvidenceSnapshot, intents: list[IssueCategory],
                  explicit: set[IssueCategory], lang: str) -> Diagnosis:
@@ -251,6 +295,30 @@ class DiagnosticEngine:
 # ---- helpers --------------------------------------------------------------------------------------
 def _dedupe(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
+
+
+class InstantFix(BaseModel):
+    """One fix the rules recommend right now (shown on the Overview)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    category: IssueCategory
+    severity: Severity
+    action_id: str
+    params: dict[str, ParamValue]
+    factor: str  # likely contributing factor, in the user's language
+    confidence: float
+    simulated: bool = False
+
+
+class InstantFixes(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    fixes: list[InstantFix]
+    measured: bool  # False: monitoring isn't running yet
+    measured_at: datetime | None = None
+    sampling_duration_s: float = 0.0
+    simulated: bool = False
 
 
 def _once(fn):  # noqa: ANN001, ANN202

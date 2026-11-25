@@ -131,23 +131,23 @@ def memory_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
         severity = Severity.MEDIUM
 
     for g in growth[:2]:
-        facts.observed("ev.memory_growth", g.name, start=round(g.start_mb), current=round(g.current_mb),
+        facts.observed("ev.memory_growth", g.label, start=round(g.start_mb), current=round(g.current_mb),
                        minutes=round(g.observed_seconds / 60, 1), rate=round(g.rate_mb_per_min))
     total_mb = max(1.0, m.total_gb * 1024)
     big = [p for p in ev.top_memory_processes if p.memory_mb >= MEM_BIG_PROCESS_MB][:3]
     for p in big:
-        facts.observed("ev.memory_top_process", p.name, mb=round(p.memory_mb), share=round(p.memory_mb / total_mb * 100))
+        facts.observed("ev.memory_top_process", p.label, mb=round(p.memory_mb), share=round(p.memory_mb / total_mb * 100))
     if pressure:
         facts.assumption("ev.memory_pressure_assumption")
 
     candidate: ProcessInfo | None = None
     if growth:
         g = growth[0]
-        factor_key, factor_params = "factor.memory_growth", {"name": g.name}
+        factor_key, factor_params = "factor.memory_growth", {"name": g.label}
         candidate = next((p for p in ev.top_memory_processes if p.pid == g.pid), None) or ProcessInfo(
-            pid=g.pid, name=g.name, cpu_percent=0.0, memory_mb=g.current_mb)
+            pid=g.pid, name=g.name, cpu_percent=0.0, memory_mb=g.current_mb, detail=g.detail)
     elif big and big[0].memory_mb / total_mb >= MEM_CLOSE_SHARE:
-        factor_key, factor_params = "factor.memory_process", {"name": big[0].name}
+        factor_key, factor_params = "factor.memory_process", {"name": big[0].label}
         candidate = big[0]
     else:
         factor_key, factor_params = "factor.memory_general", {}
@@ -184,12 +184,12 @@ def cpu_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
     severity = Severity.HIGH if avg >= CPU_HIGH else Severity.MEDIUM if avg >= CPU_MEDIUM else Severity.LOW
     notable = [p for p in ev.top_cpu_processes if p.cpu_percent >= CPU_NOTABLE_PROCESS][:3]
     for p in notable:
-        facts.observed("ev.cpu_top_process", p.name, pct=round(p.cpu_percent))
+        facts.observed("ev.cpu_top_process", p.label, pct=round(p.cpu_percent))
     facts.assumption("ev.cpu_load_assumption")
 
     action, params = None, {}
     if notable and notable[0].cpu_percent >= CPU_CLOSE_PROCESS:
-        factor_key, factor_params = "factor.cpu_process", {"name": notable[0].name}
+        factor_key, factor_params = "factor.cpu_process", {"name": notable[0].label}
         if _closable(notable[0], ctx):
             action, params = ActionId.CLOSE_APP, {"pid": notable[0].pid, "name": notable[0].name}
     else:

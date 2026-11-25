@@ -127,6 +127,11 @@ class ProcessInfo(BaseModel):
     memory_mb: float
     memory_percent: float | None = None
     status: str | None = None
+    detail: str | None = None  # script file name for interpreters, e.g. "leaky.py" (see monitoring/scripts.py)
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.detail})" if self.detail else self.name
 
 
 class MemoryGrowth(BaseModel):
@@ -141,6 +146,11 @@ class MemoryGrowth(BaseModel):
     rate_mb_per_min: float
     observed_seconds: float
     samples: int
+    detail: str | None = None  # script file name for interpreters
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.detail})" if self.detail else self.name
 
     @property
     def growth_mb(self) -> float:

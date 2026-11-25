@@ -43,6 +43,7 @@ class ActionFlow:
         tracker: ProductivityTracker | None = None,
         on_result: Callable[[ExecutionResult], None] | None = None,
         on_verified: Callable[[VerificationResult, ProductivityReport | None], None] | None = None,
+        compact: bool = False,
     ) -> None:
         self.services = services
         self.slot = slot
@@ -52,7 +53,8 @@ class ActionFlow:
         self.tracker = tracker
         self.on_result = on_result
         self.on_verified = on_verified
-        self.card = ActionCard(lang)
+        self.compact = compact
+        self.card = ActionCard(lang, compact=compact)
         self.card.approve_clicked.connect(self._approve)
         self.card.reject_clicked.connect(self._reject)
         self.card.review_again_clicked.connect(self._review_again)
@@ -125,7 +127,8 @@ class ActionFlow:
             return
         if result.status not in VERIFIABLE:
             return  # blocked / not available: nothing ran, so there is nothing to verify
-        panel = VerificationPanel(self.lang, verification.config.window_s, simulated=preview.simulated)
+        panel = VerificationPanel(self.lang, verification.config.window_s, simulated=preview.simulated,
+                                  compact=self.compact)
         index = self.slot.indexOf(self.card)
         self.slot.insertWidget(index + 1 if index >= 0 else self.slot.count(), panel)
         self.verification_panel = panel
@@ -175,5 +178,5 @@ class ActionFlow:
         child = ActionFlow(self.services, self.slot, "end_leaking_process", {**self.params, "force": True},
                            why=t("ui.why_force", self.lang), session_id=self.session_id, lang=self.lang,
                            simulated=self.simulated, category=self.category, tracker=self.tracker,
-                           on_result=self.on_result, on_verified=self.on_verified)
+                           on_result=self.on_result, on_verified=self.on_verified, compact=self.compact)
         self.children.append(child)

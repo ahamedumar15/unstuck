@@ -11,7 +11,9 @@ enumeration in a separate process removes the contention entirely.
 restart if the helper dies.
 
 Privacy: only pid, name, resident memory, CPU time share and (for displayed processes)
-status are read. Command lines, paths, users, environments and window titles never are.
+status are read. Paths, users, environments and window titles never are. The one narrow
+exception: for displayed script interpreters (python.exe, node.exe, ...) the command line is
+read only to keep the script's FILE NAME (see app/monitoring/scripts.py); the rest is discarded.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from types import ModuleType
 from typing import Any
 
 from app.monitoring.backend import RawProcess, RawProcessSample
+from app.monitoring.scripts import is_interpreter, script_name
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +89,21 @@ class ProcessReader:
                 out[pid] = None
         return out
 
+    def scripts(self, pids: list[int]) -> dict[int, str | None]:
+        """Script file names for interpreter processes only (the rest of the command line is discarded)."""
+        out: dict[int, str | None] = {}
+        for pid in pids:
+            proc = self._procs.get(pid)
+            if proc is None:
+                continue
+            try:
+                if not is_interpreter(proc.name()):
+                    continue
+                out[pid] = script_name(proc.cmdline())
+            except (self._ps.AccessDenied, self._ps.NoSuchProcess, self._ps.ZombieProcess, OSError):
+                out[pid] = None
+        return out
+
 
 def _worker_main(conn: Connection) -> None:  # pragma: no cover - runs in the helper process
     import psutil
@@ -101,6 +119,8 @@ def _worker_main(conn: Connection) -> None:  # pragma: no cover - runs in the he
                 conn.send(("ok", reader.sample()))
             elif command == "status":
                 conn.send(("ok", reader.statuses(payload)))
+            elif command == "scripts":
+                conn.send(("ok", reader.scripts(payload)))
             elif command == "stop":
                 return
             else:
@@ -150,6 +170,9 @@ class ProcessWorkerClient:
 
     def statuses(self, pids: list[int]) -> dict[int, str | None]:
         return self.request("status", list(pids))
+
+    def scripts(self, pids: list[int]) -> dict[int, str | None]:
+        return self.request("scripts", list(pids))
 
     def close(self) -> None:
         with self._lock:

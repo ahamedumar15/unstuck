@@ -366,7 +366,7 @@ def test_service_measures_before_and_after_with_timestamps() -> None:
     clock = FakeTime()
     source = FakeSource(clock, cpu=lambda s: 94.0 if s <= 20 else 18.0 + (s % 2))
     source.run_for(20)  # 20 s of monitoring before the action
-    svc = service(clock, source)
+    svc = service(clock, source, early_stop=False)  # the full window (early finish is tested separately)
     preview = preview_for("close_app", category="high_cpu")
     before = svc.capture_before(preview)
     assert before is not None and len(before.cpu) == 16 and all(s.value == 94.0 for s in before.cpu)
@@ -386,6 +386,32 @@ def test_service_measures_before_and_after_with_timestamps() -> None:
     assert times == sorted(times)
     assert any(e.kind == "observing" for e in events)  # live progress was reported
     assert verification.before.quality is not None and verification.before.quality.level.value == "good"
+
+
+def test_decisive_improvement_finishes_early_but_unresolved_waits_the_full_window() -> None:
+    clock = FakeTime()
+    source = FakeSource(clock, cpu=lambda s: 94.0 if s <= 20 else 18.0 + (s % 2))
+    source.run_for(20)
+    svc = service(clock, source)
+    preview = preview_for("close_app", category="high_cpu")
+    before = svc.capture_before(preview)
+    result = executed(clock, before=before)
+    verification = svc.observe(preview, result, before)
+    assert verification.verdict is VerificationVerdict.IMPROVED
+    assert len(verification.after.cpu) == 10  # the minimum samples, not the whole 30 s window
+    waited = (verification.verified_at - result.finished_at).total_seconds()
+    assert waited < 15 and any(e.kind == "early" for e in verification.timeline)
+
+    clock2 = FakeTime()
+    stuck = FakeSource(clock2, cpu=lambda s: 92.0)  # nothing improves
+    stuck.run_for(20)
+    svc2 = service(clock2, stuck)
+    before2 = svc2.capture_before(preview)
+    result2 = executed(clock2, before=before2)
+    verification2 = svc2.observe(preview, result2, before2)
+    assert verification2.verdict is VerificationVerdict.UNRESOLVED
+    assert (verification2.verified_at - result2.finished_at).total_seconds() >= 30  # never judged too soon
+    assert not any(e.kind == "early" for e in verification2.timeline)
 
 
 def test_service_extends_the_window_until_enough_network_checks() -> None:

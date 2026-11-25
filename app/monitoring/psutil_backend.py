@@ -107,6 +107,9 @@ class PsutilBackend:
     def process_statuses(self, pids: list[int]) -> dict[int, str | None]:
         return self._reader.statuses(pids)
 
+    def process_scripts(self, pids: list[int]) -> dict[int, str | None]:
+        return self._reader.scripts(pids)
+
     def close(self) -> None:
         if isinstance(self._reader, ProcessWorkerClient):
             self._reader.close()

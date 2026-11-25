@@ -15,7 +15,7 @@ from app.core.models import VerificationVerdict
 from app.i18n import t
 from app.metrics.productivity import ProductivityReport
 from app.ui.components.badges import DemoBadge, Pill
-from app.ui.components.common import clear_layout, icon_label, label
+from app.ui.components.common import button, clear_layout, icon_label, label
 from app.ui.components.state_view import Spinner
 from app.ui.styles.theme import PALETTE, VERDICT_STYLE, tint
 from app.verification.models import MetricComparison, Outcome, TimelineEvent, VerificationResult
@@ -43,9 +43,14 @@ def _delta_color(c: MetricComparison) -> str:
 
 
 class VerificationPanel(QFrame):
-    def __init__(self, lang: str, window_s: float, *, simulated: bool = False, parent: QWidget | None = None) -> None:
+    def __init__(self, lang: str, window_s: float, *, simulated: bool = False, compact: bool = False,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.lang = lang
+        # Compact (Overview instant fixes): a progress line, then the verdict and its one-sentence
+        # explanation. The measurement table, notes and timeline are one click away under "Details".
+        self.compact = compact
+        self.details_button = None
         self.window_s = window_s
         self.result: VerificationResult | None = None
         self.report: ProductivityReport | None = None
@@ -85,10 +90,19 @@ class VerificationPanel(QFrame):
         self.result_box.setSpacing(8)
         col.addLayout(self.result_box)
 
-        col.addWidget(label(t("verify.timeline", lang).upper(), "section"))
+        self.more = QWidget()  # measurement table, notes and timeline
+        more = QVBoxLayout(self.more)
+        more.setContentsMargins(0, 0, 0, 0)
+        more.setSpacing(8)
+        self.details_box = QVBoxLayout()
+        self.details_box.setSpacing(8)
+        more.addLayout(self.details_box)
+        more.addWidget(label(t("verify.timeline", lang).upper(), "section"))
         self.timeline_box = QVBoxLayout()
         self.timeline_box.setSpacing(3)
-        col.addLayout(self.timeline_box)
+        more.addLayout(self.timeline_box)
+        self.more.setVisible(not compact)
+        col.addWidget(self.more)
 
         self.productivity_box = QVBoxLayout()
         self.productivity_box.setSpacing(3)
@@ -135,24 +149,35 @@ class VerificationPanel(QFrame):
             self._timeline_row(event)
 
         clear_layout(self.result_box)
+        clear_layout(self.details_box)
         verdict_row = QHBoxLayout()
         verdict_row.addWidget(icon_label(VERDICT_ICON[result.verdict], color, 16), alignment=Qt.AlignmentFlag.AlignTop)
         self.explanation_label = label(result.explanation, wrap=True)
         self.explanation_label.setStyleSheet("font-weight: 600;")
         verdict_row.addWidget(self.explanation_label, 1)
+        if self.compact:
+            self.details_button = button(t("ui.details", lang), variant="ghost", icon_name="list")
+            self.details_button.setCheckable(True)
+            self.details_button.toggled.connect(self._toggle_more)
+            verdict_row.addWidget(self.details_button, alignment=Qt.AlignmentFlag.AlignTop)
         self.result_box.addLayout(verdict_row)
 
         if result.comparisons:
             self.table = self._table(result.comparisons)
-            self.result_box.addWidget(self.table)
+            self.details_box.addWidget(self.table)
         if result.reasons:
-            self.result_box.addWidget(label(t("verify.why", lang).upper(), "section"))
+            self.details_box.addWidget(label(t("verify.why", lang).upper(), "section"))
             for reason in result.reasons:
                 row = QHBoxLayout()
                 row.setSpacing(6)
                 row.addWidget(icon_label("info", PALETTE.text_faint, 12), alignment=Qt.AlignmentFlag.AlignTop)
                 row.addWidget(label(reason, "muted", wrap=True), 1)
-                self.result_box.addLayout(row)
+                self.details_box.addLayout(row)
+
+    def _toggle_more(self, shown: bool) -> None:
+        self.more.setVisible(shown)
+        if self.details_button is not None:
+            self.details_button.setText(t("ui.hide_details" if shown else "ui.details", self.lang))
 
     def _table(self, comparisons: list[MetricComparison]) -> QFrame:
         box = QFrame()

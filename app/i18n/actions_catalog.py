@@ -26,6 +26,8 @@ ACTION_MESSAGES: dict[str, dict[str, str]] = {
                     "ta": "நிராகரிக்கப்பட்டது. எதுவும் மாற்றப்படவில்லை."},
     "ui.running": {"en": "Running the approved fix…", "si": "අනුමත විසඳුම ක්‍රියාත්මක වෙමින්…",
                    "ta": "அங்கீகரிக்கப்பட்ட தீர்வு இயங்குகிறது…"},
+    "ui.details": {"en": "Details", "si": "විස්තර", "ta": "விவரங்கள்"},
+    "ui.hide_details": {"en": "Hide details", "si": "විස්තර සඟවන්න", "ta": "விவரங்களை மறை"},
     "ui.review_again": {"en": "Review again", "si": "නැවත සමාලෝචනය කරන්න", "ta": "மீண்டும் பார்வையிடு"},
     "ui.review_force": {"en": "Review forced end…", "si": "බලහත්කාර නැවැත්වීම සමාලෝචනය…",
                         "ta": "கட்டாய நிறுத்தத்தைப் பார்வையிடு…"},

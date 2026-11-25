@@ -103,6 +103,9 @@ key can only be set in the environment or `.env`.
 - **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop, check the text, then Send. "Fix it"
   shows the suggested fix again; only the APPROVE FIX button runs it. Turn on **Speak replies** in the
   assistant header. Install the optional packages first: `pip install -r requirements-voice.txt`.
+- **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
+  the one click that runs it (then it's verified before/after). **Details** shows the full dry run; **Ask Unstuck
+  about this** opens the assistant. When nothing is wrong, it says so.
 - **IT tickets:** when a fix doesn't help (or there's no safe fix), press **Prepare IT ticket**. Review it on
   **IT Tickets**, then Copy or export it into your helpdesk. Unstuck never sends it anywhere.
 - **Productivity** (`Ctrl+6`) shows measured metrics. Enter your team's survey baselines there; time saved
@@ -117,6 +120,8 @@ key can only be set in the environment or `.env`.
 ## Privacy and safety
 
 - Unstuck never collects keystrokes, screenshots, browsing history, window titles or personal files.
+- To pinpoint scripts, it reads the file name a script interpreter is running ("python.exe (leaky.py)"),
+  never its folder or arguments, and nothing from other processes' command lines (docs/MONITORING.md).
 - No action runs without explicit approval. Actions come from a fixed allow-list, never from AI-generated commands.
 - Every action is written to an append-only audit log that the database itself enforces.
 - API keys are read from the environment only and are redacted from logs.

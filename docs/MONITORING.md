@@ -13,9 +13,19 @@ Raw readings stay in memory on the device. Nothing is uploaded.
 | Disk | total/used/free per drive, utilisation %, read/write throughput | 5 s |
 | Network | adapter state, link speed, throughput, errors/drops, connectivity verdict, latency, failed connection attempts | 10 s |
 
-**Never collected:** command lines, executable paths, usernames, open files, environment
-variables, window titles, keystrokes, screenshots or browsing history. Tests enforce this:
-the mocked `psutil.Process` fails the test if any other attribute is accessed.
+**Never collected:** executable paths, usernames, open files, environment variables, window
+titles, keystrokes, screenshots or browsing history. Tests enforce this: the mocked
+`psutil.Process` fails the test if any other attribute is accessed.
+
+**One narrow exception: script names.** A script shows up only as its interpreter
+("python.exe", "node.exe"…), which can't pinpoint a problem. So for the displayed processes
+whose name is a known interpreter (python/pythonw/py, node/deno/bun, java/javaw,
+powershell/pwsh, wscript/cscript, ruby, perl, php, Rscript, cmd), the command line is read
+**only to keep the script's file name**, and everything else is discarded: "python.exe
+(leaky.py)" or "python.exe (-m http.server)". No folders, no arguments, and nothing for
+inline code (`-c`, `-EncodedCommand`). Other processes' command lines are never read. The name
+stays on this laptop; cloud AI sees the whole label as "application A" unless you allow sharing
+process names. See `app/monitoring/scripts.py`.
 
 ## Architecture
 

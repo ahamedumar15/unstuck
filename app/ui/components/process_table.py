@@ -49,7 +49,7 @@ class ProcessTable(QTableWidget):
         rows = processes[:limit] if limit else processes
         self.setRowCount(len(rows))
         for r, proc in enumerate(rows):
-            cells = [_item(proc.name)]
+            cells = [_item(proc.label)]
             if self._show_pid:
                 cells.append(_item(str(proc.pid), True))
             cells += [_item(f"{proc.cpu_percent:.1f}%", True), _item(format_mb(proc.memory_mb), True)]
@@ -57,6 +57,6 @@ class ProcessTable(QTableWidget):
                 mem_pct = f"{proc.memory_percent:.1f}%" if proc.memory_percent is not None else "—"
                 cells += [_item(mem_pct, True), _item((proc.status or "—").replace("_", " "), True)]
             for c, cell in enumerate(cells):
-                cell.setToolTip(proc.name if c == 0 else "")
+                cell.setToolTip(proc.label if c == 0 else "")
                 self.setItem(r, c, cell)
         self.setFixedHeight(self.horizontalHeader().height() + ROW_HEIGHT * len(rows) + 4)

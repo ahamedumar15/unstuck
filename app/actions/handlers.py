@@ -71,6 +71,17 @@ def _process_target(ctx: ActionContext, p: ProcessParams) -> tuple[ProcessIdenti
     return identity, [(key, {"name": p.name}) for key in verdict.reason_keys]
 
 
+def display_name(ctx: ActionContext, p: ProcessParams) -> str:
+    """How the target is named to the user: "python.exe (leaky.py)" when the measurements know which
+    script an interpreter runs. Identity checks always use the real PID, name and start time."""
+    ev = ctx.evidence()
+    if ev is not None:
+        for proc in (*ev.top_cpu_processes, *ev.top_memory_processes, *ev.memory_growth):
+            if proc.pid == p.pid and proc.name.lower() == p.name.lower() and proc.detail:
+                return proc.label
+    return p.name
+
+
 def _memory_text(ctx: ActionContext, pid: int) -> tuple[float | None, str]:
     mb = ctx.ops.process_memory_mb(pid)
     return mb, (f"{mb:.0f}" if mb is not None else "?")
@@ -86,7 +97,7 @@ def _identity_from(preview: ActionPreview) -> ProcessIdentity:
 
 
 def preview_close_app(ctx: ActionContext, p: ProcessParams) -> PreviewParts:
-    lang, name = ctx.lang, p.name
+    lang, name = ctx.lang, display_name(ctx, p)
     identity, blocked = _process_target(ctx, p)
     if identity is not None and not blocked and ctx.ops.window_count(p.pid) == 0:
         blocked.append(("block.no_window", {"name": name}))
@@ -109,16 +120,16 @@ def execute_close_app(ctx: ActionContext, p: ProcessParams, preview: ActionPrevi
     identity = _identity_from(preview)
     verdict = check_process(identity, ctx.ops)  # revalidate PID + name + start time + protection
     if not verdict.allowed:
-        return _result(ctx, preview, ActionStatus.BLOCKED, verdict.reason_keys[0], name=p.name, pid=p.pid,
+        return _result(ctx, preview, ActionStatus.BLOCKED, verdict.reason_keys[0], name=display_name(ctx, p), pid=p.pid,
                        actual="?", started=started)
     asked = ctx.ops.request_close(p.pid)
     if asked == 0:
-        return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.no_window", name=p.name, started=started)
+        return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.no_window", name=display_name(ctx, p), started=started)
     if ctx.ops.wait_for_exit(identity, GRACEFUL_WAIT_S):
-        return _result(ctx, preview, ActionStatus.SUCCEEDED, "result.closed", name=p.name, started=started,
+        return _result(ctx, preview, ActionStatus.SUCCEEDED, "result.closed", name=display_name(ctx, p), started=started,
                        details={"windows_asked": asked})
     # Never force automatically: the app may be showing a "save changes?" prompt.
-    return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.not_closed", name=p.name,
+    return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.not_closed", name=display_name(ctx, p),
                    seconds=int(GRACEFUL_WAIT_S), details={"windows_asked": asked}, started=started)
 
 
@@ -130,7 +141,7 @@ def _growth_for(ctx: ActionContext, p: ProcessParams):  # noqa: ANN202
 
 
 def preview_end_process(ctx: ActionContext, p: EndProcessParams) -> PreviewParts:
-    lang, name = ctx.lang, p.name
+    lang, name = ctx.lang, display_name(ctx, p)
     identity, blocked = _process_target(ctx, p)
     growth = _growth_for(ctx, p)
     if identity is not None and growth is None:
@@ -172,7 +183,7 @@ def execute_end_process(ctx: ActionContext, p: EndProcessParams, preview: Action
     identity = _identity_from(preview)
     verdict = check_process(identity, ctx.ops)
     if not verdict.allowed:
-        return _result(ctx, preview, ActionStatus.BLOCKED, verdict.reason_keys[0], name=p.name, pid=p.pid,
+        return _result(ctx, preview, ActionStatus.BLOCKED, verdict.reason_keys[0], name=display_name(ctx, p), pid=p.pid,
                        actual="?", started=started)
     if p.force:
         try:
@@ -182,16 +193,16 @@ def execute_end_process(ctx: ActionContext, p: EndProcessParams, preview: Action
         except ProcessLookupError:
             return _result(ctx, preview, ActionStatus.BLOCKED, "result.changed", started=started)
         if ctx.ops.wait_for_exit(identity, FORCE_WAIT_S):
-            return _result(ctx, preview, ActionStatus.SUCCEEDED, "result.ended", name=p.name, started=started)
-        return _result(ctx, preview, ActionStatus.FAILED, "result.end_failed", name=p.name, started=started)
+            return _result(ctx, preview, ActionStatus.SUCCEEDED, "result.ended", name=display_name(ctx, p), started=started)
+        return _result(ctx, preview, ActionStatus.FAILED, "result.end_failed", name=display_name(ctx, p), started=started)
 
     asked = ctx.ops.request_close(p.pid)
     if asked == 0:
-        return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.no_window_force_offer", name=p.name,
+        return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.no_window_force_offer", name=display_name(ctx, p),
                        follow_up="force_end", started=started)
     if ctx.ops.wait_for_exit(identity, GRACEFUL_WAIT_S):
-        return _result(ctx, preview, ActionStatus.SUCCEEDED, "result.closed", name=p.name, started=started)
-    return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.not_closed_force_offer", name=p.name,
+        return _result(ctx, preview, ActionStatus.SUCCEEDED, "result.closed", name=display_name(ctx, p), started=started)
+    return _result(ctx, preview, ActionStatus.NEEDS_USER, "result.not_closed_force_offer", name=display_name(ctx, p),
                    seconds=int(GRACEFUL_WAIT_S), follow_up="force_end", started=started)
 
 

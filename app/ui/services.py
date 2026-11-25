@@ -25,6 +25,8 @@ class UiServices:
     ctx: AppContext
     navigate: Callable[[PageKey], None]
     notify: Callable[[str], None]
+    # Open the assistant and send a message (e.g. "Ask Unstuck about this" on an instant fix).
+    ask_assistant: Callable[[str], None] = lambda text: None
 
     def set_demo_mode(self, enabled: bool) -> bool:
         """Persist the demo-mode preference. Returns False (and notifies) on failure."""

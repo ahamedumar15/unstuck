@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import time
 
 from app.core.models import MemoryGrowth, ProcessInfo
+from app.monitoring.scripts import is_interpreter
 from app.monitoring.backend import RawProcess, SystemBackend
 
 MB = 1024**2
@@ -114,6 +115,8 @@ class ProcessCollector:
         self._clock = clock
         self._top_n = top_n
         self.growth = MemoryGrowthTracker()
+        self.details: dict[int, str] = {}  # pid → script file name, for interpreter processes
+        self._detail_cache: dict[int, tuple[str, str | None]] = {}
 
     def collect(self) -> ProcessSample:
         raw = self._backend.processes()
@@ -123,9 +126,30 @@ class ProcessCollector:
         by_cpu = sorted(infos, key=lambda p: (p.cpu_percent, p.memory_mb), reverse=True)[: self._top_n]
         by_mem = sorted(infos, key=lambda p: p.memory_mb, reverse=True)[: self._top_n]
         statuses = self._backend.process_statuses(sorted({p.pid for p in by_cpu + by_mem}))
-        by_cpu = [p.model_copy(update={"status": statuses.get(p.pid)}) for p in by_cpu]
-        by_mem = [p.model_copy(update={"status": statuses.get(p.pid)}) for p in by_mem]
+        growing = {g.pid for g in self.growth.findings()}
+        shown = by_cpu + by_mem + [p for p in infos if p.pid in growing]
+        self._update_details(shown)
+        by_cpu = [p.model_copy(update={"status": statuses.get(p.pid), "detail": self.details.get(p.pid)})
+                  for p in by_cpu]
+        by_mem = [p.model_copy(update={"status": statuses.get(p.pid), "detail": self.details.get(p.pid)})
+                  for p in by_mem]
         return ProcessSample(by_cpu=by_cpu, by_memory=by_mem, total=len(raw.processes), restricted=raw.restricted)
+
+    def _update_details(self, shown: list[ProcessInfo]) -> None:
+        """Script names for displayed interpreters, read once per process (cached by pid + name)."""
+        reader = getattr(self._backend, "process_scripts", None)
+        wanted = {p.pid: p.name for p in shown if is_interpreter(p.name)}
+        missing = [pid for pid, name in wanted.items()
+                   if pid not in self._detail_cache or self._detail_cache[pid][0] != name]
+        if reader is not None and missing:
+            try:
+                found = reader(missing)
+            except Exception:  # optional detail: never fail process collection over it
+                found = {}
+            for pid in missing:
+                self._detail_cache[pid] = (wanted[pid], found.get(pid))
+        self._detail_cache = {pid: v for pid, v in self._detail_cache.items() if pid in wanted}
+        self.details = {pid: d for pid, (_, d) in self._detail_cache.items() if d}
 
     @staticmethod
     def _to_info(proc: RawProcess, cores: int) -> ProcessInfo:

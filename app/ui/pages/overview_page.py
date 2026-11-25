@@ -12,6 +12,7 @@ from app.core.models import ActivityItem, DiskUsage, HealthState, NetworkState, 
 from app.demo.data import demo_activity, demo_weekly_summary
 from app.ui.components.badges import DemoBadge, StatusBadge, verdict_pill
 from app.ui.components.card import Card
+from app.ui.components.instant_fixes import InstantFixesCard
 from app.ui.components.common import button, clear_layout, divider, icon_label, label
 from app.ui.components.page import Page
 from app.ui.components.process_table import ProcessTable
@@ -80,6 +81,10 @@ class OverviewPage(Page):
             top.add(w)
         self.body.addWidget(top)
 
+        # Instant fixes: problems measured right now, each with a one-click (previewed) fix
+        self.instant_fixes = InstantFixesCard(services)
+        self.body.addWidget(self.instant_fixes)
+
         # Row 2 — live metrics
         self.body.addWidget(label("RIGHT NOW", "section"))
         self.cpu_card = StatCard("CPU usage", "cpu")
@@ -120,6 +125,7 @@ class OverviewPage(Page):
     # ------------------------------------------------------------------ refresh
     def refresh(self) -> None:
         self.title_label.setText(greeting())
+        self.instant_fixes.refresh()
         clear_layout(self.banner_slot)
         banner = data_source_banner(self.services)
         if banner is not None:

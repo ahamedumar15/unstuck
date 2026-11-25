@@ -212,6 +212,9 @@ class SimulatedBackend:
     def process_statuses(self, pids: list[int]) -> dict[int, str | None]:
         return {pid: "running" for pid in pids}
 
+    def process_scripts(self, pids: list[int]) -> dict[int, str | None]:
+        return {}  # the simulated processes are named apps, not scripts
+
     def close(self) -> None:
         pass
 

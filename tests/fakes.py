@@ -57,6 +57,7 @@ class FakeBackend:
     ])
     restricted: int = 0
     statuses: dict[int, str] = field(default_factory=dict)
+    scripts: dict[int, str] = field(default_factory=dict)  # pid → script file name (interpreters)
     ifaces: list[RawInterface] = field(default_factory=lambda: [
         RawInterface("Wi-Fi", True, 300.0, 0, 0, 0, 0),
     ])
@@ -101,6 +102,9 @@ class FakeBackend:
     def process_statuses(self, pids: list[int]) -> dict[int, str | None]:
         self.status_calls.extend(pids)
         return {pid: self.statuses.get(pid, "running") for pid in pids}
+
+    def process_scripts(self, pids: list[int]) -> dict[int, str | None]:
+        return {pid: self.scripts[pid] for pid in pids if pid in self.scripts}
 
     def close(self) -> None:
         self.closed = True

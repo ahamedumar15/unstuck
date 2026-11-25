@@ -77,6 +77,10 @@ class VerificationConfig:
     target_every_s: float = 3.0  # how often the target process is re-read during observation
     target_reads_before: int = 3
     progress_every_s: float = 1.0
+    # Finish early once the improvement is decisive (≥ 2× the minimum real change, with the full
+    # minimum number of samples). Unresolved or borderline results always wait for the full window.
+    early_stop: bool = True
+    early_factor: float = 2.0
 
 
 def focus_for(action_id: str, category: str | None, before: MetricWindow | None = None) -> Focus | None:
@@ -189,7 +193,35 @@ class VerificationService:
         end = executed_at + timedelta(seconds=cfg.window_s)
         target = before.target
         target_samples: list[TargetSample] = []
-        self._wait_until(end, cfg, target, preview, source, target_samples, executed_at, on_event, lang)
+        ctx = Context(focus=focus, lang=lang, execution_status=result.status.value,
+                      target_name=target.name if target else None,
+                      estimated_bytes=preview.estimated_bytes if focus is Focus.DISK else None)
+
+        def decisive() -> bool:
+            """Is the improvement already clear beyond doubt? Then there is no need to wait longer."""
+            if not cfg.early_stop or source is None:
+                return False
+            partial = self._window("after", source, after_start, self._now(), preview, target=target,
+                                   target_samples=list(target_samples))
+            if _primary_count(partial, focus) < MIN_SAMPLES[focus][1]:
+                return False
+            verdict = judge(before, partial, ctx)
+            if verdict.verdict is not VerificationVerdict.IMPROVED:
+                return False
+            primary = next((c for c in verdict.comparisons if c.primary), None)
+            if focus in (Focus.DISK, Focus.NETWORK) or primary is None:
+                return True  # exact disk readings / every connectivity check healthy
+            return (primary.delta is not None and primary.min_change is not None
+                    and abs(primary.delta) >= cfg.early_factor * primary.min_change)
+
+        early = self._wait_until(end, cfg, target, preview, source, target_samples, executed_at, on_event, lang,
+                                 decisive)
+        if early:
+            event = TimelineEvent(at=self._now(), kind="early",
+                                  text=t("tl.early", lang,
+                                         seconds=round((self._now() - executed_at).total_seconds())))
+            timeline.append(event)
+            on_event(event)
 
         after = self._window("after", source, after_start, self._now(), preview, target=target,
                              target_samples=target_samples)
@@ -214,10 +246,9 @@ class VerificationService:
         on_event(after_event)
 
         before = before.model_copy(update={"quality": sampling_quality(before, focus, cfg.before_s)})
-        after = after.model_copy(update={"quality": sampling_quality(after, focus, cfg.window_s - cfg.settle_s)})
-        ctx = Context(focus=focus, lang=lang, execution_status=result.status.value,
-                      target_name=target.name if target else None,
-                      estimated_bytes=preview.estimated_bytes if focus is Focus.DISK else None)
+        observed_s = max(1.0, (after.ended_at - after.started_at).total_seconds()) if early \
+            else cfg.window_s - cfg.settle_s
+        after = after.model_copy(update={"quality": sampling_quality(after, focus, observed_s)})
         judgement = judge(before, after, ctx)
         english = None
         if lang != "en":  # same rules, rendered in English for IT tickets (no translation)
@@ -241,7 +272,9 @@ class VerificationService:
 
     def _wait_until(self, end: datetime, cfg: VerificationConfig, target: Target | None, preview: ActionPreview,
                     source: MetricSource | None, target_samples: list[TargetSample], executed_at: datetime,
-                    on_event: Callable[[TimelineEvent], None], lang: str) -> None:
+                    on_event: Callable[[TimelineEvent], None], lang: str,
+                    decisive: Callable[[], bool] = lambda: False) -> bool:
+        """Wait for the observation window. Returns True if it finished early (decisive improvement)."""
         next_target = self._now()
         next_progress = self._now() + timedelta(seconds=cfg.progress_every_s)
         while (now := self._now()) < end:
@@ -254,7 +287,15 @@ class VerificationService:
                 on_event(TimelineEvent(at=now, kind="observing",
                                        text=t("tl.observing", lang, elapsed=round(elapsed), seconds=round(cfg.window_s))))
                 next_progress = now + timedelta(seconds=cfg.progress_every_s)
+                if decisive():
+                    self._final_target(target, preview, source, target_samples)
+                    return True
             self._sleep(max(0.01, min(cfg.poll_s, (end - now).total_seconds())))
+        self._final_target(target, preview, source, target_samples)
+        return False
+
+    def _final_target(self, target: Target | None, preview: ActionPreview, source: MetricSource | None,
+                      target_samples: list[TargetSample]) -> None:
         if target is not None and source is not None:
             target_samples.append(self._read_target(target, preview.simulated, source))  # final state
 

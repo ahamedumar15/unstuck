@@ -34,7 +34,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 600)
         self.resize(1280, 820)
 
-        self.services = UiServices(ctx=ctx, navigate=self.navigate, notify=self.notify)
+        self.services = UiServices(ctx=ctx, navigate=self.navigate, notify=self.notify,
+                                   ask_assistant=self.ask_assistant)
 
         root = QWidget()
         root.setObjectName("AppRoot")
@@ -102,6 +103,13 @@ class MainWindow(QMainWindow):
             page.focus_input()  # type: ignore[attr-defined]
         if animate:
             self._fade_in(page)
+
+    def ask_assistant(self, text: str) -> None:
+        """Open the assistant and send ``text`` as the user's message (it is diagnosed as usual)."""
+        self.navigate(PageKey.ASSISTANT, animate=False)
+        page = self.pages[PageKey.ASSISTANT]
+        if text and not page.busy:  # type: ignore[attr-defined]
+            page.send(text)  # type: ignore[attr-defined]
 
     def _fade_in(self, page: QWidget) -> None:
         if self._fade is not None:

@@ -70,7 +70,8 @@ class MonitoringService:
             elif name == "processes":
                 sample = self._processes.collect()
                 self.store.update_processes(sample.by_cpu, sample.by_memory, sample.total, sample.restricted,
-                                            self._processes.growth.findings())
+                                            [g.model_copy(update={"detail": self._processes.details.get(g.pid)})
+                                             for g in self._processes.growth.findings()])
             elif name == "disk":
                 sample = self._disk.collect()
                 self.store.update_disks(sample.disks, sample.io, sample.problems)

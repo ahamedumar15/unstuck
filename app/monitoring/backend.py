@@ -90,6 +90,9 @@ class SystemBackend(Protocol):
 
     def process_statuses(self, pids: list[int]) -> dict[int, str | None]: ...  # costly: displayed only
 
+    # Optional: script file names for interpreter processes (python.exe → "leaky.py"); displayed only.
+    def process_scripts(self, pids: list[int]) -> dict[int, str | None]: ...
+
     def close(self) -> None: ...  # release helpers (e.g. the process-sampler helper process)
 
     def interfaces(self) -> list[RawInterface]: ...

@@ -42,9 +42,14 @@ class ActionCard(QFrame):
     review_again_clicked = Signal()
     force_clicked = Signal()
 
-    def __init__(self, lang: str = "en", parent: QWidget | None = None) -> None:
+    def __init__(self, lang: str = "en", parent: QWidget | None = None, *, compact: bool = False) -> None:
         super().__init__(parent)
         self.lang = lang
+        # Compact (Overview "Instant fixes"): the key facts and APPROVE FIX up front, the full dry run
+        # one click away under "Details". The approval is the same either way.
+        self.compact = compact
+        self.details_box: QWidget | None = None
+        self.details_button = None
         self.state = CardState.LOADING
         self.preview: ActionPreview | None = None
         self.result: ExecutionResult | None = None
@@ -91,15 +96,24 @@ class ActionCard(QFrame):
         self.title_label = label(preview.title, "cardTitle", wrap=True)
         self._col.addWidget(self.title_label)
 
-        if preview.why:
+        target = self._col
+        if self.compact:
+            self._compact_summary(preview)
+            self.details_box = QWidget()
+            target = QVBoxLayout(self.details_box)
+            target.setContentsMargins(0, 0, 0, 0)
+            target.setSpacing(8)
+            self.details_box.setVisible(False)
+            self._col.addWidget(self.details_box)
+        if preview.why and not self.compact:
             self._section(t("ui.why", lang), [preview.why], "info", PALETTE.text_muted)
-        self._section(t("ui.what_will_happen", lang), preview.what_will_happen, "arrow_right", PALETTE.accent)
-        self._section(t("ui.affected", lang), preview.affected, "magnifier", PALETTE.text_muted)
-        if preview.expected_benefit:
+        self._section(t("ui.what_will_happen", lang), preview.what_will_happen, "arrow_right", PALETTE.accent, target)
+        self._section(t("ui.affected", lang), preview.affected, "magnifier", PALETTE.text_muted, target)
+        if preview.expected_benefit and not self.compact:
             self._section(t("ui.benefit", lang), [preview.expected_benefit], "trend", PALETTE.ok)
-        self._section(t("ui.consequences", lang), preview.consequences, "warning", PALETTE.warning)
+        self._section(t("ui.consequences", lang), preview.consequences, "warning", PALETTE.warning, target)
         if preview.recovery:
-            self._section(t("ui.recovery", lang), [preview.recovery], "refresh", PALETTE.text_muted)
+            self._section(t("ui.recovery", lang), [preview.recovery], "refresh", PALETTE.text_muted, target)
 
         if preview.blocked_reasons:
             box = QFrame()
@@ -115,8 +129,15 @@ class ActionCard(QFrame):
             self._col.addWidget(box)
 
         actions = QHBoxLayout()
-        expiry = label(t("ui.expires", lang, seconds=int(APPROVAL_TTL_S)), "faint")
-        actions.addWidget(expiry, 1)
+        if self.compact:
+            self.details_button = button(t("ui.details", lang), variant="ghost", icon_name="list")
+            self.details_button.setCheckable(True)
+            self.details_button.toggled.connect(self._toggle_details)
+            actions.addWidget(self.details_button)
+            actions.addStretch(1)
+        else:
+            expiry = label(t("ui.expires", lang, seconds=int(APPROVAL_TTL_S)), "faint")
+            actions.addWidget(expiry, 1)
         actions.addWidget(self.reject_button)
         actions.addWidget(self.approve_button)
         self.approve_button.setEnabled(preview.can_approve)
@@ -174,16 +195,41 @@ class ActionCard(QFrame):
         self._col.addWidget(self.status_label)
 
     # ------------------------------------------------------------------ helpers
-    def _section(self, title: str, items: list[str], icon_name: str, color: str) -> None:
+    def _compact_summary(self, preview: ActionPreview) -> None:
+        """Why, the expected benefit and the main consequence: enough to decide in one look."""
+        lang = preview.language
+        for text, icon_name, color, role in (
+            (preview.why, "info", PALETTE.text_muted, None),
+            (preview.expected_benefit, "trend", PALETTE.ok, "muted"),
+            (preview.consequences[0] if preview.consequences else "", "warning", PALETTE.warning, "muted"),
+        ):
+            if not text:
+                continue
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(icon_label(icon_name, color, 13), alignment=Qt.AlignmentFlag.AlignTop)
+            row.addWidget(label(text, role, wrap=True), 1)
+            self._col.addLayout(row)
+        self.summary_lang = lang
+
+    def _toggle_details(self, shown: bool) -> None:
+        if self.details_box is not None:
+            self.details_box.setVisible(shown)
+        if self.details_button is not None:
+            lang = self.preview.language if self.preview else self.lang
+            self.details_button.setText(t("ui.hide_details" if shown else "ui.details", lang))
+
+    def _section(self, title: str, items: list[str], icon_name: str, color: str, target=None) -> None:  # noqa: ANN001
         if not items:
             return
-        self._col.addWidget(label(title.upper(), "section"))
+        col = target if target is not None else self._col
+        col.addWidget(label(title.upper(), "section"))
         for text in items:
             row = QHBoxLayout()
             row.setSpacing(6)
             row.addWidget(icon_label(icon_name, color, 13), alignment=Qt.AlignmentFlag.AlignTop)
             row.addWidget(label(text, wrap=True), 1)
-            self._col.addLayout(row)
+            col.addLayout(row)
 
     def _approve(self) -> None:
         if self.state is CardState.PREVIEW and self.preview is not None and self.preview.can_approve:
