@@ -64,3 +64,17 @@ ICONS: dict[str, str] = {
 def icon(name: str, color: str | None = None) -> QIcon:
     """Return a themed icon. Raises KeyError for an unknown logical name."""
     return qta.icon(ICONS[name], color=color or PALETTE.text_muted)
+
+
+def app_icon_path():  # noqa: ANN201
+    """assets/unstuck.ico, from the source tree or a PyInstaller bundle (regenerate: scripts/make_icon.py)."""
+    import sys
+    from pathlib import Path
+
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
+    return base / "assets" / "unstuck.ico"
+
+
+def app_icon() -> QIcon:
+    path = app_icon_path()
+    return QIcon(str(path)) if path.exists() else QIcon()

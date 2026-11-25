@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.ui.components.badges import DemoBadge
-from app.ui.components.common import icon_label, label
+from app.ui.components.common import label, logo_label
 from app.ui.styles.theme import PALETTE, tint
 
 
@@ -18,11 +18,7 @@ class Sender(StrEnum):
 
 
 def _avatar() -> QLabel:
-    avatar = icon_label("sparkle", PALETTE.violet, 16)
-    avatar.setFixedSize(30, 30)
-    avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    avatar.setStyleSheet(f"background: {tint(PALETTE.violet, 0.16)}; border-radius: 15px;")
-    return avatar
+    return logo_label(30)  # Unstuck's replies carry the app logo
 
 
 class MessageRow(QWidget):

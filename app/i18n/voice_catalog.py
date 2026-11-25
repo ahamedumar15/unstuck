@@ -10,6 +10,38 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     "voice.lang.si": {"en": "Sinhala", "si": "සිංහල", "ta": "சிங்களம்"},
     "voice.lang.ta": {"en": "Tamil", "si": "දෙමළ", "ta": "தமிழ்"},
 
+    # ---------------------------------------------------------------- small talk (no diagnosis)
+    "chat.greeting": {
+        "en": "Hi! I'm Unstuck. Tell me what's wrong with your laptop, for example \"my laptop is slow\", and I'll "
+              "check it.",
+        "si": "ආයුබෝවන්! මම Unstuck. ඔබේ ලැප්ටොප් එකේ ගැටලුව කියන්න, උදාහරණයක් ලෙස \"මගේ ලැප්ටොප් එක සෙමින් "
+              "ක්‍රියා කරයි\", මම එය පරීක්ෂා කරන්නම්.",
+        "ta": "வணக்கம்! நான் Unstuck. உங்கள் லேப்டாப்பில் என்ன பிரச்சினை என்று சொல்லுங்கள், உதாரணமாக \"என் லேப்டாப் "
+              "மெதுவாக உள்ளது\", நான் சரிபார்க்கிறேன்."},
+    "chat.thanks": {
+        "en": "You're welcome. If anything else is slowing you down, just tell me.",
+        "si": "සතුටුයි. වෙනත් යමක් ඔබව පසුබට කරයි නම්, මට කියන්න.",
+        "ta": "மகிழ்ச்சி. வேறு ஏதாவது உங்களைத் தாமதப்படுத்தினால், என்னிடம் சொல்லுங்கள்."},
+    "chat.bye": {
+        "en": "Goodbye! I'll be here if your laptop gives you trouble.",
+        "si": "ගිහින් එන්න! ඔබේ ලැප්ටොප් එක කරදර කළොත් මම මෙහි සිටිමි.",
+        "ta": "போய் வாருங்கள்! உங்கள் லேப்டாப் சிக்கல் தந்தால் நான் இங்கே இருப்பேன்."},
+    "chat.help": {
+        "en": "I check this laptop's CPU, memory, disk space and network, explain what I measured, and suggest one "
+              "safe fix that runs only after you approve it. Then I measure again to see if it helped, and if it "
+              "didn't, I can prepare an IT ticket with the evidence. Tell me what's wrong to start.",
+        "si": "මම මෙම ලැප්ටොප් එකේ CPU, මතකය, තැටි ඉඩ සහ ජාලය පරීක්ෂා කර, මැනූ දේ පැහැදිලි කර, ඔබ අනුමත කළ පසුව "
+              "පමණක් ක්‍රියාත්මක වන එක් ආරක්ෂිත විසඳුමක් යෝජනා කරමි. පසුව එය උපකාරී වූයේදැයි නැවත මනිමි; එසේ "
+              "නොවූයේ නම්, සාක්ෂි සමඟ IT ටිකට්පතක් සකස් කළ හැක. ආරම්භ කිරීමට ගැටලුව කියන්න.",
+        "ta": "இந்த லேப்டாப்பின் CPU, நினைவகம், வட்டு இடம் மற்றும் நெட்வொர்க்கைச் சரிபார்த்து, அளந்ததை விளக்கி, நீங்கள் "
+              "அங்கீகரித்த பிறகு மட்டுமே இயங்கும் ஒரு பாதுகாப்பான தீர்வைப் பரிந்துரைக்கிறேன். பின்னர் அது உதவியதா என்று "
+              "மீண்டும் அளக்கிறேன்; உதவவில்லை என்றால், சான்றுகளுடன் IT டிக்கெட்டைத் தயார் செய்யலாம். தொடங்க, என்ன "
+              "பிரச்சினை என்று சொல்லுங்கள்."},
+    "chat.prompt": {
+        "en": "Tell me what's wrong with your laptop and I'll check it.",
+        "si": "ඔබේ ලැප්ටොප් එකේ ගැටලුව කියන්න, මම එය පරීක්ෂා කරන්නම්.",
+        "ta": "உங்கள் லேப்டாப்பில் என்ன பிரச்சினை என்று சொல்லுங்கள், நான் சரிபார்க்கிறேன்."},
+
     # ---------------------------------------------------------------- conversation
     "voice.ack": {"en": "I'll check your device performance.",
                   "si": "මම ඔබගේ උපාංගයේ ක්‍රියාකාරිත්වය පරීක්ෂා කරන්නම්.",

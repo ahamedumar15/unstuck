@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QLabel, QLayout, QPushButton, QWidget
 
-from app.ui.icons import icon
+from app.ui.icons import app_icon, icon
 
 
 def label(text: str = "", role: str | None = None, *, wrap: bool = False, parent: QWidget | None = None) -> QLabel:
@@ -15,6 +15,15 @@ def label(text: str = "", role: str | None = None, *, wrap: bool = False, parent
     lbl.setWordWrap(wrap)
     if wrap:
         lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return lbl
+
+
+def logo_label(size: int = 32) -> QLabel:
+    """The Unstuck logo (assets/unstuck.ico): use wherever the app identifies itself."""
+    lbl = QLabel()
+    lbl.setPixmap(app_icon().pixmap(QSize(size, size)))
+    lbl.setFixedSize(size, size)
+    lbl.setAccessibleName("Unstuck logo")
     return lbl
 
 

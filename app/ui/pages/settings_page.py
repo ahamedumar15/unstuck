@@ -29,7 +29,7 @@ from app.core.models import HealthCheckResult, HealthState
 from app.ui.components.badges import Pill, StatusBadge
 from app.ui.components.banner import Banner
 from app.ui.components.card import Card
-from app.ui.components.common import button, clear_layout, divider, icon_label, label, repolish
+from app.ui.components.common import button, clear_layout, divider, icon_label, label, logo_label, repolish
 from app.ui.components.health_panel import HealthPanel
 from app.ui.components.page import Page
 from app.ui.components.responsive_grid import ResponsiveGrid
@@ -433,7 +433,8 @@ class SettingsPage(Page):
     def _build_about_card(self) -> Card:
         card = Card("About", icon_name="info")
         row = QHBoxLayout()
-        row.addWidget(icon_label("sparkle", PALETTE.violet, 16))
+        self.about_logo = logo_label(20)
+        row.addWidget(self.about_logo)
         row.addWidget(label(f"Unstuck {__version__}"))
         # A long path has no wrap points; let it clip (full path in the tooltip) rather than
         # forcing the whole page wider than the window.

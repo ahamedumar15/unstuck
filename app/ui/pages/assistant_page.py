@@ -35,10 +35,10 @@ from app.ui.components.diagnosis_card import DiagnosisCard
 from app.ui.components.ticket_offer import TicketOffer
 from app.ui.components.voice_bar import VoiceBar
 from app.ui.voice_controller import VoiceController
-from app.voice.conversation import is_fix_request, spoken_reply
+from app.voice.conversation import is_fix_request, smalltalk_reply, spoken_reply
 from app.voice.models import Transcript
 from app.ui.workers import run_in_background
-from app.ui.components.common import button, clear_layout, icon_label, label
+from app.ui.components.common import button, clear_layout, icon_label, label, logo_label
 from app.ui.components.page import Page
 from app.ui.components.responsive_grid import ResponsiveGrid
 from app.ui.icons import icon
@@ -290,13 +290,8 @@ class AssistantPage(Page):
         col = QVBoxLayout(w)
         col.setContentsMargins(0, 40, 0, 0)
         col.setSpacing(10)
-        mark = icon_label("sparkle", PALETTE.violet, 26)
-        mark.setFixedSize(52, 52)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setStyleSheet(
-            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {tint(PALETTE.accent, 0.22)},"
-            f" stop:1 {tint(PALETTE.violet, 0.22)}); border-radius: 16px;"
-        )
+        mark = logo_label(52)
+        self.welcome_logo = mark
         col.addWidget(mark, alignment=Qt.AlignmentFlag.AlignHCenter)
         title = label("What's slowing you down?", "title")
         title.setStyleSheet("font-size: 15pt;")
@@ -348,6 +343,9 @@ class AssistantPage(Page):
         )
         if is_fix_request(text):
             self._fix_requested(lang)
+            return
+        if (key := smalltalk_reply(text)) is not None:
+            self._reply(key, lang)  # a greeting is not a problem: no measuring, no diagnosis
             return
         self._reply("voice.ack", lang)
         self.busy = True
