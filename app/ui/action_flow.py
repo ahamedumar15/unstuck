@@ -61,6 +61,8 @@ class ActionFlow:
         self.children: list[ActionFlow] = []
         self.verification_panel: VerificationPanel | None = None
         self.verification: VerificationResult | None = None
+        self.decision: str | None = None  # approved | rejected (for the ticket's approval history)
+        self.decided_at = None
         self.refresh_preview()
 
     @property
@@ -98,6 +100,7 @@ class ActionFlow:
             return
         if self.tracker is not None:
             self.tracker.approved()
+        self.decision, self.decided_at = "approved", approval.approved_at
         self.card.set_running()
         executor = self._executor
         run_in_background(lambda: executor.execute(approval.approval_id, preview), self._done,
@@ -137,7 +140,8 @@ class ActionFlow:
         ctx = self.services.ctx
         if self.tracker is not None:
             report = self.tracker.report(
-                verification.verdict, verification.verified_at, ctx.baseline, category=self.category,
+                verification.verdict, verification.verified_at, ctx.baseline_for(self.category),
+                category=self.category,
                 session_id=self.session_id, fix_id=verification.history_id, simulated=verification.simulated,
             )
             if report is not None:
@@ -157,6 +161,9 @@ class ActionFlow:
             self.tracker.interaction()
         if self.card.preview is not None:
             self._executor.reject(self.card.preview)
+            from app.core.models import utc_now
+
+            self.decision, self.decided_at = "rejected", utc_now()
         self.card.set_rejected()
 
     def _offer_force(self) -> None:

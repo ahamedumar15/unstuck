@@ -145,6 +145,45 @@ MIGRATIONS: tuple[Migration, ...] = (
         CREATE INDEX idx_productivity_verified_at ON productivity_runs (verified_at);
         """,
     ),
+    Migration(
+        version=4,
+        description="evidence-backed tickets, survey baselines, weekly snapshots",
+        sql="""
+        -- Tickets keep the structured facts they were generated from, how they were written, and
+        -- how complete their evidence is (for IT metrics).
+        ALTER TABLE tickets ADD COLUMN facts_json TEXT;
+        ALTER TABLE tickets ADD COLUMN writer TEXT NOT NULL DEFAULT 'template';
+        ALTER TABLE tickets ADD COLUMN ai_summary TEXT;
+        ALTER TABLE tickets ADD COLUMN category TEXT;
+        ALTER TABLE tickets ADD COLUMN verdict TEXT;
+        ALTER TABLE tickets ADD COLUMN language TEXT;
+        ALTER TABLE tickets ADD COLUMN fields_populated INTEGER;
+        ALTER TABLE tickets ADD COLUMN fields_total INTEGER;
+        ALTER TABLE tickets ADD COLUMN triage_answered INTEGER;
+        ALTER TABLE tickets ADD COLUMN triage_total INTEGER;
+        ALTER TABLE tickets ADD COLUMN updated_at TEXT;
+        CREATE INDEX idx_tickets_created_at ON tickets (created_at);
+
+        -- Manually measured baselines (e.g. from a team survey): how long resolving an issue took
+        -- WITHOUT Unstuck. Never filled in by the app.
+        CREATE TABLE baseline_measurements (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            entered_at    TEXT NOT NULL,
+            category      TEXT NOT NULL DEFAULT 'any',
+            minutes       REAL NOT NULL CHECK (minutes > 0),
+            interactions  INTEGER CHECK (interactions IS NULL OR interactions > 0),
+            respondents   INTEGER NOT NULL DEFAULT 1 CHECK (respondents > 0),
+            source        TEXT NOT NULL,
+            note          TEXT
+        );
+
+        ALTER TABLE productivity_runs ADD COLUMN baseline_source TEXT;
+
+        ALTER TABLE weekly_metrics ADD COLUMN minutes_saved REAL;
+        ALTER TABLE weekly_metrics ADD COLUMN minutes_saved_runs INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE weekly_metrics ADD COLUMN improved_fixes INTEGER NOT NULL DEFAULT 0;
+        """,
+    ),
 )
 
 EXPECTED_TABLES = frozenset(
@@ -156,6 +195,7 @@ EXPECTED_TABLES = frozenset(
         "weekly_metrics",
         "user_preferences",
         "productivity_runs",
+        "baseline_measurements",
     }
 )
 

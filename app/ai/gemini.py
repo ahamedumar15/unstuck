@@ -128,6 +128,15 @@ class GeminiProvider:
         )
         return parse_assessment(self._call(user_prompt(request), config))
 
+    def generate_json(self, prompt: str, schema: dict, system: str, max_tokens: int = 1024) -> str:
+        """Structured text generation with the same retry/fallback rules as diagnosis."""
+        from google.genai import types
+
+        config = types.GenerateContentConfig(system_instruction=system, response_mime_type="application/json",
+                                             response_json_schema=schema, temperature=0.2,
+                                             max_output_tokens=max_tokens)
+        return self._call(prompt, config)
+
     def ping(self) -> str:
         """Tiny structured request (no laptop data) to verify the key. Returns the model that answered."""
         from google.genai import types

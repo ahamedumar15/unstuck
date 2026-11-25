@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.models import (
+    TicketStatus,
     ActivityItem,
     AuditActor,
     AuditLogEntry,
@@ -20,7 +21,7 @@ from app.core.models import (
     utc_now,
 )
 from app.database.db import Database
-from app.metrics.productivity import ProductivityReport
+from app.metrics.productivity import Baseline, ProductivityReport
 
 # Keys that must never be persisted as preferences, whatever the caller passes.
 _FORBIDDEN_PREFERENCE_KEYS = frozenset({"gemini_api_key"})
@@ -290,7 +291,8 @@ class FixHistoryRepository:
         return records
 
     def weekly_summary(self, now: datetime | None = None) -> WeeklySummary:
-        start = week_start((now or utc_now()))
+        # The user's week (Monday 00:00 local time), compared with UTC timestamps.
+        start = week_start((now or utc_now()).astimezone()).astimezone(UTC)
         with self._db.connect() as conn:
             row = conn.execute(
                 """SELECT
@@ -306,8 +308,11 @@ class FixHistoryRepository:
                    WHERE verified_at >= ? AND verdict = 'improved' AND baseline_seconds IS NOT NULL""",
                 (start.isoformat(),),
             ).fetchone()
+            tickets = conn.execute("SELECT COUNT(*) FROM tickets WHERE created_at >= ?",
+                                   (start.isoformat(),)).fetchone()[0]
         runs = int(saving["runs"] or 0)
         return WeeklySummary(
+            tickets_generated=int(tickets or 0),
             week_start=start,
             issues_resolved=int(row["resolved"] or 0),
             fixes_applied=int(row["applied"] or 0),
@@ -329,11 +334,12 @@ class ProductivityRepository:
         with self._db.connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO productivity_runs (session_id, fix_id, started_at, verified_at, seconds_to_verdict,
-                       interactions, approved_actions, verdict, category, baseline_seconds, baseline_interactions)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       interactions, approved_actions, verdict, category, baseline_seconds, baseline_interactions,
+                       baseline_source)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (report.session_id, report.fix_id, report.started_at.isoformat(), report.verified_at.isoformat(),
                  report.seconds_to_verdict, report.interactions, report.approved_actions, report.verdict.value,
-                 report.category, report.baseline_seconds, report.baseline_interactions),
+                 report.category, report.baseline_seconds, report.baseline_interactions, report.baseline_source),
             )
             return int(cursor.lastrowid or 0)
 
@@ -349,50 +355,144 @@ class ProductivityRepository:
                 approved_actions=r["approved_actions"], verdict=VerificationVerdict(r["verdict"]),
                 category=r["category"], session_id=r["session_id"], fix_id=r["fix_id"],
                 baseline_seconds=r["baseline_seconds"], baseline_interactions=r["baseline_interactions"],
+                baseline_source=r["baseline_source"],
             )
             for r in rows
         ]
 
 
-class TicketRepository:
+class BaselineRepository:
+    """Manually measured baselines (e.g. the team's survey). Unstuck never creates these itself."""
+
     def __init__(self, db: Database) -> None:
         self._db = db
+
+    def add(self, *, minutes: float, category: str = "any", interactions: int | None = None, respondents: int = 1,
+            source: str, note: str | None = None, entered_at: datetime | None = None) -> int:
+        if not minutes > 0 or respondents < 1 or (interactions is not None and interactions < 1):
+            raise ValueError("baseline values must be positive")
+        if not source.strip():
+            raise ValueError("say where the baseline came from (e.g. 'Team survey, Nov 2026')")
+        with self._db.connect() as conn:
+            cursor = conn.execute(
+                """INSERT INTO baseline_measurements (entered_at, category, minutes, interactions, respondents,
+                       source, note) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                ((entered_at or utc_now()).isoformat(), category or "any", float(minutes), interactions,
+                 int(respondents), source.strip(), (note or "").strip() or None),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def delete(self, entry_id: int) -> None:
+        with self._db.connect() as conn:
+            conn.execute("DELETE FROM baseline_measurements WHERE id = ?", (entry_id,))
+
+    def list_all(self) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute("SELECT * FROM baseline_measurements ORDER BY entered_at DESC, id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def resolve(self, category: str | None) -> Baseline | None:
+        """The survey baseline for a category (else the team-wide 'any' entries): the respondent-weighted
+        median of the entered minutes. None when nothing was entered."""
+        entries = self.list_all()
+        for wanted, label in ((category, None), ("any", "all issues")):
+            rows = [e for e in entries if wanted and e["category"] == wanted]
+            if not rows:
+                continue
+            minutes = _weighted_median([(e["minutes"], e["respondents"]) for e in rows])
+            steps = [(e["interactions"], e["respondents"]) for e in rows if e["interactions"]]
+            respondents = sum(e["respondents"] for e in rows)
+            what = label or wanted.replace("_", " ")
+            return Baseline(
+                seconds=minutes * 60, interactions=round(_weighted_median(steps)) if steps else None,
+                source=f"team survey median for {what}: {minutes:g} min from {len(rows)} entr"
+                       f"{'y' if len(rows) == 1 else 'ies'}, {respondents} respondent{'s' if respondents != 1 else ''}",
+            )
+        return None
+
+
+def _weighted_median(values: list[tuple[float, int]]) -> float:
+    ordered = sorted(values)
+    total = sum(w for _, w in ordered)
+    running = 0
+    for value, weight in ordered:
+        running += weight
+        if running * 2 >= total:
+            return float(value)
+    return float(ordered[-1][0])
+
+
+class TicketRepository:
+    """Locally stored tickets. Nothing here sends a ticket anywhere."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def next_id(self, now: datetime | None = None) -> str:
+        day = (now or utc_now()).astimezone().strftime("%Y%m%d")
+        with self._db.connect() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM tickets WHERE id LIKE ?", (f"UNS-{day}-%",)).fetchone()[0]
+        return f"UNS-{day}-{int(count) + 1:03d}"
 
     def add(self, ticket: Ticket) -> None:
         if ticket.is_demo:
             raise ValueError("demo tickets must never be persisted")
         with self._db.connect() as conn:
             conn.execute(
-                """INSERT INTO tickets (id, session_id, created_at, title, severity, status, summary,
-                                        body_markdown)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    ticket.id,
-                    ticket.session_id,
-                    ticket.created_at.isoformat(),
-                    ticket.title,
-                    ticket.severity.value,
-                    ticket.status,
-                    ticket.summary,
-                    ticket.body_markdown,
-                ),
+                """INSERT INTO tickets (id, session_id, created_at, title, severity, status, summary, evidence_json,
+                       body_markdown, facts_json, writer, ai_summary, category, verdict, language, fields_populated,
+                       fields_total, triage_answered, triage_total, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (ticket.id, ticket.session_id, ticket.created_at.isoformat(), ticket.title, ticket.severity.value,
+                 ticket.status, ticket.summary, json.dumps((ticket.facts or {}).get("evidence", []), ensure_ascii=False),
+                 ticket.body_markdown, json.dumps(ticket.facts, ensure_ascii=False, default=str) if ticket.facts
+                 else None, ticket.writer, ticket.ai_summary, ticket.category, ticket.verdict, ticket.language,
+                 ticket.fields_populated, ticket.fields_total, ticket.triage_answered, ticket.triage_total,
+                 (ticket.updated_at or ticket.created_at).isoformat()),
             )
+
+    def update(self, ticket: Ticket) -> None:
+        """Save a changed status or AI summary (and the re-rendered body)."""
+        with self._db.connect() as conn:
+            conn.execute(
+                """UPDATE tickets SET status = ?, summary = ?, body_markdown = ?, writer = ?, ai_summary = ?,
+                       updated_at = ? WHERE id = ?""",
+                (ticket.status, ticket.summary, ticket.body_markdown, ticket.writer, ticket.ai_summary,
+                 (ticket.updated_at or utc_now()).isoformat(), ticket.id),
+            )
+
+    def get(self, ticket_id: str) -> Ticket | None:
+        with self._db.connect() as conn:
+            row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        return self._to_ticket(row) if row else None
+
+    def for_session(self, session_id: str) -> list[Ticket]:
+        with self._db.connect() as conn:
+            rows = conn.execute("SELECT * FROM tickets WHERE session_id = ? ORDER BY created_at",
+                                (session_id,)).fetchall()
+        return [self._to_ticket(r) for r in rows]
 
     def list_recent(self, limit: int = 200) -> list[Ticket]:
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM tickets ORDER BY created_at DESC LIMIT ?", (max(1, limit),)
             ).fetchall()
-        return [
-            Ticket(
-                id=r["id"],
-                session_id=r["session_id"],
-                created_at=datetime.fromisoformat(r["created_at"]),
-                title=r["title"],
-                severity=TicketSeverity(r["severity"]),
-                status=r["status"],
-                summary=r["summary"],
-                body_markdown=r["body_markdown"],
-            )
-            for r in rows
-        ]
+        return [self._to_ticket(r) for r in rows]
+
+    @staticmethod
+    def _to_ticket(r: sqlite3.Row) -> Ticket:
+        keys = r.keys()
+
+        def col(name: str):  # noqa: ANN202
+            return r[name] if name in keys else None
+
+        return Ticket(
+            id=r["id"], session_id=r["session_id"], created_at=datetime.fromisoformat(r["created_at"]),
+            title=r["title"], severity=TicketSeverity(r["severity"]), status=r["status"] or TicketStatus.DRAFT.value,
+            summary=r["summary"], body_markdown=r["body_markdown"],
+            facts=json.loads(col("facts_json")) if col("facts_json") else None,
+            writer=col("writer") or "template", ai_summary=col("ai_summary"), category=col("category"),
+            verdict=col("verdict"), language=col("language"), fields_populated=col("fields_populated"),
+            fields_total=col("fields_total"), triage_answered=col("triage_answered"),
+            triage_total=col("triage_total"), updated_at=_dt(col("updated_at")),
+        )

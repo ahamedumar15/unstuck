@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from app.core.models import (
     HealthCheckResult,
@@ -52,8 +52,8 @@ def _visible_demo_badges(win) -> list[DemoBadge]:  # noqa: ANN001
 # --- navigation & layout -----------------------------------------------------------------
 
 
-def test_all_six_pages_render_and_sidebar_navigates(qtbot, window) -> None:
-    assert len(NAV_ITEMS) == 6
+def test_all_pages_render_and_sidebar_navigates(qtbot, window) -> None:
+    assert len(NAV_ITEMS) == 7
     for key, _, _ in NAV_ITEMS:
         qtbot.mouseClick(window.sidebar.buttons[key], Qt.MouseButton.LeftButton)
         assert window.stack.currentWidget() is window.pages[key]
@@ -371,8 +371,10 @@ def test_diagnosis_in_selected_language(qtbot, window, ctx: AppContext, fake_bac
     card = _wait_diagnosis(qtbot, page)
     assert card.diagnosis.language == lang and card.diagnosis.issue_category is IssueCategory.HIGH_CPU
     assert re.search(script, card.explanation_label.text())
-    [fix] = _wait_action_preview(qtbot, page)
-    assert re.search(script, fix.preview.title) and re.search(script, fix.approve_button.text())
+    # no single app is busy enough to close → no safe fix → a localized offer to hand it to IT
+    assert card.diagnosis.recommended_action_id == "create_it_ticket" and not page.action_cards
+    [offer] = page.ticket_offers
+    assert re.search(script, offer.create_button.text()) and re.search(script, offer.text_label.text())
 
 
 # --- voice (Phase 6): tests use fake engines; they never record or speak on this laptop ----------
@@ -487,7 +489,13 @@ def test_missing_speech_engine_is_explained_and_text_works(qtbot, window, ctx: A
     _wait_diagnosis(qtbot, page)
 
 
+def _closable_teams(fake_backend) -> None:  # noqa: ANN001
+    fake_backend.procs[0] = fake_backend.procs[0].__class__(
+        pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
+
+
 def test_fix_it_shows_the_preview_and_never_approves(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    _closable_teams(fake_backend)
     _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
     page.send("Fix it")  # nothing diagnosed yet
@@ -961,6 +969,7 @@ def test_productivity_compares_with_the_manual_baseline(qtbot, window, ctx: AppC
 
 
 def test_blocked_or_rejected_fixes_are_not_verified(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    _closable_teams(fake_backend)
     _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
     page.send("My laptop is very slow")
@@ -1004,3 +1013,96 @@ def test_settings_voice_card_reports_support_honestly(qtbot, window, ctx: AppCon
     page.speak_replies_toggle.setChecked(True)
     qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
     assert ctx.settings.voice_stt_model == "small" and ctx.settings.voice_speak_replies
+
+
+# --- IT tickets and productivity (Phase 7) ------------------------------------------------------
+
+
+def test_unresolved_fix_offers_a_ticket_from_the_real_session(qtbot, window, ctx: AppContext, fake_backend,
+                                                             tmp_path) -> None:
+    import json as _json
+
+    page, fix = _approve_teams_fix(qtbot, window, ctx, fake_backend)
+    fake_backend.cpu = 95.0  # the fix ran, but CPU stays high → Unresolved
+    flow = page.action_flows[next(iter(page.action_flows))][0]
+    qtbot.waitUntil(lambda: flow.verification is not None, timeout=10000)
+    assert flow.verification.verdict is VerificationVerdict.UNRESOLVED
+    [offer] = page.ticket_offers
+    assert "did not show improvement" in offer.text_label.text()
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    assert offer.ticket is not None and offer.ticket.fields_populated == 12
+    assert "has not been sent anywhere" in offer.text_label.text()
+    assert "Gemini not available" in offer.status_label.text()  # offline test: the template ticket
+
+    qtbot.mouseClick(offer.view_button, Qt.MouseButton.LeftButton)
+    tickets = window.pages[PageKey.TICKETS]
+    assert window.current is PageKey.TICKETS and tickets.detail.ticket.id == offer.ticket.id
+    detail = tickets.detail
+    assert "Unstuck does not submit tickets" in detail.notice_label.text()
+    assert "Evidence fields populated: 12 of 12" in detail.completeness_label.text()
+    qtbot.mouseClick(detail.copy_button, Qt.MouseButton.LeftButton)
+    assert QApplication.clipboard().text().startswith(f"# High CPU use: Teams.exe")
+    detail.export_dir = tmp_path
+    qtbot.mouseClick(detail.export_md_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(detail.export_json_button, Qt.MouseButton.LeftButton)
+    md = (tmp_path / f"{offer.ticket.id}.md").read_text(encoding="utf-8")
+    data = _json.loads((tmp_path / f"{offer.ticket.id}.json").read_text(encoding="utf-8"))
+    assert md == offer.ticket.body_markdown and data["ticket"]["submitted_to_helpdesk"] is False
+    assert data["facts"]["attempts"][0]["verdict"] == "unresolved"
+    detail.status_combo.setCurrentIndex(detail.status_combo.findData("sent_by_user"))
+    detail.status_combo.activated.emit(detail.status_combo.currentIndex())
+    assert ctx.repos.tickets.get(offer.ticket.id).status == "sent_by_user"
+    kinds = [e.details.get("kind") for e in ctx.audit.list_recent(40) if e.event_type == "ticket.exported"]
+    assert sorted(kinds) == ["clipboard", "json_file", "markdown_file"]
+
+
+def test_improved_fix_does_not_offer_a_ticket(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page, fix = _approve_teams_fix(qtbot, window, ctx, fake_backend)
+    fake_backend.cpu = 12.0
+    flow = page.action_flows[next(iter(page.action_flows))][0]
+    qtbot.waitUntil(lambda: flow.verification is not None, timeout=10000)
+    assert flow.verification.verdict is VerificationVerdict.IMPROVED and page.ticket_offers == []
+
+
+def test_no_safe_fix_offer_and_fix_it_points_to_it(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    _sustain_cpu(ctx, fake_backend)  # no app busy enough to close safely
+    page = _assistant(window)
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [offer] = page.ticket_offers
+    assert offer.reason == "no_safe_fix"
+    page.send("Fix it")
+    assert _messages(page)[-1].text_label.text().startswith("There is no safe automatic fix")
+    assert offer.ticket is None and ctx.repos.tickets.list_recent() == []  # never created without the button
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    [ticket] = ctx.repos.tickets.list_recent()
+    assert ticket.category == "high_cpu" and ticket.session_id is not None
+
+
+def test_productivity_page_shows_measured_metrics_and_takes_survey_baselines(qtbot, window, ctx: AppContext) -> None:
+    window.navigate(PageKey.PRODUCTIVITY, animate=False)
+    page = window.pages[PageKey.PRODUCTIVITY]
+    assert page.tiles["saved"].value_label.text() == "—"  # nothing measured: nothing shown
+    assert "Tickets avoided: not measured" in page.no_avoidance_label.text()
+    page.category_combo.setCurrentIndex(page.category_combo.findData("high_cpu"))
+    page.minutes_spin.setValue(15)
+    qtbot.mouseClick(page.add_baseline_button, Qt.MouseButton.LeftButton)
+    assert "where the value came from" in page.baseline_error.text()  # a source is required
+    page.source_edit.setText("Team survey Nov 2026")
+    page.respondents_spin.setValue(4)
+    qtbot.mouseClick(page.add_baseline_button, Qt.MouseButton.LeftButton)
+    assert page.baseline_table.rowCount() == 1 and ctx.baseline_for("high_cpu").seconds == 900
+    assert "High CPU use: 15 min (team survey median" in page.in_use_label.text()
+    page.baseline_table.selectRow(0)
+    qtbot.mouseClick(page.delete_baseline_button, Qt.MouseButton.LeftButton)
+    assert page.baseline_table.rowCount() == 0 and not ctx.baseline_for("high_cpu").is_set
+
+
+def test_productivity_page_in_demo_mode_counts_only_real_sessions(qtbot, window, ctx: AppContext) -> None:
+    window.services.set_demo_mode(True)
+    window.navigate(PageKey.PRODUCTIVITY, animate=False)
+    page = window.pages[PageKey.PRODUCTIVITY]
+    banners = [w.findChildren(type(page.no_avoidance_label)) for w in page.findChildren(QWidget)
+               if type(w).__name__ == "Banner"]
+    assert any("never counted" in lbl.text() for group in banners for lbl in group)
+    assert page.tiles["diagnosed"].value_label.text() == "0"

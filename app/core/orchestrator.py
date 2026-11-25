@@ -28,6 +28,7 @@ from app.actions.preview import ActionPreviewer
 from app.metrics.productivity import Baseline, ProductivityReport
 from app.verification.service import VerificationConfig, VerificationService
 from app.voice.service import VoiceService
+from app.tickets.service import TicketService
 from app.database.db import Database
 from app.diagnosis.engine import DiagnosticEngine
 from app.diagnosis.schema import Diagnosis
@@ -36,6 +37,7 @@ from app.database.repositories import (
     AuditLogRepository,
     DiagnosticSessionRepository,
     FixHistoryRepository,
+    BaselineRepository,
     PreferencesRepository,
     ProductivityRepository,
     TicketRepository,
@@ -52,6 +54,7 @@ class Repositories:
     fixes: FixHistoryRepository
     tickets: TicketRepository
     productivity: ProductivityRepository
+    baselines: BaselineRepository
 
     @classmethod
     def for_db(cls, db: Database) -> Repositories:
@@ -62,6 +65,7 @@ class Repositories:
             fixes=FixHistoryRepository(db),
             tickets=TicketRepository(db),
             productivity=ProductivityRepository(db),
+            baselines=BaselineRepository(db),
         )
 
 
@@ -81,6 +85,7 @@ class AppContext:
     _actions: ActionExecutor | None = field(default=None)
     _verification: VerificationService | None = field(default=None)
     _voice: VoiceService | None = field(default=None)
+    _tickets: TicketService | None = field(default=None)
 
     @property
     def engine(self) -> DiagnosticEngine:
@@ -121,6 +126,13 @@ class AppContext:
         return self._verification
 
     @property
+    def tickets(self) -> TicketService:
+        """Evidence-backed IT tickets (local drafts; never submitted anywhere)."""
+        if self._tickets is None:
+            self._tickets = TicketService(self.db, self.repos, lambda: self.settings)
+        return self._tickets
+
+    @property
     def voice(self) -> VoiceService:
         """Optional speech input/output. Nothing else depends on it."""
         if self._voice is None:
@@ -129,10 +141,21 @@ class AppContext:
 
     @property
     def baseline(self) -> Baseline:
-        """The manually measured productivity baseline (never invented: empty until the user sets it)."""
+        """The user's personal, manually measured baseline from Settings (never invented)."""
         minutes = self.settings.manual_baseline_minutes
         return Baseline(seconds=minutes * 60 if minutes else None,
-                        interactions=self.settings.manual_baseline_interactions)
+                        interactions=self.settings.manual_baseline_interactions,
+                        source="your personal baseline (Settings)" if minutes else "")
+
+    def baseline_for(self, category: str | None) -> Baseline:
+        """Baseline used to estimate time saved: the team survey's median for this issue category, else the
+        team-wide survey median, else the personal baseline from Settings. Empty if none was entered."""
+        try:
+            survey = self.repos.baselines.resolve(category)
+        except Exception:
+            logger.warning("Could not read survey baselines", exc_info=True)
+            survey = None
+        return survey or self.baseline
 
     def record_productivity(self, report: ProductivityReport) -> None:
         """Audit the measured time-to-verdict; store it for real data only."""
@@ -166,7 +189,10 @@ class AppContext:
                   "ruled_out": diagnosis.ruled_out, "limitations": diagnosis.limitations,
                   "confidence_basis": diagnosis.confidence_basis, "ai_notes": diagnosis.ai_notes,
                   "intents": [c.value for c in diagnosis.intents], "action_params": diagnosis.action_params,
-                  "sampling_duration_s": diagnosis.sampling_duration_s}
+                  "sampling_duration_s": diagnosis.sampling_duration_s, "english": diagnosis.english_text,
+                  "checked": sorted({f.category.value for f in diagnosis.findings}),
+                  "evidence_taken_at": diagnosis.evidence_taken_at.isoformat() if diagnosis.evidence_taken_at
+                  else None}
         self.repos.sessions.save_diagnosis(session_id, record, [e.model_dump(mode="json") for e in diagnosis.evidence])
         return session_id
 

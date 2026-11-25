@@ -74,7 +74,7 @@ class OverviewPage(Page):
         self.status_card.body.addStretch(1)
 
         self.minutes_card = StatCard("Minutes saved this week", "timer", accent=PALETTE.violet, show_bar=False)
-        self.resolved_card = StatCard("Issues resolved this week", "approve", accent=PALETTE.ok, show_bar=False)
+        self.resolved_card = StatCard("Improved fixes this week", "approve", accent=PALETTE.ok, show_bar=False)
         top = ResponsiveGrid(min_column_width=250, max_columns=3)
         for w in (self.status_card, self.minutes_card, self.resolved_card):
             top.add(w)
@@ -222,8 +222,11 @@ class OverviewPage(Page):
             self.minutes_card.set_value(f"{summary.minutes_saved:.0f}",
                                         f"Measured vs your manual baseline · {runs} verified fix{'es' if runs != 1 else ''}",
                                         is_demo=summary.is_demo)
+        tickets = summary.tickets_generated
         self.resolved_card.set_value(
-            str(summary.issues_resolved), f"{summary.fixes_applied} fixes applied", is_demo=summary.is_demo
+            str(summary.issues_resolved),
+            f"{summary.fixes_applied} fixes applied · {tickets} ticket{'s' if tickets != 1 else ''} drafted",
+            is_demo=summary.is_demo,
         )
 
     def _show_activity(self, items: list[ActivityItem], *, is_demo: bool) -> None:

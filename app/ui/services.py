@@ -16,6 +16,7 @@ class PageKey(StrEnum):
     HEALTH = "health"
     HISTORY = "history"
     TICKETS = "tickets"
+    PRODUCTIVITY = "productivity"
     SETTINGS = "settings"
 
 

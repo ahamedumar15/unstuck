@@ -164,8 +164,10 @@ class VerificationResult(BaseModel):
     verdict: VerificationVerdict
     focus: Focus
     explanation: str  # localized summary
+    explanation_en: str | None = None  # the same verdict rendered in English (non-English sessions), for IT tickets
     reasons: list[str] = Field(default_factory=list)  # localized supporting points
     comparisons: list[MetricComparison] = Field(default_factory=list)
+    comparisons_en: list[MetricComparison] = Field(default_factory=list)
     timeline: list[TimelineEvent] = Field(default_factory=list)
     before: MetricWindow
     after: MetricWindow | None = None

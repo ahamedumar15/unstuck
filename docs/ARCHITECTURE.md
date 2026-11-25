@@ -15,8 +15,8 @@
 | `app/ai` | Gemini and Ollama providers, sanitized requests, strict output validation | 3 |
 | `app/actions` | Registry, process safety, platform ops, temp cleanup, dry-run previews, approvals, executor ([ACTIONS.md](ACTIONS.md)) | 3–4 |
 | `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
-| `app/tickets` | Evidence-backed IT handoff tickets | later |
-| `app/metrics` | Productivity timer: time to verified verdict vs a manual baseline | 5 |
+| `app/tickets` | Ticket facts from recorded sessions, deterministic template, validated Gemini summary, export ([TICKETS.md](TICKETS.md)) | 7 |
+| `app/metrics` | Productivity timer (5); dashboard metrics from recorded events, weekly counter, baselines (7) | 5, 7 |
 | `app/voice` | Microphone (winmm), local Whisper STT, Windows voices, optional Gemini Live ([VOICE.md](VOICE.md)) | 6 |
 
 Dependencies point inward: `ui → core → database`. The core never imports Qt, so

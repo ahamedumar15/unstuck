@@ -219,6 +219,10 @@ class VerificationService:
                       target_name=target.name if target else None,
                       estimated_bytes=preview.estimated_bytes if focus is Focus.DISK else None)
         judgement = judge(before, after, ctx)
+        english = None
+        if lang != "en":  # same rules, rendered in English for IT tickets (no translation)
+            english = judge(before, after, Context(focus=ctx.focus, lang="en", execution_status=ctx.execution_status,
+                                                   target_name=ctx.target_name, estimated_bytes=ctx.estimated_bytes))
         verified_at = self._now()
         verdict_event = TimelineEvent(at=verified_at, kind="verdict",
                                       text=t("tl.verdict", lang, verdict=t(f"verdict.{judgement.verdict.value}", lang)))
@@ -226,7 +230,8 @@ class VerificationService:
         on_event(verdict_event)
         return VerificationResult(
             verdict=judgement.verdict, focus=focus, explanation=judgement.explanation, reasons=judgement.reasons,
-            comparisons=judgement.comparisons, timeline=timeline, before=before, after=after,
+            comparisons=judgement.comparisons, explanation_en=english.explanation if english else None,
+            comparisons_en=english.comparisons if english else [], timeline=timeline, before=before, after=after,
             action_id=preview.action_id, action_title=preview.title, category=preview.category,
             execution_status=result.status.value, executed_started_at=result.started_at,
             executed_finished_at=executed_at, window_s=cfg.window_s, settle_s=cfg.settle_s,

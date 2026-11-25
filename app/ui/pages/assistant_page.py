@@ -32,6 +32,7 @@ from app.ui.action_flow import ActionFlow
 from app.ui.components.action_card import ActionCard
 from app.ui.components.chat import MessageRow, Sender, ThinkingIndicator
 from app.ui.components.diagnosis_card import DiagnosisCard
+from app.ui.components.ticket_offer import TicketOffer
 from app.ui.components.voice_bar import VoiceBar
 from app.ui.voice_controller import VoiceController
 from app.voice.conversation import is_fix_request, spoken_reply
@@ -41,7 +42,7 @@ from app.ui.components.common import button, clear_layout, icon_label, label
 from app.ui.components.page import Page
 from app.ui.components.responsive_grid import ResponsiveGrid
 from app.ui.icons import icon
-from app.ui.services import UiServices
+from app.ui.services import PageKey, UiServices
 from app.ui.styles.theme import PALETTE, tint
 
 LANGUAGE_OPTIONS: list[tuple[Language, str]] = [
@@ -105,6 +106,8 @@ class AssistantPage(Page):
         self.busy = False
         self.action_flows: dict[int, list[ActionFlow]] = {}
         self.diagnosis_cards: list[DiagnosisCard] = []
+        self.turns: dict[int, dict] = {}  # per reply slot: problem, diagnosis, session_id (for tickets)
+        self.ticket_offers: list[TicketOffer] = []
         # Productivity timer: starts at the first message of a conversation (see app/metrics).
         self.tracker = ProductivityTracker()
 
@@ -270,6 +273,8 @@ class AssistantPage(Page):
                 item.widget().deleteLater()
         self.action_flows = {}
         self.diagnosis_cards = []
+        self.turns = {}
+        self.ticket_offers = []
         self.tracker = ProductivityTracker()
         if hasattr(self, "voice"):
             self.voice.shutdown()
@@ -370,6 +375,11 @@ class AssistantPage(Page):
         """"Fix it": show the suggested fix's dry run again. Never approves or runs anything."""
         flows = [f for slot in self.action_flows.values() for f in slot]
         flow = flows[-1] if flows else None
+        offers = [o for o in self.ticket_offers if o.ticket is None]
+        if flow is None and offers:
+            self._reply("voice.fix_ticket", lang)  # no safe fix: point to the ticket, never auto-create it
+            self.conversation_scroll.ensureWidgetVisible(offers[-1], 0, 40)
+            return
         if flow is None:
             self._reply("voice.fix_none", lang)
             return
@@ -409,6 +419,8 @@ class AssistantPage(Page):
         self.diagnosis_cards.append(card)
         fix_slot = QVBoxLayout()
         reply.body.addLayout(fix_slot)
+        self.turns[id(fix_slot)] = {"problem": problem, "diagnosis": diagnosis, "session_id": session_id,
+                                    "started_at": self.tracker.started_at}
         self._show_fix(fix_slot, diagnosis, session_id)
         self._append(reply)
         self.voice.speak(spoken_reply(diagnosis), diagnosis.language)
@@ -435,6 +447,8 @@ class AssistantPage(Page):
             return
         card.set_diagnosis(refined)
         card.set_ai_status(refined.ai_notes[-1] if refined.ai_notes else "", busy=False)
+        if id(fix_slot) in self.turns:
+            self.turns[id(fix_slot)]["diagnosis"] = refined
         self.services.ctx.record_diagnosis(problem, refined, session_id=session_id, refined=True)
         # Only replace the fix if the user hasn't acted on it yet and the action changed.
         flows = self.action_flows.get(id(fix_slot), [])
@@ -448,14 +462,76 @@ class AssistantPage(Page):
     def _show_fix(self, slot: QVBoxLayout, diagnosis: Diagnosis, session_id: str | None) -> None:
         """Show a dry-run card for the recommended registry action (never anything else)."""
         action_id = diagnosis.recommended_action_id
+        category = diagnosis.issue_category.value
+        if category in ("no_issue_detected", "insufficient_data"):
+            self._offer_ticket(slot, category)  # nothing measured to fix: IT may still help
+            return
+        if action_id == "create_it_ticket":
+            self._offer_ticket(slot, "no_safe_fix")
+            return
         if not action_id or not is_eligible(action_id, diagnosis.issue_category, diagnosis.action_params):
             return
         flow = ActionFlow(
             self.services, slot, action_id, dict(diagnosis.action_params),
             why=diagnosis.likely_contributing_factor, session_id=session_id, lang=diagnosis.language,
             simulated=diagnosis.is_simulated, category=diagnosis.issue_category.value, tracker=self.tracker,
+            on_verified=lambda verification, report, s=slot: self._verified(s, verification),
         )
         self.action_flows.setdefault(id(slot), []).append(flow)
+
+    # ------------------------------------------------------------------ IT tickets
+    def _verified(self, slot: QVBoxLayout, verification) -> None:  # noqa: ANN001
+        if verification.verdict.value in ("unresolved", "inconclusive"):
+            self._offer_ticket(slot, verification.verdict.value)
+
+    def _offer_ticket(self, slot: QVBoxLayout, reason: str) -> None:
+        turn = self.turns.get(id(slot))
+        if turn is None:
+            return
+        offer = TicketOffer(reason, turn["diagnosis"].language, simulated=turn["diagnosis"].is_simulated)
+        offer.create_clicked.connect(lambda s=slot, o=offer: self._create_ticket(s, o))
+        offer.view_clicked.connect(lambda: self.services.navigate(PageKey.TICKETS))
+        slot.addWidget(offer)
+        self.ticket_offers.append(offer)
+
+    def _flow_records(self, slot: QVBoxLayout) -> list:
+        from app.tickets.facts import FlowRecord
+
+        records = []
+        for flow in self.action_flows.get(id(slot), []):
+            for f in (flow, *flow.children):
+                if f.decision and f.card.preview is not None:
+                    records.append(FlowRecord(preview=f.card.preview, decision=f.decision, decided_at=f.decided_at,
+                                              result=f.card.result, verification=f.verification))
+        return records
+
+    def _create_ticket(self, slot: QVBoxLayout, offer: TicketOffer) -> None:
+        turn = self.turns[id(slot)]
+        tickets = self.services.ctx.tickets
+        diagnosis = turn["diagnosis"]
+        try:
+            if diagnosis.is_simulated:  # demo sessions are never saved: build from what's on screen
+                ticket = tickets.create_from_screen(turn["problem"], diagnosis, self._flow_records(slot),
+                                                    turn["started_at"])
+            elif turn["session_id"] is None:
+                offer.set_failed("This session wasn't saved, so a ticket can't be generated from it.")
+                return
+            else:
+                ticket = tickets.create_for_session(turn["session_id"])
+        except Exception as exc:  # a ticket problem must never break the conversation
+            offer.set_failed(f"Couldn't prepare the ticket: {type(exc).__name__}")
+            return
+        offer.set_created(ticket)
+        self.tracker.interaction()
+        if tickets.ai_available:
+            offer.set_status("Asking Gemini to write a readable summary from the facts…")
+            run_in_background(lambda: tickets.improve_with_ai(ticket),
+                              lambda t: offer.set_status(f"Summary written by {t.writer} from the facts. The facts "
+                                                         "are unchanged."),
+                              lambda exc: offer.set_status(f"Template summary kept ({str(exc)[:120]})."),
+                              receiver=offer)
+        else:
+            offer.set_status("Written from the evidence template (Gemini not available).")
 
     @property
     def action_cards(self) -> list[ActionCard]:

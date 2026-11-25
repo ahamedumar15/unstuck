@@ -10,7 +10,14 @@ measures whether things improved. If they didn't, it drafts an evidence-backed I
 Everything runs locally. AI is optional: a free Gemini key or a local Ollama/Gemma model
 can be added, and a rule-based engine always works offline.
 
-> **Status: Phase 6 (multilingual voice).** Speak or type in English, Sinhala or Tamil: speech
+> **Status: Phase 7 (IT handoff and productivity).** When Unstuck can't solve a problem it offers an
+> evidence-backed IT ticket built from the recorded session (evidence, approvals, results,
+> verification), optionally summarised by Gemini without changing any fact, and exportable as
+> Markdown or JSON. Tickets are local drafts and are never submitted anywhere. A Productivity page
+> reports metrics computed only from recorded events, with time saved estimated only against
+> manually measured baselines.
+>
+> **Phase 6 (multilingual voice).** Speak or type in English, Sinhala or Tamil: speech
 > is turned into text on this laptop (Whisper), shown for review with an English caption, and
 > replies can be read aloud with installed Windows voices. Sinhala and Tamil speech input is
 > experimental and there is no Sinhala voice, so those replies stay text (see docs/VOICE.md).
@@ -90,12 +97,16 @@ key can only be set in the environment or `.env`.
 
 ## Using the app
 
-- **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons.
+- **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+7`. Below 1100 px the sidebar collapses to icons.
 - **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
 - **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop, check the text, then Send. "Fix it"
   shows the suggested fix again; only the APPROVE FIX button runs it. Turn on **Speak replies** in the
   assistant header. Install the optional packages first: `pip install -r requirements-voice.txt`.
+- **IT tickets:** when a fix doesn't help (or there's no safe fix), press **Prepare IT ticket**. Review it on
+  **IT Tickets**, then Copy or export it into your helpdesk. Unstuck never sends it anywhere.
+- **Productivity** (`Ctrl+6`) shows measured metrics. Enter your team's survey baselines there; time saved
+  is only estimated against them.
 - **Verification** appears under every executed fix: a live timeline while it measures, then the
   before / after / difference table, the verdict and why. Set your manual baseline in **Settings →
   Verification & productivity** to compare the measured time with it.
@@ -114,4 +125,4 @@ key can only be set in the environment or `.env`.
 ## Project layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layer map, startup sequence and
-migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, [docs/ACTIONS.md](docs/ACTIONS.md) for the action registry, safety rules and approvals, [docs/VERIFICATION.md](docs/VERIFICATION.md) for before/after measurement, verdict rules and the productivity timer, [docs/VOICE.md](docs/VOICE.md) for voice engines and their real language support, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.
+migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, [docs/ACTIONS.md](docs/ACTIONS.md) for the action registry, safety rules and approvals, [docs/VERIFICATION.md](docs/VERIFICATION.md) for before/after measurement, verdict rules and the productivity timer, [docs/VOICE.md](docs/VOICE.md) for voice engines and their real language support, [docs/TICKETS.md](docs/TICKETS.md) for tickets, metrics and baselines, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.

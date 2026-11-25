@@ -25,6 +25,46 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "si": "තවම රැඳී සිටින විසඳුමක් නැත. ගැටලුව කුමක්දැයි කියන්න, මම මුලින්ම ඔබගේ ලැප්ටොප් එක පරීක්ෂා කරන්නම්.",
         "ta": "இன்னும் காத்திருக்கும் தீர்வு எதுவும் இல்லை. என்ன பிரச்சினை என்று சொல்லுங்கள், முதலில் உங்கள் "
               "லேப்டாப்பைச் சரிபார்க்கிறேன்."},
+    "voice.fix_ticket": {
+        "en": "There is no safe automatic fix for this. You can prepare an IT ticket with the evidence above.",
+        "si": "මේ සඳහා ආරක්ෂිත ස්වයංක්‍රීය විසඳුමක් නැත. ඉහත සාක්ෂි සමඟ IT ටිකට්පතක් සකස් කළ හැක.",
+        "ta": "இதற்கு பாதுகாப்பான தானியங்கி தீர்வு இல்லை. மேலே உள்ள சான்றுகளுடன் IT டிக்கெட்டைத் தயார் செய்யலாம்."},
+
+    # ---------------------------------------------------------------- ticket offer
+    "ticket.offer.title": {"en": "Hand this to IT", "si": "මෙය IT වෙත භාර දෙන්න", "ta": "இதை IT இடம் ஒப்படைக்கவும்"},
+    "ticket.reason.unresolved": {
+        "en": "The fix ran, but the measurements did not show improvement.",
+        "si": "විසඳුම ක්‍රියාත්මක විය, නමුත් මිනුම්වල වැඩි දියුණුවක් නොපෙන්වයි.",
+        "ta": "தீர்வு இயங்கியது, ஆனால் அளவீடுகளில் முன்னேற்றம் தெரியவில்லை."},
+    "ticket.reason.inconclusive": {
+        "en": "Unstuck couldn't confirm whether the fix helped.",
+        "si": "විසඳුම උපකාරී වූයේද යන්න Unstuck හට තහවුරු කළ නොහැකි විය.",
+        "ta": "தீர்வு உதவியதா என்பதை Unstuck ஆல் உறுதிப்படுத்த முடியவில்லை."},
+    "ticket.reason.no_safe_fix": {
+        "en": "There is no safe automatic fix for this.",
+        "si": "මේ සඳහා ආරක්ෂිත ස්වයංක්‍රීය විසඳුමක් නැත.",
+        "ta": "இதற்கு பாதுகாப்பான தானியங்கி தீர்வு இல்லை."},
+    "ticket.reason.no_issue_detected": {
+        "en": "Unstuck didn't measure a problem, but you may still be having one.",
+        "si": "Unstuck ගැටලුවක් මැන්නේ නැත, නමුත් ඔබට තවමත් ගැටලුවක් තිබිය හැක.",
+        "ta": "Unstuck எந்த பிரச்சினையையும் அளவிடவில்லை, ஆனால் உங்களுக்கு இன்னும் பிரச்சினை இருக்கலாம்."},
+    "ticket.reason.insufficient_data": {
+        "en": "Unstuck couldn't measure enough to diagnose this.",
+        "si": "මෙය හඳුනා ගැනීමට ප්‍රමාණවත් මිනුම් Unstuck හට ලබා ගත නොහැකි විය.",
+        "ta": "இதைக் கண்டறிய போதுமான அளவீடுகளை Unstuck ஆல் பெற முடியவில்லை."},
+    "ticket.offer.body": {
+        "en": "Prepare an IT ticket with the evidence Unstuck collected? It stays on this laptop as a draft until "
+              "you copy or export it.",
+        "si": "Unstuck එකතු කළ සාක්ෂි සමඟ IT ටිකට්පතක් සකස් කරන්නද? ඔබ එය පිටපත් කරන හෝ අපනයනය කරන තුරු එය "
+              "කෙටුම්පතක් ලෙස මෙම ලැප්ටොප් එකේම රැඳේ.",
+        "ta": "Unstuck சேகரித்த சான்றுகளுடன் IT டிக்கெட்டைத் தயார் செய்யவா? நீங்கள் நகலெடுக்கும் அல்லது ஏற்றுமதி "
+              "செய்யும் வரை அது இந்த லேப்டாப்பில் வரைவாகவே இருக்கும்."},
+    "ticket.offer.create": {"en": "Prepare IT ticket", "si": "IT ටිකට්පත සකසන්න", "ta": "IT டிக்கெட்டைத் தயார் செய்"},
+    "ticket.offer.view": {"en": "View ticket", "si": "ටිකට්පත බලන්න", "ta": "டிக்கெட்டைப் பார்"},
+    "ticket.offer.created": {
+        "en": "Ticket {id} drafted ({fields} of {total} evidence fields). It has not been sent anywhere.",
+        "si": "ටිකට්පත {id} සකස් කළා (සාක්ෂි ක්ෂේත්‍ර {total} න් {fields}). එය කොතැනකටවත් යවා නැත.",
+        "ta": "டிக்கெட் {id} வரைவு செய்யப்பட்டது ({total} சான்று புலங்களில் {fields}). இது எங்கும் அனுப்பப்படவில்லை."},
     "voice.fix_done": {
         "en": "That fix has already been handled. Describe the problem again if it's still there.",
         "si": "එම විසඳුම දැනටමත් හසුරුවා ඇත. ගැටලුව තවමත් පවතී නම් එය නැවත විස්තර කරන්න.",

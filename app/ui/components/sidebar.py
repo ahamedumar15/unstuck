@@ -23,6 +23,7 @@ NAV_ITEMS: list[tuple[PageKey, str, str]] = [
     (PageKey.HEALTH, "Device Health", "health"),
     (PageKey.HISTORY, "Fix History", "history"),
     (PageKey.TICKETS, "IT Tickets", "tickets"),
+    (PageKey.PRODUCTIVITY, "Productivity", "chart"),
     (PageKey.SETTINGS, "Settings", "settings"),
 ]
 

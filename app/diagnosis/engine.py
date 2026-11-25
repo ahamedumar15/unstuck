@@ -156,7 +156,11 @@ class DiagnosticEngine:
                                  own_pids=self._own_pids)
             en = self._compose(run_rules(ev, en_ctx), ev, intents.categories, intents.explicit, "en")
             if en.issue_category is diagnosis.issue_category:
-                diagnosis = diagnosis.model_copy(update={"english_caption": en.explanation})
+                diagnosis = diagnosis.model_copy(update={
+                    "english_caption": en.explanation,
+                    "english_text": {"factor": en.likely_contributing_factor, "explanation": en.explanation,
+                                     "ruled_out": en.ruled_out, "limitations": en.limitations},
+                })
         return diagnosis
 
     def _compose(self, findings: list[RuleFinding], ev: EvidenceSnapshot, intents: list[IssueCategory],

@@ -99,6 +99,9 @@ class Diagnosis(BaseModel):
     explanation: str
     limitations: list[str] = Field(default_factory=list)
     english_caption: str | None = None  # same diagnosis rendered in English (for si/ta conversations)
+    # The same diagnosis rendered in English (factor, explanation, ruled_out, limitations), kept for
+    # IT tickets. None for English diagnoses (the fields above already are English).
+    english_text: dict[str, Any] | None = None
 
     language: str
     source: DiagnosisSource = DiagnosisSource.RULES

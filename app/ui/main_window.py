@@ -16,6 +16,7 @@ from app.ui.pages.assistant_page import AssistantPage
 from app.ui.pages.device_health_page import DeviceHealthPage
 from app.ui.pages.fix_history_page import FixHistoryPage
 from app.ui.pages.overview_page import OverviewPage
+from app.ui.pages.productivity_page import ProductivityPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.tickets_page import TicketsPage
 from app.ui.services import PageKey, UiServices
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
             PageKey.HEALTH: DeviceHealthPage(self.services),
             PageKey.HISTORY: FixHistoryPage(self.services),
             PageKey.TICKETS: TicketsPage(self.services),
+            PageKey.PRODUCTIVITY: ProductivityPage(self.services),
             PageKey.SETTINGS: SettingsPage(self.services),
         }
         for page in self.pages.values():

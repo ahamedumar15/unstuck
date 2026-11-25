@@ -27,6 +27,7 @@ class Baseline(BaseModel):
 
     seconds: float | None = None
     interactions: int | None = None
+    source: str = ""  # where the number came from (survey median, personal setting); shown with savings
 
     @property
     def is_set(self) -> bool:
@@ -48,6 +49,7 @@ class ProductivityReport(BaseModel):
     simulated: bool = False
     baseline_seconds: float | None = None
     baseline_interactions: int | None = None
+    baseline_source: str | None = None
 
     @property
     def saved_seconds(self) -> float | None:
@@ -66,6 +68,8 @@ class ProductivityReport(BaseModel):
             key = "prod.faster" if saved >= 0 else "prod.slower"
             out.append(t(key, lang, diff=format_duration(abs(saved), lang),
                          baseline=format_duration(self.baseline_seconds or 0, lang)))
+            if self.baseline_source:
+                out.append(f"Baseline: {self.baseline_source}.")
         if self.baseline_interactions:
             out.append(t("prod.interactions_baseline", lang, count=self.baseline_interactions))
         return out
@@ -119,4 +123,5 @@ class ProductivityTracker:
                 category=category, session_id=session_id, fix_id=fix_id, simulated=simulated,
                 baseline_seconds=baseline.seconds if baseline.is_set else None,
                 baseline_interactions=baseline.interactions if baseline.interactions else None,
+                baseline_source=baseline.source or None if (baseline.is_set or baseline.interactions) else None,
             )

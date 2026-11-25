@@ -357,6 +357,14 @@ class TicketSeverity(StrEnum):
     HIGH = "high"
 
 
+class TicketStatus(StrEnum):
+    """Local status only. Unstuck never submits tickets to a helpdesk."""
+
+    DRAFT = "draft"  # created by Unstuck, not sent anywhere
+    SENT_BY_USER = "sent_by_user"  # the user says they copied/exported it into their helpdesk
+    CLOSED = "closed"
+
+
 class Ticket(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -369,6 +377,17 @@ class Ticket(BaseModel):
     summary: str
     body_markdown: str
     is_demo: bool = False
+    facts: dict[str, Any] | None = None  # structured facts the ticket was generated from
+    writer: str = "template"  # "template" or e.g. "gemini (gemini-3.5-flash-lite)" for the summary
+    ai_summary: str | None = None
+    category: str | None = None
+    verdict: str | None = None
+    language: str | None = None
+    fields_populated: int | None = None
+    fields_total: int | None = None
+    triage_answered: int | None = None
+    triage_total: int | None = None
+    updated_at: datetime | None = None
 
 
 class ActivityItem(BaseModel):
@@ -393,4 +412,5 @@ class WeeklySummary(BaseModel):
     fixes_applied: int
     minutes_saved: float | None = None
     minutes_saved_runs: int = 0  # verified fixes the saving was measured from (vs. the manual baseline)
+    tickets_generated: int = 0
     is_demo: bool = False

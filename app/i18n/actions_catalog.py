@@ -246,9 +246,12 @@ ACTION_MESSAGES: dict[str, dict[str, str]] = {
                             "ta": "மறுசுழற்சி தொட்டி ஏற்கனவே காலியாக உள்ளது."},
     "block.recycle_unavailable": {"en": "The Recycle Bin size couldn't be read.", "si": "ප්‍රතිචක්‍රීකරණ බඳුනේ ප්‍රමාණය කියවිය නොහැකි විය.",
                                   "ta": "மறுசுழற்சி தொட்டியின் அளவைப் படிக்க முடியவில்லை."},
-    "block.ticket_next_phase": {"en": "Drafting IT tickets arrives in the next update.",
-                                "si": "IT ටිකට්පත් සකස් කිරීම ඊළඟ යාවත්කාලීනයේ පැමිණේ.",
-                                "ta": "IT டிக்கெட்டுகளை வரைவு செய்வது அடுத்த புதுப்பிப்பில் வரும்."},
+    "block.ticket_next_phase": {"en": "IT tickets are prepared from the conversation (Prepare IT ticket), not run "
+                                      "as a fix.",
+                                "si": "IT ටිකට්පත් සකස් කරන්නේ සංවාදයෙනි (IT ටිකට්පත සකසන්න), විසඳුමක් ලෙස "
+                                      "ක්‍රියාත්මක කිරීමෙන් නොවේ.",
+                                "ta": "IT டிக்கெட்டுகள் உரையாடலில் இருந்து தயாரிக்கப்படுகின்றன (IT டிக்கெட்டைத் தயார் "
+                                      "செய்), தீர்வாக இயக்கப்படுவதில்லை."},
     # ---------------------------------------------------------------- results
     "result.closed": {"en": "{name} closed.", "si": "{name} වැසිණි.", "ta": "{name} மூடப்பட்டது."},
     "result.no_window": {"en": "{name} has no window to close normally, so Unstuck stopped without changing anything.",
