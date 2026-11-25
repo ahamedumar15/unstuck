@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.i18n.actions_catalog import ACTION_MESSAGES
 from app.i18n.verification_catalog import VERIFICATION_MESSAGES
+from app.i18n.voice_catalog import VOICE_MESSAGES
 
 MESSAGES: dict[str, dict[str, str]] = {
     # ---------------------------------------------------------------- evidence: memory
@@ -334,3 +335,4 @@ MESSAGES: dict[str, dict[str, str]] = {
 
 MESSAGES.update(ACTION_MESSAGES)
 MESSAGES.update(VERIFICATION_MESSAGES)
+MESSAGES.update(VOICE_MESSAGES)

@@ -83,6 +83,10 @@ class DiagnosisCard(QFrame):
         self._col.addWidget(self.factor_label)
         self.explanation_label = label(d.explanation, wrap=True)
         self._col.addWidget(self.explanation_label)
+        self.caption_label = None
+        if d.english_caption and d.language != "en":
+            self.caption_label = label(t("voice.caption", "en", text=d.english_caption), "faint", wrap=True)
+            self._col.addWidget(self.caption_label)
 
         if d.evidence:
             self._col.addWidget(_section(t("ui.evidence", lang)))

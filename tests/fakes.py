@@ -216,3 +216,106 @@ class FakeActionOps:
         self.calls.append(("flush_dns",))
         if self.dns_fails:
             raise OSError("DnsFlushResolverCache failed")
+
+
+# ---- voice ---------------------------------------------------------------------------------------------
+def speech_pcm(seconds: float = 1.5, amplitude: float = 0.3, rate: int = 16_000) -> bytes:
+    """A tone loud enough to count as speech (tests never touch the real microphone)."""
+    import array
+    import math
+
+    samples = array.array("h", (int(amplitude * 32767 * math.sin(2 * math.pi * 220 * i / rate))
+                                for i in range(int(seconds * rate))))
+    return samples.tobytes()
+
+
+class FakeRecorder:
+    """Stands in for the microphone. ``start_error`` simulates permission / device problems."""
+
+    def __init__(self, pcm: bytes | None = None, start_error=None) -> None:  # noqa: ANN001
+        self.pcm = speech_pcm() if pcm is None else pcm
+        self.start_error = start_error
+        self.recording = False
+        self.level = 0.25
+        self.elapsed_s = 0.0
+        self.cancelled = False
+
+    def start(self) -> None:
+        if self.start_error is not None:
+            raise self.start_error
+        self.recording = True
+
+    def stop(self):  # noqa: ANN201
+        from app.voice.models import AudioClip
+
+        self.recording = False
+        return AudioClip(pcm=self.pcm)
+
+    def cancel(self) -> None:
+        self.recording = False
+        self.cancelled = True
+
+
+class FakeRecognizer:
+    """Stands in for Whisper: returns scripted text per language."""
+
+    name = "Fake recogniser (on this laptop)"
+    is_local = True
+    model_size = "base"
+
+    def package_problem(self):  # noqa: ANN201
+        return self.unavailable_reason or None
+
+    def model_installed(self) -> bool:
+        return True
+
+    def __init__(self) -> None:
+        from app.voice.models import SupportLevel
+
+        self.texts = {"en": "My laptop is very slow", "si": "මගේ ලැප්ටොප් එක ගොඩක් slow",
+                      "ta": "என் லேப்டாப் மிகவும் மெதுவாக உள்ளது"}
+        self.captions = {"si": "My laptop is very slow", "ta": "My laptop is very slow"}
+        self.levels = {"en": SupportLevel.SUPPORTED, "si": SupportLevel.EXPERIMENTAL, "ta": SupportLevel.EXPERIMENTAL}
+        self.unavailable_reason = ""
+        self.error = None
+        self.calls: list[tuple[int, str]] = []
+
+    def support(self, lang):  # noqa: ANN001, ANN201
+        from app.voice.models import SupportLevel
+
+        if self.unavailable_reason:
+            return SupportLevel.UNAVAILABLE, self.unavailable_reason
+        return self.levels[lang], ""
+
+    def transcribe(self, clip, lang):  # noqa: ANN001, ANN201
+        from app.voice.models import Transcript
+        from app.voice.stt import review_notes
+
+        self.calls.append((len(clip.pcm), lang))
+        if self.error is not None:
+            raise self.error
+        text = self.texts[lang]
+        return Transcript(text=text, language=lang, english_caption=self.captions.get(lang), engine=self.name,
+                          duration_s=clip.duration_s, confidence=0.8, notes=review_notes(text, lang, 0.8))
+
+
+class FakeSynth:
+    """Stands in for Windows voices. Only languages in ``voices`` can be spoken."""
+
+    def __init__(self, voices: dict[str, str] | None = None) -> None:
+        self.voices = {"en": "Microsoft Zira"} if voices is None else voices
+        self.spoken: list[tuple[str, str]] = []
+
+    def support(self, lang):  # noqa: ANN001, ANN201
+        from app.voice.models import SupportLevel
+
+        name = self.voices.get(lang)
+        return (SupportLevel.SUPPORTED, name, "") if name else (SupportLevel.UNAVAILABLE, None, "no_voice")
+
+    def speak(self, text, lang, stop):  # noqa: ANN001, ANN201
+        from app.voice.models import SpeakResult
+
+        if lang not in self.voices:
+            return SpeakResult(spoken=False, reason="no_voice")
+        self.spoken.append((lang, text))
+        return SpeakResult(spoken=True, voice=self.voices[lang])

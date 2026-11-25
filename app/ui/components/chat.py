@@ -28,7 +28,8 @@ def _avatar() -> QLabel:
 class MessageRow(QWidget):
     """A message from the user (right) or the assistant (left, with avatar)."""
 
-    def __init__(self, sender: Sender, text: str, *, is_demo: bool = False, parent: QWidget | None = None) -> None:
+    def __init__(self, sender: Sender, text: str, *, is_demo: bool = False, caption: str | None = None,
+                 spoken: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.sender = sender
         row = QHBoxLayout(self)
@@ -57,6 +58,17 @@ class MessageRow(QWidget):
             else:
                 self.text_label.setMinimumWidth(420)
         bubble_col.addWidget(self.text_label)
+        # The original words are always kept; an English caption is added underneath (si/ta).
+        self.caption_label = None
+        if caption:
+            self.caption_label = label(caption, "faint", wrap=True)
+            self.caption_label.setTextFormat(Qt.TextFormat.PlainText)
+            bubble_col.addWidget(self.caption_label)
+        self.spoken = spoken
+        if spoken:
+            marker = label("🎙 spoken", "faint")
+            marker.setToolTip("Sent by voice. The recording itself was not kept.")
+            bubble_col.addWidget(marker, alignment=Qt.AlignmentFlag.AlignRight)
         self.body = bubble_col  # extra content (cards) can be appended here
         self.bubble.setMaximumWidth(640)
 

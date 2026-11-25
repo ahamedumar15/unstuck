@@ -375,10 +375,149 @@ def test_diagnosis_in_selected_language(qtbot, window, ctx: AppContext, fake_bac
     assert re.search(script, fix.preview.title) and re.search(script, fix.approve_button.text())
 
 
-def test_mic_button_explains_unavailability(qtbot, window) -> None:
+# --- voice (Phase 6): tests use fake engines; they never record or speak on this laptop ----------
+
+
+def _record_and_preview(qtbot, page) -> None:  # noqa: ANN001
+    from app.voice.models import VoiceState
+
+    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
+    assert page.voice_bar.state is VoiceState.LISTENING
+    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)  # stop
+    qtbot.waitUntil(lambda: page.voice_bar.state in (VoiceState.PREVIEW, VoiceState.ERROR), timeout=5000)
+
+
+def test_voice_input_english_end_to_end(qtbot, window, ctx: AppContext, fake_backend, fake_voice) -> None:
+    from app.voice.models import VoiceState
+
+    _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
     qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
-    assert window.toast.isVisible() and "Voice input" in window.toast.text()
+    assert page.voice_bar.state is VoiceState.LISTENING and page.mic_button.accessibleName() == "Stop recording"
+    assert page.voice_bar.isVisibleTo(page)  # recording indicator
+    _record_and_preview_stop = page.mic_button
+    qtbot.mouseClick(_record_and_preview_stop, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: page.voice_bar.state is VoiceState.PREVIEW, timeout=5000)
+    assert page.voice_bar.preview_edit.toPlainText() == "My laptop is very slow"  # transcription preview
+    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
+    card = _wait_diagnosis(qtbot, page)
+    user, ack = _messages(page)[0], _messages(page)[1]
+    assert user.text_label.text() == "My laptop is very slow" and user.spoken and user.caption_label is None
+    assert ack.text_label.text() == "I'll check your device performance."
+    assert card.diagnosis.issue_category is IssueCategory.HIGH_CPU
+    assert not page.voice_bar.isVisibleTo(page)
+    events = {e.event_type: e for e in ctx.audit.list_recent(20)}
+    assert events["voice.transcribed"].details["chars"] == len("My laptop is very slow")
+    assert "My laptop" not in str(events["voice.transcribed"].details)  # the words are not logged
+
+
+def test_corrected_transcript_is_sent_without_a_stale_caption(qtbot, window, ctx: AppContext, fake_voice) -> None:
+    page = _assistant(window)
+    page.language_combo.setCurrentIndex(page.language_combo.findData("ta"))
+    _record_and_preview(qtbot, page)
+    page.voice_bar.preview_edit.setPlainText("என் கணினி மெதுவாக உள்ளது")
+    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
+    user = _messages(page)[0]
+    assert user.text_label.text() == "என் கணினி மெதுவாக உள்ளது" and user.caption_label is None
+
+
+@pytest.mark.parametrize(("lang", "script"), [("si", r"[඀-෿]"), ("ta", r"[஀-௿]")])
+def test_voice_in_sinhala_and_tamil_keeps_original_words_with_english_captions(
+        qtbot, window, ctx: AppContext, fake_backend, fake_voice, lang: str, script: str) -> None:
+    import re
+
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.language_combo.setCurrentIndex(page.language_combo.findData(lang))
+    _record_and_preview(qtbot, page)
+    assert page.voice_bar.caption_label.text() == "English: My laptop is very slow"
+    assert page.voice_bar.notes and re.search(script, page.voice_bar.notes[0])  # the experimental caveat
+    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
+    card = _wait_diagnosis(qtbot, page)
+    user, ack = _messages(page)[0], _messages(page)[1]
+    assert user.text_label.text() == fake_voice["recognizer"].texts[lang]  # original language preserved
+    assert user.caption_label.text() == "English: My laptop is very slow"
+    assert re.search(script, ack.text_label.text()) and ack.caption_label.text().startswith("English: I'll check")
+    assert re.search(script, card.explanation_label.text())  # the reply is in the user's language
+    assert card.caption_label is not None and card.caption_label.text().startswith("English: ")
+    [activity] = ctx.repos.sessions.recent_activity()
+    assert activity.title == fake_voice["recognizer"].texts[lang]  # history keeps the original words
+
+
+def test_microphone_blocked_shows_help_and_typing_still_diagnoses_and_fixes(
+        qtbot, window, ctx: AppContext, fake_backend, fake_voice) -> None:
+    from app.voice.models import VoiceError, VoiceState
+
+    fake_voice["recorder"].start_error = VoiceError("mic_permission", "blocked")
+    fake_backend.procs[0] = fake_backend.procs[0].__class__(
+        pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
+    assert page.voice_bar.state is VoiceState.ERROR
+    assert "Windows is blocking microphone access" in page.voice_bar.status_label.text()
+    buttons = [b.text() for b in page.voice_bar.findChildren(type(page.mic_button))]
+    assert "Open microphone settings" in buttons and "Type instead" in buttons
+    page.send("My laptop is very slow")  # typing is unaffected
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    qtbot.mouseClick(fix.approve_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: fix.state is CardState.DONE, timeout=5000)
+    assert fix.result.status.value == "succeeded"
+
+
+def test_missing_speech_engine_is_explained_and_text_works(qtbot, window, ctx: AppContext, fake_backend,
+                                                           fake_voice) -> None:
+    from app.voice.models import VoiceState
+
+    fake_voice["recognizer"].unavailable_reason = "the 'faster-whisper' package is not installed"
+    page = _assistant(window)
+    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
+    assert page.voice_bar.state is VoiceState.ERROR  # explained before anything is recorded
+    assert not fake_voice["recorder"].recording
+    assert "faster-whisper" in page.voice_bar.status_label.text()
+    assert "Please type" in page.voice_bar.status_label.text()
+    fake_voice["recognizer"].unavailable_reason = ""  # e.g. the user installed it
+    qtbot.mouseClick(page.voice_bar.retry_button, Qt.MouseButton.LeftButton)  # retry records again
+    assert page.voice_bar.state is VoiceState.LISTENING
+    page.voice.cancel()
+    assert fake_voice["recorder"].cancelled and page.voice_bar.state is VoiceState.IDLE
+    _sustain_cpu(ctx, fake_backend)
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+
+
+def test_fix_it_shows_the_preview_and_never_approves(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.send("Fix it")  # nothing diagnosed yet
+    assert _messages(page)[-1].text_label.text().startswith("There is no fix waiting yet")
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    page.send("Fix it")
+    assert _messages(page)[-1].text_label.text().startswith("Here is the fix I suggest")
+    assert fix.state is CardState.PREVIEW  # still waiting for the APPROVE FIX button
+    assert ctx.monitoring._real_ops.calls == []  # noqa: SLF001 — nothing ran
+    assert "action.approved" not in {e.event_type for e in ctx.audit.list_recent(50)}
+
+
+def test_speak_replies_uses_a_voice_only_when_one_exists(qtbot, window, ctx: AppContext, fake_backend,
+                                                         fake_voice) -> None:
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.speak_toggle.setChecked(True)
+    assert ctx.settings.voice_speak_replies
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    qtbot.waitUntil(lambda: len(fake_voice["synth"].spoken) >= 2, timeout=5000)
+    assert fake_voice["synth"].spoken[0] == ("en", "I'll check your device performance.")
+    page.reset_conversation()
+    page.language_combo.setCurrentIndex(page.language_combo.findData("si"))  # no Sinhala voice installed
+    page.send("Fix it")
+    assert window.toast.isVisible() and "No Sinhala voice is installed" in window.toast.text()
+    assert all(lang == "en" for lang, _ in fake_voice["synth"].spoken)  # never pretended to speak Sinhala
+    assert page.voice.last_spoken is not None and not page.voice.last_spoken.spoken
 
 
 def test_language_selector_persists_and_localizes(qtbot, window, ctx: AppContext) -> None:
@@ -852,3 +991,16 @@ def test_overview_minutes_saved_is_never_invented(window, ctx: AppContext) -> No
     page = window.pages[PageKey.OVERVIEW]
     page.refresh()
     assert page.minutes_card.value_label.text() == "—"
+
+
+def test_settings_voice_card_reports_support_honestly(qtbot, window, ctx: AppContext, fake_voice) -> None:
+    page = _settings(window)
+    rows = page.voice_support_rows
+    assert rows["en"][0].input.value == "supported" and rows["en"][2] == "Voice: Microsoft Zira"
+    assert rows["si"][0].input.value == "experimental" and rows["si"][2] == "Replies: text only"
+    assert rows["ta"][2] == "Replies: text only"
+    assert not page.live_check_button.isEnabled()  # Live is off by default (and the test is offline)
+    page.voice_model_combo.setCurrentIndex(page.voice_model_combo.findData("small"))
+    page.speak_replies_toggle.setChecked(True)
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.voice_stt_model == "small" and ctx.settings.voice_speak_replies

@@ -17,7 +17,7 @@
 | `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
 | `app/tickets` | Evidence-backed IT handoff tickets | later |
 | `app/metrics` | Productivity timer: time to verified verdict vs a manual baseline | 5 |
-| `app/voice` | Optional local STT / TTS | later |
+| `app/voice` | Microphone (winmm), local Whisper STT, Windows voices, optional Gemini Live ([VOICE.md](VOICE.md)) | 6 |
 
 Dependencies point inward: `ui → core → database`. The core never imports Qt, so
 everything except widgets is testable headlessly.

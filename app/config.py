@@ -68,6 +68,10 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "verification_window_s",
         "manual_baseline_minutes",
         "manual_baseline_interactions",
+        "voice_stt_model",
+        "voice_speak_replies",
+        "gemini_live_enabled",
+        "gemini_live_model",
     }
 )
 
@@ -121,6 +125,14 @@ class Settings(BaseModel):
     manual_baseline_minutes: float | None = None
     manual_baseline_interactions: int | None = None
 
+    # Voice. Speech recognition runs locally (Whisper); "tiny" | "base" | "small" (bigger = more
+    # accurate, slower, larger one-time download). Replies are spoken only when a voice exists.
+    voice_stt_model: str = "base"
+    voice_speak_replies: bool = False
+    # Optional cloud speech recognition (feature flag, off by default; checked before use).
+    gemini_live_enabled: bool = False
+    gemini_live_model: str = ""  # "" = the first Live model the key can use
+
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
         """Return validated settings with user preferences applied.
 
@@ -162,6 +174,14 @@ class Settings(BaseModel):
     def _valid_port(cls, value: int) -> int:
         if not 1 <= value <= 65535:
             raise ValueError("test port must be between 1 and 65535")
+        return value
+
+    @field_validator("voice_stt_model")
+    @classmethod
+    def _valid_voice_model(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in ("tiny", "base", "small"):
+            raise ValueError("voice model must be tiny, base or small")
         return value
 
     @field_validator("verification_window_s")
@@ -306,6 +326,10 @@ def load_settings(
                                                           get("UNSTUCK_BASELINE_MINUTES")),
             manual_baseline_interactions=(_parse_int("UNSTUCK_BASELINE_INTERACTIONS",
                                                      get("UNSTUCK_BASELINE_INTERACTIONS"), 0) or None),
+            voice_stt_model=get("UNSTUCK_VOICE_MODEL") or "base",
+            voice_speak_replies=_parse_bool("UNSTUCK_SPEAK_REPLIES", get("UNSTUCK_SPEAK_REPLIES"), False),
+            gemini_live_enabled=_parse_bool("GEMINI_LIVE_ENABLED", get("GEMINI_LIVE_ENABLED"), False),
+            gemini_live_model=get("GEMINI_LIVE_MODEL") or "",
         )
     except ValueError as exc:  # includes pydantic ValidationError and bad enum values
         details = _format_errors(exc) if isinstance(exc, ValidationError) else str(exc)

@@ -27,6 +27,7 @@ from app.actions.executor import ActionExecutor
 from app.actions.preview import ActionPreviewer
 from app.metrics.productivity import Baseline, ProductivityReport
 from app.verification.service import VerificationConfig, VerificationService
+from app.voice.service import VoiceService
 from app.database.db import Database
 from app.diagnosis.engine import DiagnosticEngine
 from app.diagnosis.schema import Diagnosis
@@ -79,6 +80,7 @@ class AppContext:
     _engine: DiagnosticEngine | None = field(default=None)
     _actions: ActionExecutor | None = field(default=None)
     _verification: VerificationService | None = field(default=None)
+    _voice: VoiceService | None = field(default=None)
 
     @property
     def engine(self) -> DiagnosticEngine:
@@ -117,6 +119,13 @@ class AppContext:
                 audit=self.repos.audit, fixes=self.repos.fixes,
             )
         return self._verification
+
+    @property
+    def voice(self) -> VoiceService:
+        """Optional speech input/output. Nothing else depends on it."""
+        if self._voice is None:
+            self._voice = VoiceService(lambda: self.settings, audit=self.repos.audit)
+        return self._voice
 
     @property
     def baseline(self) -> Baseline:

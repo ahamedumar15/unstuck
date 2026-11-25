@@ -1,0 +1,15 @@
+# Optional voice packages. Unstuck works fully without them (typing, diagnosis, fixes);
+# install them to enable speech input and spoken replies. All free / open source.
+#
+#   .venv\Scripts\python.exe -m pip install -r requirements-voice.txt
+#
+# Versions are the latest with Python 3.14 Windows wheels (checked 2026-11-25). They have not yet
+# been installed together in this project, so run the test suite after installing.
+# See docs/VOICE.md.
+
+# Speech-to-text on this laptop (OpenAI Whisper via CTranslate2; pulls in ctranslate2,
+# onnxruntime, tokenizers, huggingface-hub, av). The model (~75-480 MB) downloads once on first use.
+faster-whisper==1.2.1
+
+# Spoken replies through installed Windows (SAPI) voices
+comtypes==1.5.0

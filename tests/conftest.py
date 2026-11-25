@@ -15,7 +15,7 @@ from app.core.logging_config import shutdown_logging
 from app.core.orchestrator import AppContext, bootstrap
 from app.database.db import Database
 from app.monitoring.manager import MonitoringManager
-from tests.fakes import FakeActionOps, FakeBackend
+from tests.fakes import FakeActionOps, FakeBackend, FakeRecognizer, FakeRecorder, FakeSynth
 
 
 @pytest.fixture
@@ -54,12 +54,24 @@ def fake_action_ops(tmp_path: Path) -> FakeActionOps:
 
 
 @pytest.fixture
-def ctx(settings: Settings, fake_backend: FakeBackend, fake_action_ops: FakeActionOps) -> Iterator[AppContext]:
+def fake_voice() -> dict:
+    """Voice engines for app-level tests: tests never record from or speak on the real laptop."""
+    return {"recorder": FakeRecorder(), "recognizer": FakeRecognizer(), "synth": FakeSynth()}
+
+
+@pytest.fixture
+def ctx(settings: Settings, fake_backend: FakeBackend, fake_action_ops: FakeActionOps,
+        fake_voice: dict) -> Iterator[AppContext]:
     """App context whose live monitoring reads mocked system data, synchronously (no threads).
     Tests advance monitoring with ``ctx.monitoring.tick()``."""
     manager = MonitoringManager(live_backend=lambda: fake_backend, threaded=False)
     manager._real_ops = fake_action_ops  # noqa: SLF001 — tests must never act on the real laptop
     context = bootstrap(settings, console_logging=False, monitoring=manager)
+    from app.voice.service import VoiceService
+
+    context._voice = VoiceService(  # noqa: SLF001
+        lambda: context.settings, recorder_factory=lambda: fake_voice["recorder"], whisper=fake_voice["recognizer"],
+        tts=fake_voice["synth"], audit=context.repos.audit)
     yield context
     context.verification.cancel()  # stop observations started by UI tests (they wait ~30 s)
     context.monitoring.stop()

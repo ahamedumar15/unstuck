@@ -144,10 +144,20 @@ class DiagnosticEngine:
             except (OSError, RuntimeError):
                 return None
 
+        temp, recycle = _once(temp), _once(recycle)  # scan the disk once, even for two languages
         ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, recycle_bin=recycle,
                           own_pids=self._own_pids)
         findings = run_rules(ev, ctx)
-        return self._compose(findings, ev, intents.categories, intents.explicit, lang)
+        diagnosis = self._compose(findings, ev, intents.categories, intents.explicit, lang)
+        if lang != "en":
+            # English captions: the same deterministic rules on the same evidence, rendered in English
+            # (no machine translation, so numbers and names are identical).
+            en_ctx = RuleContext(lang="en", intents=intents, temp_scan=temp, recycle_bin=recycle,
+                                 own_pids=self._own_pids)
+            en = self._compose(run_rules(ev, en_ctx), ev, intents.categories, intents.explicit, "en")
+            if en.issue_category is diagnosis.issue_category:
+                diagnosis = diagnosis.model_copy(update={"english_caption": en.explanation})
+        return diagnosis
 
     def _compose(self, findings: list[RuleFinding], ev: EvidenceSnapshot, intents: list[IssueCategory],
                  explicit: set[IssueCategory], lang: str) -> Diagnosis:
@@ -237,6 +247,18 @@ class DiagnosticEngine:
 # ---- helpers --------------------------------------------------------------------------------------
 def _dedupe(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
+
+
+def _once(fn):  # noqa: ANN001, ANN202
+    """Call ``fn`` at most once and reuse its result."""
+    cache: list = []
+
+    def wrapper():  # noqa: ANN202
+        if not cache:
+            cache.append(fn())
+        return cache[0]
+
+    return wrapper
 
 
 def _common_limitations(ev: EvidenceSnapshot, lang: str) -> list[str]:

@@ -9,7 +9,7 @@ Every decision is written to the audit log.
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -26,11 +26,16 @@ from app.core.errors import ConfigError
 from app.core.models import AuditActor
 from app.actions.registry import is_eligible
 from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory
+from app.i18n import t
 from app.metrics.productivity import ProductivityTracker
 from app.ui.action_flow import ActionFlow
 from app.ui.components.action_card import ActionCard
 from app.ui.components.chat import MessageRow, Sender, ThinkingIndicator
 from app.ui.components.diagnosis_card import DiagnosisCard
+from app.ui.components.voice_bar import VoiceBar
+from app.ui.voice_controller import VoiceController
+from app.voice.conversation import is_fix_request, spoken_reply
+from app.voice.models import Transcript
 from app.ui.workers import run_in_background
 from app.ui.components.common import button, clear_layout, icon_label, label
 from app.ui.components.page import Page
@@ -113,6 +118,12 @@ class AssistantPage(Page):
         self.language_combo.currentIndexChanged.connect(self._language_changed)
         self.new_button = button("New conversation", variant="ghost", icon_name="refresh")
         self.new_button.clicked.connect(self.reset_conversation)
+        self.speak_toggle = button("Speak replies", variant="ghost", icon_name="speaker")
+        self.speak_toggle.setCheckable(True)
+        self.speak_toggle.setToolTip("Read replies aloud with an installed Windows voice for the conversation "
+                                     "language. Without one, replies are shown as text only.")
+        self.speak_toggle.toggled.connect(self._speak_toggled)
+        self.header_actions.addWidget(self.speak_toggle)
         self.header_actions.addWidget(self.language_combo)
         self.header_actions.addWidget(self.new_button)
 
@@ -139,6 +150,15 @@ class AssistantPage(Page):
         )
         self.body.addWidget(self.conversation_scroll, 1)
 
+        # voice bar (listening / transcribing / preview / speaking / error), hidden when idle
+        voice_row = QHBoxLayout()
+        voice_row.addStretch(1)
+        self.voice_bar = VoiceBar()
+        self.voice_bar.setMaximumWidth(CONTENT_MAX_WIDTH)
+        voice_row.addWidget(self.voice_bar, 100)
+        voice_row.addStretch(1)
+        self.body.addLayout(voice_row)
+
         # composer
         composer_row = QHBoxLayout()
         composer_row.addStretch(1)
@@ -156,10 +176,8 @@ class AssistantPage(Page):
         self.mic_button.setProperty("variant", "icon")
         self.mic_button.setIcon(icon("mic"))
         self.mic_button.setIconSize(QSize(18, 18))
-        self.mic_button.setToolTip("Voice input — not available yet")
         self.mic_button.setAccessibleName("Voice input")
         self.mic_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.mic_button.clicked.connect(self._voice_unavailable)
         comp.addWidget(self.mic_button, alignment=Qt.AlignmentFlag.AlignBottom)
         self.send_button = QPushButton()
         self.send_button.setIcon(icon("send", "#ffffff"))
@@ -182,6 +200,10 @@ class AssistantPage(Page):
         self.privacy_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body.addWidget(self.privacy_hint)
 
+        self.voice = VoiceController(services, self.voice_bar, self.mic_button, lambda: self.language.value,
+                                     self._send_spoken)
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.voice.toggle)
+
         self.thinking: ThinkingIndicator | None = None
         self.welcome: QWidget | None = None
         self.reset_conversation()
@@ -200,6 +222,9 @@ class AssistantPage(Page):
             self.language_combo.setCurrentIndex(index)
             self.language_combo.blockSignals(False)
         self.input.setPlaceholderText(PLACEHOLDERS[self.language])
+        self.speak_toggle.blockSignals(True)
+        self.speak_toggle.setChecked(settings.voice_speak_replies)
+        self.speak_toggle.blockSignals(False)
         providers = self.services.ctx.engine.ai_provider_names()
         engine = " + ".join(PROVIDER_NAMES.get(n, n) for n in providers) if providers else "built-in rules (offline)"
         mode = f"Diagnosis by measurements · explanations by {engine}"
@@ -221,8 +246,18 @@ class AssistantPage(Page):
     def _update_send_state(self) -> None:
         self.send_button.setEnabled(bool(self.input.toPlainText().strip()) and not self.busy)
 
-    def _voice_unavailable(self) -> None:
-        self.services.notify("Voice input isn't available yet — it arrives in a later update. Please type for now.")
+    def _speak_toggled(self, checked: bool) -> None:
+        try:
+            self.services.ctx.update_preferences({"voice_speak_replies": checked})
+        except ConfigError as exc:
+            self.services.notify(f"Could not save: {exc}")
+            return
+        if checked:
+            support = self.services.ctx.voice.support(self.language.value)
+            if support.output_note:
+                self.services.notify(support.output_note)  # honest: no voice → text only
+        else:
+            self.voice.stop_speaking()
 
     # ------------------------------------------------------------------ conversation
     def _append(self, widget: QWidget) -> None:
@@ -236,6 +271,8 @@ class AssistantPage(Page):
         self.action_flows = {}
         self.diagnosis_cards = []
         self.tracker = ProductivityTracker()
+        if hasattr(self, "voice"):
+            self.voice.shutdown()
         self.thinking = None
         self.busy = False
         self.welcome = self._build_welcome()
@@ -283,19 +320,31 @@ class AssistantPage(Page):
     def send_current(self) -> None:
         self.send(self.input.toPlainText())
 
-    def send(self, text: str) -> None:
+    def _send_spoken(self, text: str, transcript: Transcript) -> None:
+        self.send(text, transcript=transcript)
+
+    def send(self, text: str, *, transcript: Transcript | None = None) -> None:
         text = text.strip()[:MAX_MESSAGE_CHARS]
         if not text or self.busy:
             return
         if self.welcome is not None:
             self.welcome.hide()
-        self.input.clear()
+        if transcript is None:
+            self.input.clear()
         self.tracker.message()
-        self._append(MessageRow(Sender.USER, text))
+        lang = self.language.value
+        caption = t("voice.caption", "en", text=transcript.english_caption) if (
+            transcript is not None and transcript.english_caption and lang != "en") else None
+        # The user's own words (in their language) are what the conversation keeps.
+        self._append(MessageRow(Sender.USER, text, caption=caption, spoken=transcript is not None))
         self.services.ctx.audit.append(
             "assistant.message", "Problem described", actor=AuditActor.USER,
-            details={"chars": len(text), "language": self.language.value},
+            details={"chars": len(text), "language": lang, "voice": transcript is not None},
         )
+        if is_fix_request(text):
+            self._fix_requested(lang)
+            return
+        self._reply("voice.ack", lang)
         self.busy = True
         self._update_send_state()
         self.thinking = ThinkingIndicator("Measuring your laptop")
@@ -306,6 +355,37 @@ class AssistantPage(Page):
         # folder: run on a worker thread so the UI stays responsive.
         run_in_background(lambda: engine.diagnose(text, lang),
                           lambda d: self._diagnosed(text, d), self._diagnosis_failed, receiver=self)
+
+    def _reply(self, key: str, lang: str) -> MessageRow:
+        """One of Unstuck's own short replies (catalog text, with its English caption in si/ta),
+        read aloud if enabled."""
+        text = t(key, lang)
+        caption = t("voice.caption", "en", text=t(key, "en")) if lang != "en" else None
+        row = MessageRow(Sender.ASSISTANT, text, caption=caption)
+        self._append(row)
+        self.voice.speak(text, lang)
+        return row
+
+    def _fix_requested(self, lang: str) -> None:
+        """"Fix it": show the suggested fix's dry run again. Never approves or runs anything."""
+        flows = [f for slot in self.action_flows.values() for f in slot]
+        flow = flows[-1] if flows else None
+        if flow is None:
+            self._reply("voice.fix_none", lang)
+            return
+        state = flow.card.state.value
+        if state not in ("loading", "preview"):
+            self._reply("voice.fix_done", lang)
+            return
+        if state == "preview" and flow.card.preview is not None:
+            from app.actions.approvals import APPROVAL_TTL_S
+            from app.core.models import utc_now
+
+            if (utc_now() - flow.card.preview.created_at).total_seconds() > APPROVAL_TTL_S * 0.75:
+                flow.refresh_preview()  # a fresh dry run, so the approval won't expire
+        self._reply("voice.fix_shown", lang)
+        self.conversation_scroll.ensureWidgetVisible(flow.card, 0, 40)
+        flow.card.setFocus()
 
     def _clear_thinking(self) -> None:
         if self.thinking is not None:
@@ -331,6 +411,7 @@ class AssistantPage(Page):
         reply.body.addLayout(fix_slot)
         self._show_fix(fix_slot, diagnosis, session_id)
         self._append(reply)
+        self.voice.speak(spoken_reply(diagnosis), diagnosis.language)
 
         providers = ctx.engine.ai_provider_names()
         if providers and diagnosis.issue_category is not IssueCategory.INSUFFICIENT_DATA:

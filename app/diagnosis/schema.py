@@ -98,6 +98,7 @@ class Diagnosis(BaseModel):
     action_params: dict[str, ParamValue] = Field(default_factory=dict)
     explanation: str
     limitations: list[str] = Field(default_factory=list)
+    english_caption: str | None = None  # same diagnosis rendered in English (for si/ta conversations)
 
     language: str
     source: DiagnosisSource = DiagnosisSource.RULES

@@ -107,6 +107,7 @@ class SettingsPage(Page):
         grid.add(self._build_privacy_card())
         grid.add(self._build_network_card())
         grid.add(self._build_verification_card())
+        grid.add(self._build_voice_card())
         grid.add(self._build_demo_card())
         self.body.addWidget(grid)
 
@@ -128,10 +129,11 @@ class SettingsPage(Page):
             self.verify_window_spin.valueChanged,
             self.baseline_minutes_spin.valueChanged,
             self.baseline_interactions_spin.valueChanged,
+            self.voice_model_combo.currentIndexChanged,
         ):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
-                       self.network_toggle):
+                       self.network_toggle, self.speak_replies_toggle, self.live_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -295,6 +297,127 @@ class SettingsPage(Page):
         card.body.addStretch(1)
         return card
 
+    def _build_voice_card(self) -> Card:
+        card = Card("Voice", icon_name="mic")
+        card.body.addWidget(label(
+            "Speak instead of typing, and hear replies. Speech is turned into text on this laptop and the recording "
+            "is never saved. What works depends on what is installed: checked below, never assumed.", "muted",
+            wrap=True))
+        self.voice_support_box = QVBoxLayout()
+        self.voice_support_box.setSpacing(4)
+        card.body.addLayout(self.voice_support_box)
+        self.voice_model_combo = _combo([("tiny", "Tiny · fastest · ~75 MB"), ("base", "Base · balanced · ~145 MB"),
+                                         ("small", "Small · most accurate · ~480 MB")])
+        self.voice_model_combo.setAccessibleName("Speech recognition model")
+        card.body.addWidget(setting_row("Speech recognition model",
+                                        "Whisper, running on this laptop. Larger models recognise Sinhala and "
+                                        "Tamil better, but are slower and a bigger one-time download.",
+                                        self.voice_model_combo))
+        self.voice_download_button = button("Download speech model", variant="ghost", icon_name="refresh")
+        self.voice_download_button.clicked.connect(self.download_voice_model)
+        self.voice_model_status = label("", "faint", wrap=True)
+        row = QHBoxLayout()
+        row.addWidget(self.voice_model_status, 1)
+        row.addWidget(self.voice_download_button)
+        card.body.addLayout(row)
+        self.speak_replies_toggle = ToggleSwitch()
+        self.speak_replies_toggle.setAccessibleName("Speak replies")
+        card.body.addWidget(setting_row("Speak replies", "Read replies aloud with an installed Windows voice. "
+                                        "Languages without a voice are shown as text.", self.speak_replies_toggle))
+        self.mic_status = label("", "faint", wrap=True)
+        mic_button = button("Microphone privacy settings", variant="ghost", icon_name="lock")
+        mic_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("ms-settings:privacy-microphone")))
+        row = QHBoxLayout()
+        row.addWidget(self.mic_status, 1)
+        row.addWidget(mic_button)
+        card.body.addLayout(row)
+        card.body.addWidget(divider())
+        self.live_toggle = ToggleSwitch()
+        self.live_toggle.setAccessibleName("Gemini Live")
+        card.body.addWidget(setting_row(
+            "Gemini Live (optional, cloud)",
+            "Experimental: send recordings to Google for transcription instead of transcribing on this laptop. "
+            "Checked before use; if unavailable or disconnected, Unstuck transcribes locally.", self.live_toggle))
+        self.live_check_button = button("Check Gemini Live", variant="ghost", icon_name="cloud")
+        self.live_check_button.clicked.connect(self.check_live)
+        self.live_status_label = label("", "faint", wrap=True)
+        row = QHBoxLayout()
+        row.addWidget(self.live_status_label, 1)
+        row.addWidget(self.live_check_button)
+        card.body.addLayout(row)
+        card.body.addStretch(1)
+        return card
+
+    def _refresh_voice(self) -> None:
+        from app.voice.microphone import Permission, input_device_count, microphone_permission
+
+        voice = self.services.ctx.voice
+        clear_layout(self.voice_support_box)
+        names = {"en": "English", "si": "Sinhala", "ta": "Tamil"}
+        colors = {"supported": PALETTE.ok, "experimental": PALETTE.warning, "unavailable": PALETTE.neutral}
+        self.voice_support_rows = {}
+        for lang, name in names.items():
+            s = voice.support(lang)
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(label(name), 1)
+            heard = Pill(f"Speech input: {s.input.value}", colors[s.input.value])
+            heard.setToolTip(s.input_note or (s.input_engine or ""))
+            spoken = Pill(f"Voice: {s.output_voice or 'none'}" if s.output.value != "unavailable"
+                          else "Replies: text only", colors[s.output.value])
+            spoken.setToolTip(s.output_note or (s.output_voice or ""))
+            row.addWidget(heard)
+            row.addWidget(spoken)
+            self.voice_support_box.addLayout(row)
+            self.voice_support_rows[lang] = (s, heard.text(), spoken.text())
+        whisper = voice.whisper
+        problem = whisper.package_problem()
+        if problem:
+            self.voice_model_status.setText(f"Speech input unavailable: {problem}. Typing works as normal.")
+            self.voice_download_button.setEnabled(False)
+        elif whisper.model_installed():
+            self.voice_model_status.setText(f"{whisper.name}: model downloaded.")
+            self.voice_download_button.setEnabled(False)
+        else:
+            self.voice_model_status.setText(f"The {whisper.model_size} model downloads once on first use.")
+            self.voice_download_button.setEnabled(not self.services.ctx.settings.offline_mode)
+        permission = microphone_permission()
+        devices = input_device_count()
+        if permission is Permission.DENIED:
+            self.mic_status.setText("Microphone: blocked for desktop apps in Windows privacy settings.")
+        elif devices == 0:
+            self.mic_status.setText("Microphone: none found.")
+        else:
+            self.mic_status.setText(f"Microphone: allowed · {devices} input device(s).")
+        live = voice.live
+        if live.status is not None:
+            self._show_live(live.status)
+        else:
+            self.live_status_label.setText("Off by default. Turn on, save, then check access.")
+        self.live_check_button.setEnabled(self.services.ctx.settings.gemini_live_enabled
+                                          and self.services.ctx.settings.gemini_available)
+
+    def download_voice_model(self) -> None:
+        whisper = self.services.ctx.voice.whisper
+        self.voice_download_button.setEnabled(False)
+        self.voice_model_status.setText(f"Downloading the Whisper {whisper.model_size} model…")
+        run_in_background(whisper.load, lambda _model: self._refresh_voice(),
+                          lambda exc: self.voice_model_status.setText(f"Download failed: {exc}"),
+                          receiver=self.voice_model_status)
+
+    def check_live(self) -> None:
+        self.live_check_button.setEnabled(False)
+        self.live_status_label.setText("Checking which Live models this key can use…")
+        live = self.services.ctx.voice.live
+        run_in_background(live.check, self._show_live,
+                          lambda exc: self.live_status_label.setText(f"Check failed: {type(exc).__name__}"),
+                          receiver=self.live_status_label)
+
+    def _show_live(self, status) -> None:  # noqa: ANN001
+        self.live_check_button.setEnabled(True)
+        self.live_status_label.setText(f"Available: {status.model}" if status.available
+                                       else f"Not available: {status.reason}")
+
     def _build_demo_card(self) -> Card:
         card = Card("Demo mode", icon_name="flask")
         self.demo_toggle = ToggleSwitch()
@@ -343,6 +466,9 @@ class SettingsPage(Page):
             "verification_window_s": self.verify_window_spin.value(),
             "manual_baseline_minutes": self.baseline_minutes_spin.value() or None,  # 0 = not set
             "manual_baseline_interactions": self.baseline_interactions_spin.value() or None,
+            "voice_stt_model": self.voice_model_combo.currentData(),
+            "voice_speak_replies": self.speak_replies_toggle.isChecked(),
+            "gemini_live_enabled": self.live_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -354,7 +480,8 @@ class SettingsPage(Page):
         widgets = (self.provider_combo, self.gemini_model_edit, self.ollama_url_edit, self.ollama_model_edit,
                    self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
-                   self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin)
+                   self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
+                   self.voice_model_combo, self.speak_replies_toggle, self.live_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -372,6 +499,9 @@ class SettingsPage(Page):
         self.verify_window_spin.setValue(s.verification_window_s)
         self.baseline_minutes_spin.setValue(s.manual_baseline_minutes or 0)
         self.baseline_interactions_spin.setValue(s.manual_baseline_interactions or 0)
+        self.voice_model_combo.setCurrentIndex(self.voice_model_combo.findData(s.voice_stt_model))
+        self.speak_replies_toggle.setChecked(s.voice_speak_replies)
+        self.live_toggle.setChecked(s.gemini_live_enabled)
         for w in widgets:
             w.blockSignals(False)
 
@@ -381,6 +511,7 @@ class SettingsPage(Page):
         else:
             self.gemini_key_badge.set_state(HealthState.SKIPPED, "Not set")
         clear_layout(self.error_slot)
+        self._refresh_voice()
         self._set_invalid(self.ollama_url_edit, False)
         self._set_invalid(self.network_host_edit, False)
         self._update_dirty()
