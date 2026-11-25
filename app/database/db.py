@@ -117,6 +117,34 @@ MIGRATIONS: tuple[Migration, ...] = (
         ALTER TABLE fix_history ADD COLUMN action_title TEXT;
         """,
     ),
+    Migration(
+        version=3,
+        description="verification results and productivity runs",
+        sql="""
+        -- Full verification record (verdict, comparisons, timeline); before/after windows are
+        -- stored in the existing before_metrics_json / after_metrics_json columns.
+        ALTER TABLE fix_history ADD COLUMN verification_json TEXT;
+        ALTER TABLE fix_history ADD COLUMN verified_at TEXT;
+
+        -- One row per verified fix: time from the user's first message to the verdict, compared
+        -- with the manual baseline that was set at the time (NULL = no baseline, never guessed).
+        CREATE TABLE productivity_runs (
+            id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id             TEXT REFERENCES diagnostic_sessions (id) ON DELETE SET NULL,
+            fix_id                 INTEGER REFERENCES fix_history (id) ON DELETE SET NULL,
+            started_at             TEXT NOT NULL,
+            verified_at            TEXT NOT NULL,
+            seconds_to_verdict     REAL NOT NULL CHECK (seconds_to_verdict >= 0),
+            interactions           INTEGER NOT NULL CHECK (interactions >= 0),
+            approved_actions       INTEGER NOT NULL CHECK (approved_actions >= 0),
+            verdict                TEXT NOT NULL,
+            category               TEXT,
+            baseline_seconds       REAL,
+            baseline_interactions  INTEGER
+        );
+        CREATE INDEX idx_productivity_verified_at ON productivity_runs (verified_at);
+        """,
+    ),
 )
 
 EXPECTED_TABLES = frozenset(
@@ -127,6 +155,7 @@ EXPECTED_TABLES = frozenset(
         "tickets",
         "weekly_metrics",
         "user_preferences",
+        "productivity_runs",
     }
 )
 

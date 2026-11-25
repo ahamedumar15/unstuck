@@ -317,12 +317,20 @@ class FixRecommendation(BaseModel):
 
 
 class VerificationVerdict(StrEnum):
-    RESOLVED = "resolved"
-    IMPROVED = "improved"
-    NO_CHANGE = "no_change"
-    WORSE = "worse"
-    INCONCLUSIVE = "inconclusive"
-    NOT_RUN = "not_run"
+    """Outcome of comparing measurements before and after a fix (see docs/VERIFICATION.md).
+
+    A fix that *executed* successfully can still be UNRESOLVED or INCONCLUSIVE."""
+
+    IMPROVED = "improved"  # enough relevant measurements show improvement
+    UNRESOLVED = "unresolved"  # the measured problem did not improve
+    INCONCLUSIVE = "inconclusive"  # measurements unavailable, insufficient or too noisy
+    NOT_RUN = "not_run"  # nothing was executed, or verification has not finished
+
+    @classmethod
+    def _missing_(cls, value: object) -> VerificationVerdict | None:
+        # Values written by earlier builds.
+        legacy = {"resolved": "improved", "no_change": "unresolved", "worse": "unresolved"}
+        return cls(legacy[value]) if isinstance(value, str) and value in legacy else None
 
 
 class FixRecord(BaseModel):
@@ -339,6 +347,7 @@ class FixRecord(BaseModel):
     approved: bool
     verdict: VerificationVerdict
     duration_seconds: float | None
+    verdict_detail: str | None = None  # the verification's explanation (measured numbers)
     is_demo: bool = False
 
 
@@ -383,4 +392,5 @@ class WeeklySummary(BaseModel):
     issues_resolved: int
     fixes_applied: int
     minutes_saved: float | None = None
+    minutes_saved_runs: int = 0  # verified fixes the saving was measured from (vs. the manual baseline)
     is_demo: bool = False

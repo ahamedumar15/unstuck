@@ -56,12 +56,12 @@ def test_weekly_summary_counts_only_this_week_and_never_invents_minutes(db: Data
     fixes = FixHistoryRepository(db)
     now = utc_now()
     fixes.add(session_id=None, action_id="a", action_title="A", preview_text="p", approved=True,
-              executed_at=now, verdict=VerificationVerdict.RESOLVED, decided_at=now)
+              executed_at=now, verdict=VerificationVerdict.IMPROVED, decided_at=now)
     fixes.add(session_id=None, action_id="b", action_title="B", preview_text="p", approved=True,
-              executed_at=now, verdict=VerificationVerdict.NO_CHANGE, decided_at=now)
+              executed_at=now, verdict=VerificationVerdict.UNRESOLVED, decided_at=now)
     old = week_start(now) - timedelta(days=1)
     fixes.add(session_id=None, action_id="c", action_title="C", preview_text="p", approved=True,
-              executed_at=old, verdict=VerificationVerdict.RESOLVED, decided_at=old)
+              executed_at=old, verdict=VerificationVerdict.IMPROVED, decided_at=old)
     summary = fixes.weekly_summary(now)
     assert summary.issues_resolved == 1
     assert summary.fixes_applied == 2
@@ -77,10 +77,10 @@ def test_recent_activity_includes_latest_verdict(db: Database) -> None:
     sessions.create("s1", "Disk full")
     sessions.finish("s1", status="resolved", diagnosis_summary="Temp files 9 GB")
     FixHistoryRepository(db).add(session_id="s1", action_id="clean", action_title="Clean", preview_text="p",
-                                 approved=True, verdict=VerificationVerdict.RESOLVED)
+                                 approved=True, verdict=VerificationVerdict.IMPROVED)
     [item] = sessions.recent_activity()
     assert item.title == "Disk full" and item.detail == "Temp files 9 GB"
-    assert item.verdict is VerificationVerdict.RESOLVED
+    assert item.verdict is VerificationVerdict.IMPROVED
 
 
 def _ticket(**kw) -> Ticket:  # noqa: ANN003

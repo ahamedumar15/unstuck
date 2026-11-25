@@ -24,7 +24,7 @@ diagnosis / user selection
 
 ## Registry (`app/actions/registry.py`)
 
-| ID | Purpose | Risk | Reversible | Verification (next phase) |
+| ID | Purpose | Risk | Reversible | Verification ([VERIFICATION.md](VERIFICATION.md)) |
 | --- | --- | --- | --- | --- |
 | `close_app` | Gracefully close a heavy app (user-selected on Device Health, or recommended by a diagnosis) | Medium | Yes (reopen it) | process exited, memory released, CPU reduced |
 | `end_leaking_process` | Close a process with observed steady memory growth. Graceful first; a **forced** end only as a separate, explicitly approved step | Medium (graceful) / **High** (forced) | Graceful yes / forced no | process exited, memory released |

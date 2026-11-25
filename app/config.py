@@ -65,6 +65,9 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "network_checks_enabled",
         "network_test_host",
         "network_test_port",
+        "verification_window_s",
+        "manual_baseline_minutes",
+        "manual_baseline_interactions",
     }
 )
 
@@ -77,6 +80,7 @@ DEFAULT_TEST_HOST = "www.msftconnecttest.com"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_TEST_PORT = 80
+DEFAULT_VERIFICATION_WINDOW_S = 30
 
 
 class Settings(BaseModel):
@@ -108,6 +112,14 @@ class Settings(BaseModel):
     network_checks_enabled: bool = True
     network_test_host: str = DEFAULT_TEST_HOST
     network_test_port: int = DEFAULT_TEST_PORT
+
+    # Verification: how long to measure after a fix before reaching a verdict.
+    verification_window_s: int = DEFAULT_VERIFICATION_WINDOW_S
+
+    # Productivity baseline: measured by the user (e.g. with a stopwatch) for resolving a typical
+    # issue WITHOUT Unstuck. None = not set; Unstuck never invents one.
+    manual_baseline_minutes: float | None = None
+    manual_baseline_interactions: int | None = None
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
         """Return validated settings with user preferences applied.
@@ -150,6 +162,32 @@ class Settings(BaseModel):
     def _valid_port(cls, value: int) -> int:
         if not 1 <= value <= 65535:
             raise ValueError("test port must be between 1 and 65535")
+        return value
+
+    @field_validator("verification_window_s")
+    @classmethod
+    def _valid_window(cls, value: int) -> int:
+        # ≥15 s: after a 3 s settle period that still yields the 10 one-second samples a verdict needs.
+        if not 15 <= value <= 120:
+            raise ValueError("verification window must be between 15 and 120 seconds")
+        return value
+
+    @field_validator("manual_baseline_minutes")
+    @classmethod
+    def _valid_baseline_minutes(cls, value: float | None) -> float | None:
+        if value is None or value == 0:
+            return None  # 0 means "not set"
+        if not 0 < value <= 24 * 60:
+            raise ValueError("manual baseline must be between 0 and 1440 minutes")
+        return float(value)
+
+    @field_validator("manual_baseline_interactions")
+    @classmethod
+    def _valid_baseline_interactions(cls, value: int | None) -> int | None:
+        if value is None or value == 0:
+            return None
+        if not 0 < value <= 1000:
+            raise ValueError("manual baseline interactions must be between 0 and 1000")
         return value
 
     @field_validator("gemini_model", "ollama_model")
@@ -198,6 +236,15 @@ def _parse_int(name: str, raw: str | None, default: int) -> int:
         return int(raw)
     except ValueError:
         raise ConfigError(f"{name} must be a whole number, got {raw!r}") from None
+
+
+def _parse_optional_float(name: str, raw: str | None) -> float | None:
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a number, got {raw!r}") from None
 
 
 def _resolve_path(raw: str | None, default: Path) -> Path:
@@ -253,6 +300,12 @@ def load_settings(
             network_test_host=get("UNSTUCK_NETWORK_TEST_HOST") or DEFAULT_TEST_HOST,
             network_test_port=_parse_int("UNSTUCK_NETWORK_TEST_PORT", get("UNSTUCK_NETWORK_TEST_PORT"),
                                          DEFAULT_TEST_PORT),
+            verification_window_s=_parse_int("UNSTUCK_VERIFY_WINDOW_S", get("UNSTUCK_VERIFY_WINDOW_S"),
+                                             DEFAULT_VERIFICATION_WINDOW_S),
+            manual_baseline_minutes=_parse_optional_float("UNSTUCK_BASELINE_MINUTES",
+                                                          get("UNSTUCK_BASELINE_MINUTES")),
+            manual_baseline_interactions=(_parse_int("UNSTUCK_BASELINE_INTERACTIONS",
+                                                     get("UNSTUCK_BASELINE_INTERACTIONS"), 0) or None),
         )
     except ValueError as exc:  # includes pydantic ValidationError and bad enum values
         details = _format_errors(exc) if isinstance(exc, ValidationError) else str(exc)

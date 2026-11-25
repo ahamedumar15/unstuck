@@ -10,7 +10,16 @@ from typing import Any
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QLineEdit,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app import __version__
 from app.config import PROJECT_ROOT, AIProvider, Language
@@ -97,6 +106,7 @@ class SettingsPage(Page):
         grid.add(self._build_language_card())
         grid.add(self._build_privacy_card())
         grid.add(self._build_network_card())
+        grid.add(self._build_verification_card())
         grid.add(self._build_demo_card())
         self.body.addWidget(grid)
 
@@ -115,6 +125,9 @@ class SettingsPage(Page):
             self.language_combo.currentIndexChanged,
             self.network_host_edit.textChanged,
             self.network_port_spin.valueChanged,
+            self.verify_window_spin.valueChanged,
+            self.baseline_minutes_spin.valueChanged,
+            self.baseline_interactions_spin.valueChanged,
         ):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
@@ -244,6 +257,44 @@ class SettingsPage(Page):
         card.body.addStretch(1)
         return card
 
+    def _build_verification_card(self) -> Card:
+        card = Card("Verification & productivity", icon_name="gauge")
+        self.verify_window_spin = QSpinBox()
+        self.verify_window_spin.setRange(15, 120)
+        self.verify_window_spin.setSuffix(" s")
+        self.verify_window_spin.setAccessibleName("Verification window")
+        self.verify_window_spin.setMinimumWidth(110)
+        card.body.addWidget(setting_row(
+            "Measure after a fix for",
+            "After an approved fix, Unstuck compares measurements from before and after it. Longer windows "
+            "are more reliable; the app stays usable while it measures.",
+            self.verify_window_spin,
+        ))
+        self.baseline_minutes_spin = QDoubleSpinBox()
+        self.baseline_minutes_spin.setRange(0, 1440)
+        self.baseline_minutes_spin.setDecimals(1)
+        self.baseline_minutes_spin.setSingleStep(0.5)
+        self.baseline_minutes_spin.setSuffix(" min")
+        self.baseline_minutes_spin.setSpecialValueText("Not set")
+        self.baseline_minutes_spin.setAccessibleName("Manual baseline minutes")
+        self.baseline_minutes_spin.setMinimumWidth(110)
+        card.body.addWidget(setting_row(
+            "Your manual baseline",
+            "Time it took YOU to diagnose and fix a typical slowdown without Unstuck (use a stopwatch). "
+            "Used only to compare with measured times; Unstuck never fills this in.",
+            self.baseline_minutes_spin,
+        ))
+        self.baseline_interactions_spin = QSpinBox()
+        self.baseline_interactions_spin.setRange(0, 1000)
+        self.baseline_interactions_spin.setSpecialValueText("Not set")
+        self.baseline_interactions_spin.setAccessibleName("Manual baseline interactions")
+        self.baseline_interactions_spin.setMinimumWidth(110)
+        card.body.addWidget(setting_row("Steps it took (optional)",
+                                        "Clicks, messages or calls you needed without Unstuck.",
+                                        self.baseline_interactions_spin))
+        card.body.addStretch(1)
+        return card
+
     def _build_demo_card(self) -> Card:
         card = Card("Demo mode", icon_name="flask")
         self.demo_toggle = ToggleSwitch()
@@ -289,6 +340,9 @@ class SettingsPage(Page):
             "network_checks_enabled": self.network_toggle.isChecked(),
             "network_test_host": self.network_host_edit.text().strip(),
             "network_test_port": self.network_port_spin.value(),
+            "verification_window_s": self.verify_window_spin.value(),
+            "manual_baseline_minutes": self.baseline_minutes_spin.value() or None,  # 0 = not set
+            "manual_baseline_interactions": self.baseline_interactions_spin.value() or None,
         }
 
     def changes(self) -> dict[str, Any]:
@@ -299,7 +353,8 @@ class SettingsPage(Page):
         s = self.services.ctx.settings
         widgets = (self.provider_combo, self.gemini_model_edit, self.ollama_url_edit, self.ollama_model_edit,
                    self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
-                   self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin)
+                   self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
+                   self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -314,6 +369,9 @@ class SettingsPage(Page):
         self.network_toggle.setChecked(s.network_checks_enabled)
         self.network_host_edit.setText(s.network_test_host)
         self.network_port_spin.setValue(s.network_test_port)
+        self.verify_window_spin.setValue(s.verification_window_s)
+        self.baseline_minutes_spin.setValue(s.manual_baseline_minutes or 0)
+        self.baseline_interactions_spin.setValue(s.manual_baseline_interactions or 0)
         for w in widgets:
             w.blockSignals(False)
 

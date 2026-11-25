@@ -33,14 +33,14 @@ def demo_activity() -> list[ActivityItem]:
             occurred_at=now - timedelta(days=1, hours=3),
             title="Low disk space warning",
             detail="Temporary files were 9.2 GB; cleaned with approval",
-            verdict=VerificationVerdict.RESOLVED,
+            verdict=VerificationVerdict.IMPROVED,
             is_demo=True,
         ),
         ActivityItem(
             occurred_at=now - timedelta(days=3),
             title="Wi-Fi keeps disconnecting",
             detail="Adapter resets observed; escalated to IT",
-            verdict=VerificationVerdict.NO_CHANGE,
+            verdict=VerificationVerdict.UNRESOLVED,
             is_demo=True,
         ),
     ]
@@ -48,7 +48,7 @@ def demo_activity() -> list[ActivityItem]:
 
 def demo_weekly_summary() -> WeeklySummary:
     return WeeklySummary(
-        week_start=week_start(utc_now()), issues_resolved=3, fixes_applied=4, minutes_saved=52, is_demo=True
+        week_start=week_start(utc_now()), issues_resolved=3, fixes_applied=4, minutes_saved=None, is_demo=True
     )
 
 
@@ -58,11 +58,11 @@ def demo_fix_history() -> list[FixRecord]:
         ("Laptop slow during Teams calls", "Teams.exe using 31% CPU and 1.5 GB RAM", "Clear Teams cache",
          VerificationVerdict.IMPROVED, 2, 214),
         ("Low disk space warning", "9.2 GB of temporary files on C:", "Clean temporary files",
-         VerificationVerdict.RESOLVED, 27, 168),
+         VerificationVerdict.IMPROVED, 27, 168),
         ("Wi-Fi keeps disconnecting", "Repeated adapter resets; cause not confirmed", "Flush DNS cache",
-         VerificationVerdict.NO_CHANGE, 72, 305),
+         VerificationVerdict.UNRESOLVED, 72, 305),
         ("Outlook not responding", "Outlook.exe hung for 40 s; no high resource use", "Restart Outlook",
-         VerificationVerdict.RESOLVED, 120, 96),
+         VerificationVerdict.IMPROVED, 120, 96),
     ]
     return [
         FixRecord(

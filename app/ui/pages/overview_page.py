@@ -214,9 +214,13 @@ class OverviewPage(Page):
 
     def _show_summary(self, summary: WeeklySummary) -> None:
         if summary.minutes_saved is None:
-            self.minutes_card.set_unavailable("Measured from verified fixes — none recorded yet")
+            # Only ever measured: verified improvements compared with the user's own manual baseline.
+            self.minutes_card.set_unavailable("Needs a verified fix and your manual baseline (Settings)",
+                                              is_demo=summary.is_demo)
         else:
-            self.minutes_card.set_value(f"{summary.minutes_saved:.0f}", "Estimated from verified fixes",
+            runs = summary.minutes_saved_runs
+            self.minutes_card.set_value(f"{summary.minutes_saved:.0f}",
+                                        f"Measured vs your manual baseline · {runs} verified fix{'es' if runs != 1 else ''}",
                                         is_demo=summary.is_demo)
         self.resolved_card.set_value(
             str(summary.issues_resolved), f"{summary.fixes_applied} fixes applied", is_demo=summary.is_demo

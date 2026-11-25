@@ -14,9 +14,9 @@
 | `app/i18n` | English / Sinhala / Tamil message catalog for diagnosis text | 3 |
 | `app/ai` | Gemini and Ollama providers, sanitized requests, strict output validation | 3 |
 | `app/actions` | Registry, process safety, platform ops, temp cleanup, dry-run previews, approvals, executor ([ACTIONS.md](ACTIONS.md)) | 3–4 |
-| `app/verification` | Before/after measurement, honest verdicts | later |
+| `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
 | `app/tickets` | Evidence-backed IT handoff tickets | later |
-| `app/metrics` | Productivity metrics computed only from recorded history | later |
+| `app/metrics` | Productivity timer: time to verified verdict vs a manual baseline | 5 |
 | `app/voice` | Optional local STT / TTS | later |
 
 Dependencies point inward: `ui → core → database`. The core never imports Qt, so

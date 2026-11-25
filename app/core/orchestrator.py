@@ -25,6 +25,8 @@ from app.core.models import AuditActor, EvidenceSnapshot, HealthReport
 from app.actions.approvals import ApprovalManager
 from app.actions.executor import ActionExecutor
 from app.actions.preview import ActionPreviewer
+from app.metrics.productivity import Baseline, ProductivityReport
+from app.verification.service import VerificationConfig, VerificationService
 from app.database.db import Database
 from app.diagnosis.engine import DiagnosticEngine
 from app.diagnosis.schema import Diagnosis
@@ -34,6 +36,7 @@ from app.database.repositories import (
     DiagnosticSessionRepository,
     FixHistoryRepository,
     PreferencesRepository,
+    ProductivityRepository,
     TicketRepository,
 )
 
@@ -47,6 +50,7 @@ class Repositories:
     sessions: DiagnosticSessionRepository
     fixes: FixHistoryRepository
     tickets: TicketRepository
+    productivity: ProductivityRepository
 
     @classmethod
     def for_db(cls, db: Database) -> Repositories:
@@ -56,6 +60,7 @@ class Repositories:
             sessions=DiagnosticSessionRepository(db),
             fixes=FixHistoryRepository(db),
             tickets=TicketRepository(db),
+            productivity=ProductivityRepository(db),
         )
 
 
@@ -73,6 +78,7 @@ class AppContext:
     _monitoring_started: bool = field(default=False)
     _engine: DiagnosticEngine | None = field(default=None)
     _actions: ActionExecutor | None = field(default=None)
+    _verification: VerificationService | None = field(default=None)
 
     @property
     def engine(self) -> DiagnosticEngine:
@@ -92,8 +98,43 @@ class AppContext:
             self._actions = ActionExecutor(
                 ActionPreviewer(self.monitoring.ops_for, evidence), ApprovalManager(), self.monitoring.ops_for,
                 self.repos.audit, self.repos.fixes, evidence,
+                before_capture=lambda preview: self.verification.capture_before(preview),
             )
         return self._actions
+
+    @property
+    def verification(self) -> VerificationService:
+        """Before/after measurement and verdicts for executed fixes."""
+        if self._verification is None:
+            def source():  # noqa: ANN202
+                service = self.monitoring.service
+                return service.store if service is not None else None
+
+            self._verification = VerificationService(
+                source, self.monitoring.ops_for,
+                config=lambda: VerificationConfig(window_s=float(self.settings.verification_window_s)),
+                network_checks_enabled=lambda: self.settings.network_checks_enabled,
+                audit=self.repos.audit, fixes=self.repos.fixes,
+            )
+        return self._verification
+
+    @property
+    def baseline(self) -> Baseline:
+        """The manually measured productivity baseline (never invented: empty until the user sets it)."""
+        minutes = self.settings.manual_baseline_minutes
+        return Baseline(seconds=minutes * 60 if minutes else None,
+                        interactions=self.settings.manual_baseline_interactions)
+
+    def record_productivity(self, report: ProductivityReport) -> None:
+        """Audit the measured time-to-verdict; store it for real data only."""
+        self.audit.append(
+            "productivity.measured",
+            f"Verified result after {report.seconds_to_verdict:.0f} s ({report.verdict.value})",
+            actor=AuditActor.SYSTEM, session_id=report.session_id,
+            details={**report.model_dump(mode="json"), "saved_seconds": report.saved_seconds},
+        )
+        if not report.simulated:
+            self.repos.productivity.add(report)
 
     def record_diagnosis(self, problem: str, diagnosis: Diagnosis, session_id: str | None = None,
                          *, refined: bool = False) -> str | None:
@@ -177,6 +218,8 @@ class AppContext:
 
     def shutdown(self) -> None:
         self.events.publish(EventNames.APP_STOPPING)
+        if self._verification is not None:
+            self._verification.cancel()  # unfinished observations stop; no half-measured verdicts
         self.monitoring.stop()
         self.audit.append("app.stopped", "Unstuck stopped")
         logger.info("Unstuck stopped")

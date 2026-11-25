@@ -24,7 +24,7 @@ class ActionPreviewer:
         self._evidence = evidence
 
     def build(self, action_id: str, params: dict[str, Any], *, why: str = "", session_id: str | None = None,
-              lang: str = "en", simulated: bool = False) -> ActionPreview:
+              lang: str = "en", simulated: bool = False, category: str | None = None) -> ActionPreview:
         definition = get_definition(action_id)
         now = utc_now()
         if definition is None:
@@ -51,7 +51,7 @@ class ActionPreviewer:
                              for key, kw in parts.blocked],
             blocked_codes=[key for key, _ in parts.blocked],
             executable=definition.executable, simulated=simulated, session_id=session_id, language=lang,
-            created_at=now, fingerprint=fingerprint(definition.id.value, canonical, parts.target, simulated),
+            category=category, created_at=now, fingerprint=fingerprint(definition.id.value, canonical, parts.target, simulated),
         )
 
     @staticmethod

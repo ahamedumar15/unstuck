@@ -85,7 +85,7 @@ class StatCard(QFrame):
                 self.bar.setValue(round(percent))
                 self.bar.setStyleSheet(f"QProgressBar::chunk {{ background: {usage_color(percent)}; }}")
 
-    def set_unavailable(self, reason: str) -> None:
+    def set_unavailable(self, reason: str, *, is_demo: bool = False) -> None:
         """Show that no real value exists (never a fake number)."""
-        self.set_value("—", reason)
+        self.set_value("—", reason, is_demo=is_demo)
         self.value_label.setStyleSheet(f"color: {PALETTE.text_faint};")

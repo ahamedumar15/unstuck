@@ -26,6 +26,7 @@ from app.core.errors import ConfigError
 from app.core.models import AuditActor
 from app.actions.registry import is_eligible
 from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory
+from app.metrics.productivity import ProductivityTracker
 from app.ui.action_flow import ActionFlow
 from app.ui.components.action_card import ActionCard
 from app.ui.components.chat import MessageRow, Sender, ThinkingIndicator
@@ -99,6 +100,8 @@ class AssistantPage(Page):
         self.busy = False
         self.action_flows: dict[int, list[ActionFlow]] = {}
         self.diagnosis_cards: list[DiagnosisCard] = []
+        # Productivity timer: starts at the first message of a conversation (see app/metrics).
+        self.tracker = ProductivityTracker()
 
         # header: language + new conversation
         self.language_combo = QComboBox()
@@ -232,6 +235,7 @@ class AssistantPage(Page):
                 item.widget().deleteLater()
         self.action_flows = {}
         self.diagnosis_cards = []
+        self.tracker = ProductivityTracker()
         self.thinking = None
         self.busy = False
         self.welcome = self._build_welcome()
@@ -286,6 +290,7 @@ class AssistantPage(Page):
         if self.welcome is not None:
             self.welcome.hide()
         self.input.clear()
+        self.tracker.message()
         self._append(MessageRow(Sender.USER, text))
         self.services.ctx.audit.append(
             "assistant.message", "Problem described", actor=AuditActor.USER,
@@ -367,7 +372,7 @@ class AssistantPage(Page):
         flow = ActionFlow(
             self.services, slot, action_id, dict(diagnosis.action_params),
             why=diagnosis.likely_contributing_factor, session_id=session_id, lang=diagnosis.language,
-            simulated=diagnosis.is_simulated,
+            simulated=diagnosis.is_simulated, category=diagnosis.issue_category.value, tracker=self.tracker,
         )
         self.action_flows.setdefault(id(slot), []).append(flow)
 

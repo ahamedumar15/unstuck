@@ -61,6 +61,7 @@ SCENARIOS: dict[Scenario, ScenarioInfo] = {
         "Network instability", "Connections take ~420 ms and about 40% of attempts fail."),
 }
 
+LOW_DISK_FREE_GB = 6
 LEAK_START_MB = 250.0
 LEAK_RATE_MB_PER_S = 8.0
 LEAK_CAP_MB = 5000.0
@@ -76,10 +77,15 @@ class ScenarioController:
         self._started: dict[Scenario, float] = {}
         self.closed_pids: set[int] = set()  # simulated apps closed by demo actions
         self.recycle_bin_emptied = False
+        # Free space (GB) after a demo disk fix: freeing 9.2 GB of temp files from a nearly full
+        # drive leaves it at 15.2 GB, not back at the calm baseline. None = no disk fix applied.
+        self.disk_free_gb: float | None = None
 
     def start(self, scenario: Scenario) -> None:
         with self._lock:
             self._started.setdefault(scenario, self._clock())
+            if scenario is Scenario.LOW_DISK:
+                self.disk_free_gb = None
 
     def stop(self, scenario: Scenario) -> None:
         with self._lock:
@@ -90,6 +96,7 @@ class ScenarioController:
             self._started.clear()
             self.closed_pids.clear()
             self.recycle_bin_emptied = False
+            self.disk_free_gb = None
 
     def is_active(self, scenario: Scenario) -> bool:
         with self._lock:
@@ -176,7 +183,12 @@ class SimulatedBackend:
     # ------------------------------------------------------------------ disks
     def disks(self) -> tuple[list[RawDisk], list[str]]:
         total = 476 * GB
-        used = total - 6 * GB if self.controller.is_active(Scenario.LOW_DISK) else 310 * GB
+        if self.controller.disk_free_gb is not None:  # after a demo disk fix: only what was freed
+            used = total - int(self.controller.disk_free_gb * GB)
+        elif self.controller.is_active(Scenario.LOW_DISK):
+            used = total - LOW_DISK_FREE_GB * GB
+        else:
+            used = 310 * GB
         return [RawDisk(mount="C:\\", total=total, used=used, free=total - used)], []
 
     def disk_io(self) -> RawDiskIo | None:

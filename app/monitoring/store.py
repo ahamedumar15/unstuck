@@ -10,6 +10,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import datetime
 
 from app.core.data_source import Metric
 from app.core.models import (
@@ -30,6 +31,10 @@ from app.core.models import (
 CPU_MEMORY_HISTORY = 600  # 1 s samples → 10 minutes
 LATENCY_HISTORY = 120  # 10 s samples → 20 minutes
 CHART_WINDOW_S = {Metric.CPU: 120.0, Metric.MEMORY: 120.0, Metric.LATENCY: 600.0}
+# Wall-clock timelines used by verification (every measurement carries its own timestamp).
+TIMELINE_KEYS = ("cpu_percent", "memory_percent", "memory_used_gb")
+DISK_TIMELINE = 240  # 5 s samples → 20 minutes
+NETWORK_TIMELINE = 120  # 10 s checks → 20 minutes
 
 
 class MonitorStore:
@@ -39,9 +44,11 @@ class MonitorStore:
         is_simulated: bool,
         clock: Callable[[], float] = time.monotonic,
         scenarios: Callable[[], list[str]] = list,
+        wall_clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self.is_simulated = is_simulated
         self._clock = clock
+        self._wall = wall_clock
         self._scenarios = scenarios
         self._lock = threading.Lock()
         self._cpu: CpuReading | None = None
@@ -60,14 +67,22 @@ class MonitorStore:
             Metric.MEMORY: deque(maxlen=CPU_MEMORY_HISTORY),
             Metric.LATENCY: deque(maxlen=LATENCY_HISTORY),
         }
+        self._timeline: dict[str, deque[tuple[datetime, float]]] = {
+            key: deque(maxlen=CPU_MEMORY_HISTORY) for key in TIMELINE_KEYS
+        }
+        self._disk_timeline: deque[tuple[datetime, dict[str, float]]] = deque(maxlen=DISK_TIMELINE)
+        self._network_timeline: deque[NetworkReport] = deque(maxlen=NETWORK_TIMELINE)
 
     # ------------------------------------------------------------------ writers
     def update_cpu_memory(self, cpu: CpuReading, memory: MemoryReading) -> None:
-        now = self._clock()
+        now, wall = self._clock(), self._wall()
         with self._lock:
             self._cpu, self._memory = cpu, memory
             self._history[Metric.CPU].append((now, cpu.percent))
             self._history[Metric.MEMORY].append((now, memory.percent))
+            self._timeline["cpu_percent"].append((wall, cpu.percent))
+            self._timeline["memory_percent"].append((wall, memory.percent))
+            self._timeline["memory_used_gb"].append((wall, memory.used_gb))
 
     def update_processes(
         self, by_cpu: list[ProcessInfo], by_memory: list[ProcessInfo], total: int, restricted: int,
@@ -78,8 +93,11 @@ class MonitorStore:
             self._process_count, self._restricted, self._growth = total, restricted, growth
 
     def update_disks(self, disks: list[DiskUsage], io: DiskIo | None, problems: list[str]) -> None:
+        wall = self._wall()
         with self._lock:
             self._disks, self._disk_io = disks, io
+            if disks:
+                self._disk_timeline.append((wall, {d.mount: d.available_gb for d in disks}))
             for key in [k for k in self._errors if k.startswith("disk:")]:
                 del self._errors[key]
             for problem in problems:
@@ -89,6 +107,8 @@ class MonitorStore:
         now = self._clock()
         with self._lock:
             self._network = report
+            if report.checked_at is not None:  # a real check (not "disabled")
+                self._network_timeline.append(report)
             if report.latency_ms is not None:
                 self._history[Metric.LATENCY].append((now, report.latency_ms))
 
@@ -151,3 +171,27 @@ class MonitorStore:
             values=[v for _, v in points],
             is_demo=self.is_simulated,
         )
+
+    # ------------------------------------------------------------------ timestamped timelines
+    def timeline(self, key: str, since: datetime, until: datetime | None = None) -> list[tuple[datetime, float]]:
+        """(timestamp, value) samples of ``cpu_percent``, ``memory_percent`` or ``memory_used_gb``."""
+        with self._lock:
+            points = list(self._timeline[key])
+        return [(at, v) for at, v in points if at >= since and (until is None or at <= until)]
+
+    def disk_timeline(self, since: datetime, until: datetime | None = None) -> list[tuple[datetime, dict[str, float]]]:
+        """(timestamp, {mount: free GB}) disk readings."""
+        with self._lock:
+            points = list(self._disk_timeline)
+        return [(at, d) for at, d in points if at >= since and (until is None or at <= until)]
+
+    def network_timeline(self, since: datetime, until: datetime | None = None) -> list[NetworkReport]:
+        """Completed connectivity checks (each has ``checked_at``)."""
+        with self._lock:
+            reports = list(self._network_timeline)
+        return [r for r in reports if r.checked_at is not None and r.checked_at >= since
+                and (until is None or r.checked_at <= until)]
+
+    def top_processes(self) -> list[ProcessInfo]:
+        with self._lock:
+            return list(self._by_cpu)

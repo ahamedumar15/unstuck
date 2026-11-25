@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.models import RiskLevel
+from app.verification.models import MetricWindow
 
 
 class ActionStatus(StrEnum):
@@ -64,6 +65,7 @@ class ActionPreview(BaseModel):
     simulated: bool = False
     session_id: str | None = None
     language: str = "en"
+    category: str | None = None  # the diagnosed issue this fix addresses (used by verification)
     created_at: datetime
     fingerprint: str
 
@@ -101,6 +103,8 @@ class ExecutionResult(BaseModel):
     follow_up: str | None = None  # e.g. "force_end": the user may approve a forced end next
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    before: MetricWindow | None = None  # measured immediately before the action ran
+    history_id: int | None = None  # fix_history row (real data only)
 
 
 def fingerprint(action_id: str, params: dict[str, Any], target: dict[str, Any], simulated: bool) -> str:

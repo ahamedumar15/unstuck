@@ -16,21 +16,25 @@ class _Relay(QObject):
 
     done = Signal(object)
     failed = Signal(object)
+    progress = Signal(object)
 
     def __init__(
         self,
         on_done: Callable[[Any], None],
         on_error: Callable[[Exception], None] | None,
         receiver: QObject | None,
+        on_progress: Callable[[Any], None] | None = None,
     ) -> None:
         super().__init__()
         self._on_done = on_done
         self._on_error = on_error
+        self._on_progress = on_progress
         self._alive = True
         if receiver is not None:
             receiver.destroyed.connect(self._receiver_gone)
         self.done.connect(self._deliver_done)
         self.failed.connect(self._deliver_failed)
+        self.progress.connect(self._deliver_progress)
 
     @Slot()
     def _receiver_gone(self) -> None:
@@ -41,6 +45,11 @@ class _Relay(QObject):
         _pending.discard(self)
         if self._alive:
             self._on_done(value)
+
+    @Slot(object)
+    def _deliver_progress(self, value: Any) -> None:
+        if self._alive and self._on_progress is not None:
+            self._on_progress(value)
 
     @Slot(object)
     def _deliver_failed(self, exc: Exception) -> None:
@@ -60,9 +69,16 @@ class _Task(QRunnable):
             result = self._fn()
         except Exception as exc:  # surfaced to the UI as an error state
             logger.exception("Background task failed")
-            self._relay.failed.emit(exc)
+            self._emit(self._relay.failed, exc)
         else:
-            self._relay.done.emit(result)
+            self._emit(self._relay.done, result)
+
+    @staticmethod
+    def _emit(signal, value: Any) -> None:  # noqa: ANN001
+        try:
+            signal.emit(value)
+        except RuntimeError:  # the UI was closed while the task ran: nobody to tell
+            logger.debug("Background result dropped: the receiver is gone")
 
 
 _pending: set[_Relay] = set()  # keeps relays alive until delivery
@@ -83,3 +99,18 @@ def run_in_background(
     relay = _Relay(on_done, on_error, receiver)
     _pending.add(relay)
     QThreadPool.globalInstance().start(_Task(fn, relay))
+
+
+def run_with_progress(
+    fn: Callable[[Callable[[Any], None]], Any],
+    on_progress: Callable[[Any], None],
+    on_done: Callable[[Any], None],
+    on_error: Callable[[Exception], None] | None = None,
+    *,
+    receiver: QObject | None = None,
+) -> None:
+    """Like ``run_in_background``, but ``fn`` receives a thread-safe ``report(value)`` callback
+    whose values are delivered to ``on_progress`` on the UI thread."""
+    relay = _Relay(on_done, on_error, receiver, on_progress)
+    _pending.add(relay)
+    QThreadPool.globalInstance().start(_Task(lambda: fn(lambda value: _Task._emit(relay.progress, value)), relay))

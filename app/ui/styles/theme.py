@@ -80,10 +80,8 @@ STATE_LABELS: dict[HealthState, str] = {
 }
 
 VERDICT_STYLE: dict[VerificationVerdict, tuple[str, str]] = {
-    VerificationVerdict.RESOLVED: ("Resolved", PALETTE.ok),
-    VerificationVerdict.IMPROVED: ("Improved", PALETTE.accent),
-    VerificationVerdict.NO_CHANGE: ("No change", PALETTE.warning),
-    VerificationVerdict.WORSE: ("Worse", PALETTE.error),
+    VerificationVerdict.IMPROVED: ("Improved", PALETTE.ok),
+    VerificationVerdict.UNRESOLVED: ("Unresolved", PALETTE.warning),
     VerificationVerdict.INCONCLUSIVE: ("Inconclusive", PALETTE.neutral),
     VerificationVerdict.NOT_RUN: ("Not verified", PALETTE.neutral),
 }

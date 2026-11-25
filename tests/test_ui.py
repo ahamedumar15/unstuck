@@ -486,7 +486,7 @@ def test_fix_history_empty_then_real_rows(window, ctx: AppContext) -> None:
     assert page.stack.currentWidget() is page.empty_view
     ctx.repos.sessions.create("s1", "Teams lagging", started_at=utc_now() - timedelta(minutes=3))
     ctx.repos.fixes.add(session_id="s1", action_id="restart_teams", action_title="Restart Teams",
-                        preview_text="p", approved=True, verdict=VerificationVerdict.RESOLVED)
+                        preview_text="p", approved=True, verdict=VerificationVerdict.IMPROVED)
     ctx.repos.sessions.finish("s1", status="resolved", diagnosis_summary="Teams CPU 40%")
     page.refresh()
     assert page.stack.currentWidget() is page.table_card
@@ -732,3 +732,123 @@ def test_close_selected_app_from_device_health(qtbot, window, ctx: AppContext) -
     assert card.result.status.value == "succeeded"
     assert ctx.monitoring._real_ops.calls == [("request_close", 10)]  # noqa: SLF001
     page.close_dialog.accept()
+
+
+# --- verification (Phase 5) ------------------------------------------------------------------
+
+
+def _fast_verification(ctx: AppContext, window_s: float = 1.0):  # noqa: ANN202
+    """Replace the 30 s observation with a short one whose waits advance mocked monitoring."""
+    import time
+
+    from app.verification.service import VerificationConfig, VerificationService
+
+    def tick_sleep(seconds: float) -> None:
+        time.sleep(min(seconds, 0.02))
+        ctx.monitoring.tick()
+
+    store = ctx.monitoring.service.store
+    ctx._verification = VerificationService(  # noqa: SLF001
+        lambda: store, ctx.monitoring.ops_for,
+        config=lambda: VerificationConfig(window_s=window_s, settle_s=0.0, poll_s=0.02, max_extension_s=2.0,
+                                          target_every_s=0.2, target_reads_before=1),
+        network_checks_enabled=lambda: ctx.settings.network_checks_enabled,
+        audit=ctx.repos.audit, fixes=ctx.repos.fixes, sleep=tick_sleep,
+    )
+
+
+def _approve_teams_fix(qtbot, window, ctx: AppContext, fake_backend):  # noqa: ANN001, ANN202
+    fake_backend.procs[0] = fake_backend.procs[0].__class__(
+        pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
+    _sustain_cpu(ctx, fake_backend, value=96.0, ticks=10)
+    _fast_verification(ctx)
+    page = _assistant(window)
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    qtbot.mouseClick(fix.approve_button, Qt.MouseButton.LeftButton)
+    return page, fix
+
+
+@pytest.mark.parametrize(("after_cpu", "verdict"), [
+    (15.0, VerificationVerdict.IMPROVED),
+    (95.0, VerificationVerdict.UNRESOLVED),  # the app closed, but CPU stayed high: executed ≠ fixed
+])
+def test_fix_is_verified_with_real_before_after_measurements(qtbot, window, ctx: AppContext, fake_backend,
+                                                            after_cpu: float, verdict: VerificationVerdict) -> None:
+    page, fix = _approve_teams_fix(qtbot, window, ctx, fake_backend)
+    fake_backend.cpu = after_cpu  # what the laptop does after the fix (read only during the after window)
+    qtbot.waitUntil(lambda: fix.state is CardState.DONE, timeout=5000)
+    assert fix.result.status.value == "succeeded"
+    flow = page.action_flows[next(iter(page.action_flows))][0]
+    qtbot.waitUntil(lambda: flow.verification is not None, timeout=10000)
+    panel = flow.verification_panel
+    result = flow.verification
+    assert result.verdict is verdict and panel.verdict_pill.text() == verdict.value.capitalize()
+    before, after, delta = panel.cells["cpu"]
+    cpu = result.comparisons[0]
+    # the panel shows exactly the measured means (before: every sample of the last 15 s)
+    measured_before = sum(s.value for s in result.before.cpu) / len(result.before.cpu)
+    assert cpu.key == "cpu" and cpu.before == pytest.approx(measured_before) and cpu.before > 85
+    assert before == cpu.before_text and after == f"{after_cpu:.0f}%"
+    assert delta.startswith("−" if verdict is VerificationVerdict.IMPROVED else "+") and cpu.before_count >= 5
+    assert [e.kind for e in result.timeline] == ["before", "executed", "after", "verdict"]
+    assert all(e.at.tzinfo is not None for e in result.timeline)  # every milestone is timestamped
+    assert panel.explanation_label.text() == result.explanation
+
+    # stored with the fix, plus the measured time-to-verdict (no baseline → nothing compared)
+    [row] = ctx.repos.fixes.list_recent()
+    assert row.verdict is verdict and row.duration_seconds is not None
+    assert row.verdict_detail == result.explanation  # Fix History shows what was measured
+    [run] = ctx.repos.productivity.list_recent()
+    assert run.verdict is verdict and run.approved_actions == 1 and run.interactions == 2
+    assert run.baseline_seconds is None
+    lines = panel.report.lines()
+    assert "from your first message to this verified result" in lines[0] and "No manual baseline" in lines[1]
+    assert {"verification.completed", "productivity.measured"} <= {e.event_type for e in ctx.audit.list_recent(20)}
+
+
+def test_productivity_compares_with_the_manual_baseline(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    ctx.update_preferences({"manual_baseline_minutes": 10})
+    page, fix = _approve_teams_fix(qtbot, window, ctx, fake_backend)
+    fake_backend.cpu = 15.0
+    flow = page.action_flows[next(iter(page.action_flows))][0]
+    qtbot.waitUntil(lambda: flow.verification is not None, timeout=10000)
+    [run] = ctx.repos.productivity.list_recent()
+    assert run.baseline_seconds == 600 and run.saved_seconds == pytest.approx(600 - run.seconds_to_verdict)
+    assert "faster than your manual baseline (10 min 0 s)" in flow.verification_panel.report.lines()[1]
+    summary = ctx.repos.fixes.weekly_summary()
+    assert summary.minutes_saved_runs == 1 and summary.minutes_saved == pytest.approx(run.saved_seconds / 60)
+
+
+def test_blocked_or_rejected_fixes_are_not_verified(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    qtbot.mouseClick(fix.reject_button, Qt.MouseButton.LeftButton)
+    flow = page.action_flows[next(iter(page.action_flows))][0]
+    assert flow.verification_panel is None and page.tracker.interactions == 2
+
+
+def test_settings_baseline_and_window_round_trip(qtbot, window, ctx: AppContext) -> None:
+    page = _settings(window)
+    assert page.baseline_minutes_spin.text() == "Not set" and page.verify_window_spin.value() == 30
+    page.baseline_minutes_spin.setValue(12.5)
+    page.baseline_interactions_spin.setValue(9)
+    page.verify_window_spin.setValue(45)
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.manual_baseline_minutes == 12.5 and ctx.settings.manual_baseline_interactions == 9
+    assert ctx.settings.verification_window_s == 45 and ctx.verification.config.window_s == 45
+    assert ctx.baseline.seconds == 750
+    page.baseline_minutes_spin.setValue(0)  # back to "not set"
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.manual_baseline_minutes is None and not ctx.baseline.is_set
+
+
+def test_overview_minutes_saved_is_never_invented(window, ctx: AppContext) -> None:
+    window.navigate(PageKey.OVERVIEW, animate=False)
+    page = window.pages[PageKey.OVERVIEW]
+    page.refresh()
+    assert page.minutes_card.value_label.text() == "—"

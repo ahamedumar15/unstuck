@@ -61,5 +61,6 @@ def ctx(settings: Settings, fake_backend: FakeBackend, fake_action_ops: FakeActi
     manager._real_ops = fake_action_ops  # noqa: SLF001 — tests must never act on the real laptop
     context = bootstrap(settings, console_logging=False, monitoring=manager)
     yield context
+    context.verification.cancel()  # stop observations started by UI tests (they wait ~30 s)
     context.monitoring.stop()
     shutdown_logging()

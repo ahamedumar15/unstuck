@@ -15,6 +15,7 @@ from app.demo.simulator import (
     DEMO_CPU_HOG,
     DEMO_LEAK,
     LEAK_START_MB,
+    LOW_DISK_FREE_GB,
     Scenario,
     SimulatedBackend,
 )
@@ -102,14 +103,25 @@ class SimulatedOps:
     def clean_temp(self, older_than_days: int) -> CleanupStats:
         stats = self._temp_stats()
         stats.skipped_locked = 7  # a few files are "in use", as on a real laptop
+        self._free(stats.bytes)
         self._controller.stop(Scenario.LOW_DISK)
         return stats
+
+    def _free(self, freed_bytes: int) -> None:
+        """A demo disk fix frees exactly what it deleted (verification measures this)."""
+        controller = self._controller
+        if controller.is_active(Scenario.LOW_DISK):
+            controller.disk_free_gb = LOW_DISK_FREE_GB + freed_bytes / GB
+        elif controller.disk_free_gb is not None:
+            controller.disk_free_gb += freed_bytes / GB
 
     # ------------------------------------------------------------------ recycle bin / DNS
     def recycle_bin_info(self) -> tuple[int, int] | None:
         return (0, 0) if self._controller.recycle_bin_emptied else (37, int(2.4 * GB))
 
     def empty_recycle_bin(self) -> None:
+        if not self._controller.recycle_bin_emptied:
+            self._free(int(2.4 * GB))
         self._controller.recycle_bin_emptied = True
 
     def flush_dns(self) -> None:

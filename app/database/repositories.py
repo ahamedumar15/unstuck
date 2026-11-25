@@ -20,6 +20,7 @@ from app.core.models import (
     utc_now,
 )
 from app.database.db import Database
+from app.metrics.productivity import ProductivityReport
 
 # Keys that must never be persisted as preferences, whatever the caller passes.
 _FORBIDDEN_PREFERENCE_KEYS = frozenset({"gemini_api_key"})
@@ -241,11 +242,27 @@ class FixHistoryRepository:
             )
             return int(cursor.lastrowid or 0)
 
+    def record_verification(self, fix_id: int, *, verdict: VerificationVerdict, before_json: str,
+                            after_json: str | None, verification_json: str, verified_at: datetime) -> None:
+        """Store the before/after measurements and the verdict with the fix they verify."""
+        with self._db.connect() as conn:
+            conn.execute(
+                """UPDATE fix_history SET verdict = ?, before_metrics_json = ?, after_metrics_json = ?,
+                       verification_json = ?, verified_at = ? WHERE id = ?""",
+                (verdict.value, before_json, after_json, verification_json, verified_at.isoformat(), fix_id),
+            )
+
+    def get_verification(self, fix_id: int) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute("SELECT verification_json FROM fix_history WHERE id = ?", (fix_id,)).fetchone()
+        return json.loads(row["verification_json"]) if row and row["verification_json"] else None
+
     def list_recent(self, limit: int = 200) -> list[FixRecord]:
         with self._db.connect() as conn:
             rows = conn.execute(
                 """SELECT f.id, f.session_id, f.action_id, f.action_title, f.approved, f.decided_at,
-                          f.verdict, s.started_at, s.ended_at, s.problem_text, s.diagnosis_json
+                          f.verdict, f.verified_at, f.verification_json, s.started_at, s.ended_at, s.problem_text,
+                          s.diagnosis_json
                    FROM fix_history f LEFT JOIN diagnostic_sessions s ON s.id = f.session_id
                    ORDER BY f.id DESC LIMIT ?""",
                 (max(1, limit),),
@@ -253,7 +270,7 @@ class FixHistoryRepository:
         records: list[FixRecord] = []
         for r in rows:
             started = _dt(r["started_at"]) or _dt(r["decided_at"]) or utc_now()
-            ended = _dt(r["ended_at"])
+            ended = _dt(r["verified_at"]) or _dt(r["ended_at"])  # verified: time to the verdict
             diagnosis = (json.loads(r["diagnosis_json"]) or {}).get("summary") if r["diagnosis_json"] else None
             records.append(
                 FixRecord(
@@ -266,6 +283,8 @@ class FixHistoryRepository:
                     approved=bool(r["approved"]),
                     verdict=VerificationVerdict(r["verdict"] or VerificationVerdict.NOT_RUN),
                     duration_seconds=(ended - started).total_seconds() if ended else None,
+                    verdict_detail=(json.loads(r["verification_json"]).get("explanation")
+                                    if r["verification_json"] else None),
                 )
             )
         return records
@@ -276,16 +295,63 @@ class FixHistoryRepository:
             row = conn.execute(
                 """SELECT
                        SUM(CASE WHEN executed_at IS NOT NULL THEN 1 ELSE 0 END) AS applied,
-                       SUM(CASE WHEN verdict = 'resolved' THEN 1 ELSE 0 END)    AS resolved
+                       SUM(CASE WHEN verdict IN ('improved', 'resolved') THEN 1 ELSE 0 END) AS resolved
                    FROM fix_history WHERE decided_at >= ?""",
                 (start.isoformat(),),
             ).fetchone()
-        # minutes_saved stays None: it is only reported once it can be measured, never guessed.
+            # Time saved only from verified, improved fixes measured against a manual baseline.
+            saving = conn.execute(
+                """SELECT COUNT(*) AS runs, SUM(baseline_seconds - seconds_to_verdict) AS saved
+                   FROM productivity_runs
+                   WHERE verified_at >= ? AND verdict = 'improved' AND baseline_seconds IS NOT NULL""",
+                (start.isoformat(),),
+            ).fetchone()
+        runs = int(saving["runs"] or 0)
         return WeeklySummary(
             week_start=start,
             issues_resolved=int(row["resolved"] or 0),
             fixes_applied=int(row["applied"] or 0),
+            # None unless measured: no baseline or no verified improvement -> nothing is claimed.
+            minutes_saved=(float(saving["saved"]) / 60.0) if runs else None,
+            minutes_saved_runs=runs,
         )
+
+
+class ProductivityRepository:
+    """Measured time-to-verdict per verified fix (real data only)."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def add(self, report: ProductivityReport) -> int:
+        if report.simulated:
+            raise ValueError("demo measurements must never be persisted")
+        with self._db.connect() as conn:
+            cursor = conn.execute(
+                """INSERT INTO productivity_runs (session_id, fix_id, started_at, verified_at, seconds_to_verdict,
+                       interactions, approved_actions, verdict, category, baseline_seconds, baseline_interactions)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (report.session_id, report.fix_id, report.started_at.isoformat(), report.verified_at.isoformat(),
+                 report.seconds_to_verdict, report.interactions, report.approved_actions, report.verdict.value,
+                 report.category, report.baseline_seconds, report.baseline_interactions),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def list_recent(self, limit: int = 100) -> list[ProductivityReport]:
+        with self._db.connect() as conn:
+            rows = conn.execute("SELECT * FROM productivity_runs ORDER BY id DESC LIMIT ?",
+                                (max(1, limit),)).fetchall()
+        return [
+            ProductivityReport(
+                started_at=datetime.fromisoformat(r["started_at"]),
+                verified_at=datetime.fromisoformat(r["verified_at"]),
+                seconds_to_verdict=r["seconds_to_verdict"], interactions=r["interactions"],
+                approved_actions=r["approved_actions"], verdict=VerificationVerdict(r["verdict"]),
+                category=r["category"], session_id=r["session_id"], fix_id=r["fix_id"],
+                baseline_seconds=r["baseline_seconds"], baseline_interactions=r["baseline_interactions"],
+            )
+            for r in rows
+        ]
 
 
 class TicketRepository:

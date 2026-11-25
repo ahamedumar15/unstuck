@@ -104,7 +104,8 @@ class FixHistoryPage(Page):
             self.table.setItem(row, 2, _item(rec.diagnosis))
             self.table.setItem(row, 3, _item(action))
             verdict_text = VERDICT_STYLE[rec.verdict][0]
-            cell = _item("", verdict_text)  # text is drawn by the pill widget; keep it for accessibility
+            detail = f"{verdict_text}: {rec.verdict_detail}" if rec.verdict_detail else verdict_text
+            cell = _item("", detail)  # text is drawn by the pill widget; keep it for accessibility
             cell.setData(Qt.ItemDataRole.AccessibleTextRole, verdict_text)
             self.table.setItem(row, 4, cell)
             self.table.setCellWidget(row, 4, _pill_cell(rec))
@@ -115,6 +116,9 @@ def _pill_cell(rec: FixRecord) -> QWidget:
     host = QWidget()
     row = QHBoxLayout(host)
     row.setContentsMargins(8, 0, 8, 0)
-    row.addWidget(verdict_pill(rec.verdict))
+    pill = verdict_pill(rec.verdict)
+    if rec.verdict_detail:
+        pill.setToolTip(rec.verdict_detail)  # what was measured, e.g. "Average CPU use fell from 96% to 15%"
+    row.addWidget(pill)
     row.addStretch(1)
     return host

@@ -10,12 +10,14 @@ measures whether things improved. If they didn't, it drafts an evidence-backed I
 Everything runs locally. AI is optional: a free Gemini key or a local Ollama/Gemma model
 can be added, and a rule-based engine always works offline.
 
-> **Status: Phase 4 (safe action engine).** Diagnoses now end in a dry-run card showing
-> exactly what will happen, to which target, the expected benefit, consequences and risk.
-> **APPROVE FIX** runs only that action from a fixed allow-list: close an app gracefully,
-> end a leaking process (forced only after a separate approval), clean old temp files, empty
-> the Recycle Bin, or flush DNS. Everything runs with your normal user rights and is fully
-> audited. **REJECT FIX** never runs anything. Before/after verification arrives next.
+> **Status: Phase 5 (verification engine).** Diagnoses end in a dry-run card; **APPROVE FIX**
+> runs only that action from a fixed allow-list (close an app gracefully, end a leaking process,
+> clean old temp files, empty the Recycle Bin, flush DNS) with your normal user rights, fully
+> audited. Unstuck then measures the laptop for ~30 s and compares it with measurements taken
+> immediately before the fix: **Improved**, **Unresolved** or **Inconclusive**, with the before,
+> after and difference shown. A fix that ran successfully is never reported as "fixed" on its own.
+> A productivity timer measures the time from your first message to the verified result and
+> compares it only with a baseline you measured yourself.
 
 ## Requirements
 
@@ -69,6 +71,9 @@ variables take precedence. See [.env.example](.env.example).
 | `UNSTUCK_NETWORK_CHECKS` | `true` | Periodic TCP connectivity checks |
 | `UNSTUCK_NETWORK_TEST_HOST` | `www.msftconnecttest.com` | Connectivity test endpoint |
 | `UNSTUCK_NETWORK_TEST_PORT` | `80` | Test endpoint port |
+| `UNSTUCK_VERIFY_WINDOW_S` | `30` | Seconds to measure after a fix before the verdict (15–120) |
+| `UNSTUCK_BASELINE_MINUTES` | *(not set)* | Your own measured time to resolve an issue without Unstuck (never guessed) |
+| `UNSTUCK_BASELINE_INTERACTIONS` | *(not set)* | Optional: steps that took without Unstuck |
 
 Changes made on the Settings page are saved locally and override these values. The API
 key can only be set in the environment or `.env`.
@@ -78,6 +83,9 @@ key can only be set in the environment or `.env`.
 - **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons.
 - **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
+- **Verification** appears under every executed fix: a live timeline while it measures, then the
+  before / after / difference table, the verdict and why. Set your manual baseline in **Settings →
+  Verification & productivity** to compare the measured time with it.
 - **Demo mode** switches to a simulation marked **DEMO DATA**. Start and stop scenarios on Device Health. Nothing is executed or saved.
 - **Settings → Test Gemini / Test connection** check your Gemini key and model, or a local Ollama server.
 - **Optional AI:** put `GEMINI_API_KEY` in `.env` (free key: https://aistudio.google.com/apikey), and/or install Ollama and run `ollama pull gemma3:1b` (or `gemma3:4b` with 8 GB+ RAM), then set `OLLAMA_ENABLED=true`.
@@ -93,4 +101,4 @@ key can only be set in the environment or `.env`.
 ## Project layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layer map, startup sequence and
-migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, [docs/ACTIONS.md](docs/ACTIONS.md) for the action registry, safety rules and approvals, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.
+migration rules, [docs/MONITORING.md](docs/MONITORING.md) for what is measured and how, [docs/DIAGNOSIS.md](docs/DIAGNOSIS.md) for rules, confidence and AI validation, [docs/ACTIONS.md](docs/ACTIONS.md) for the action registry, safety rules and approvals, [docs/VERIFICATION.md](docs/VERIFICATION.md) for before/after measurement, verdict rules and the productivity timer, and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for pinned versions.
