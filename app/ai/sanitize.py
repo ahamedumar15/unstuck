@@ -39,3 +39,8 @@ class SubjectAliaser:
             index = len(self._aliases)
             self._aliases[name] = "application " + (chr(ord("A") + index) if index < 26 else str(index + 1))
         return self._aliases[name]
+
+    @property
+    def reverse(self) -> dict[str, str]:
+        """alias → real name. Used only locally, after validation, to show real app names."""
+        return {alias: name for name, alias in self._aliases.items()}

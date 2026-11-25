@@ -66,6 +66,7 @@ def build_request(diagnosis: Diagnosis, problem: str, *, anonymize_processes: bo
         candidates=candidates,
         ruled_out=ruled_out_en,
         limitations=[],
+        aliases=alias.reverse,
     )
 
 

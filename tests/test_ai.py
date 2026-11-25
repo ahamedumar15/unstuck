@@ -86,7 +86,7 @@ def test_invalid_ai_answers_are_rejected(overrides: dict, reason: str) -> None:
 
 def test_wrong_script_for_language_is_rejected() -> None:
     request = build_request(memory_diagnosis("ta"), "x", anonymize_processes=True)
-    with pytest.raises(AIValidationError, match="not written in Tamil"):
+    with pytest.raises(AIValidationError, match="not mostly written in Tamil"):
         validate_assessment(parse_assessment(json.dumps(good_answer())), request)
     ok = good_answer(explanation_localized="நினைவக பயன்பாடு 93% ஆக உள்ளது.",
                      likely_contributing_factor_localized="ஒரு பயன்பாடு அதிக நினைவகத்தைப் பயன்படுத்துகிறது")
@@ -164,7 +164,12 @@ def test_gemini_errors_never_leak_the_key() -> None:
     provider = GeminiProvider(_gemini_settings(), client_factory=lambda key: client)
     with pytest.raises(AIProviderError) as info:
         provider.assess(build_request(memory_diagnosis(), "x", anonymize_processes=True))
-    assert SECRET not in str(info.value) and "***" in str(info.value)
+    assert SECRET not in str(info.value) and str(info.value) == "the API key was rejected"
+    weird = FakeGeminiClient(error=RuntimeError(f"socket closed while sending key {SECRET}"))
+    with pytest.raises(AIProviderError) as info:
+        GeminiProvider(_gemini_settings(), client_factory=lambda key: weird).assess(
+            build_request(memory_diagnosis(), "x", anonymize_processes=True))
+    assert SECRET not in str(info.value) and "***" in str(info.value)  # unclassified errors are masked
 
 
 def test_gemini_requires_a_key() -> None:
@@ -281,3 +286,121 @@ def test_gemini_ping() -> None:
     with pytest.raises(AIProviderError) as info:
         GeminiProvider(_gemini_settings(), client_factory=lambda key: bad).ping()
     assert SECRET not in str(info.value)
+
+
+# --- Gemini retry / fallback model --------------------------------------------------------------------
+
+
+class _ApiError(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(f"{code} error from API with key {SECRET}")
+        self.code = code
+
+
+class ScriptedClient:
+    """Each generate_content call pops the next outcome: an int (HTTP error code) or a str (text)."""
+
+    def __init__(self, outcomes: list) -> None:
+        self.outcomes, self.models_called = list(outcomes), []
+        self.models = self
+
+    def generate_content(self, *, model, contents, config):  # noqa: ANN001, ANN201
+        self.models_called.append(model)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, int):
+            raise _ApiError(outcome)
+        return SimpleNamespace(text=outcome)
+
+
+def _scripted(outcomes: list, **env):  # noqa: ANN003, ANN202
+    client, sleeps = ScriptedClient(outcomes), []
+    settings = load_settings({"GEMINI_API_KEY": SECRET, "GEMINI_MODEL": "main-model",
+                              "GEMINI_FALLBACK_MODEL": "lite-model", **env})
+    return GeminiProvider(settings, client_factory=lambda key: client, sleep=sleeps.append), client, sleeps
+
+
+def _request():  # noqa: ANN202
+    return build_request(memory_diagnosis(), "x", anonymize_processes=True)
+
+
+def test_overloaded_model_is_retried_once() -> None:
+    provider, client, sleeps = _scripted([503, json.dumps(good_answer())])
+    assert provider.assess(_request()).issue_category is IssueCategory.HIGH_MEMORY
+    assert client.models_called == ["main-model", "main-model"] and len(sleeps) == 1
+    assert provider.last_model == "main-model"
+
+
+@pytest.mark.parametrize("failures", [[404], [503, 503], [504, 504], [429]])
+def test_unavailable_model_falls_back_to_lite_model(failures: list) -> None:
+    provider, client, _ = _scripted([*failures, json.dumps(good_answer())])
+    provider.assess(_request())
+    assert client.models_called[-1] == "lite-model" and provider.last_model == "lite-model"
+
+
+def test_key_problems_do_not_retry_or_fall_back() -> None:
+    provider, client, sleeps = _scripted([401])
+    with pytest.raises(AIProviderError, match="API key was rejected"):
+        provider.assess(_request())
+    assert client.models_called == ["main-model"] and sleeps == []
+
+
+def test_everything_failing_gives_a_short_readable_reason_without_the_key() -> None:
+    provider, client, _ = _scripted([404, 503, 503])
+    with pytest.raises(AIProviderError) as info:
+        provider.assess(_request())
+    message = str(info.value)
+    assert message == "model main-model is not available to this key; Gemini (lite-model) is overloaded right now"
+    assert SECRET not in message
+
+
+def test_fallback_can_be_disabled() -> None:
+    provider, client, _ = _scripted([404], GEMINI_FALLBACK_MODEL="")
+    with pytest.raises(AIProviderError):
+        provider.assess(_request())
+    assert client.models_called == ["main-model"]
+
+
+def test_default_models() -> None:
+    s = load_settings({})
+    assert s.gemini_model == "gemini-3.8-flash" and s.gemini_fallback_model == "gemini-3.5-flash-lite"
+
+
+def test_merged_note_names_the_model_that_answered() -> None:
+    from app.diagnosis.schema import DiagnosisSource
+
+    provider, _, _ = _scripted([404, json.dumps(good_answer())])
+    ev = evidence(mem_pct=93, top_mem=[proc(4242, "chrome.exe", mb=4200)])
+    eng = engine_for(ev, providers=lambda s: [provider])
+    refined = eng.refine(eng.diagnose("memory"), "memory")
+    assert refined.source is DiagnosisSource.GEMINI and "gemini (lite-model)" in refined.ai_notes[-1]
+
+
+# --- user-facing text: real app names, and really in the requested language --------------------------
+
+
+def test_aliases_are_replaced_with_real_names_locally() -> None:
+    answer = good_answer(likely_contributing_factor_localized="Application A appears to use most of the memory",
+                         explanation_localized="Memory use is 93% and application A is using 4200 MB.")
+    _, refined = _refine(StubProvider("gemini", answer))
+    assert refined.likely_contributing_factor == "chrome.exe appears to use most of the memory"
+    assert "chrome.exe is using 4200 MB" in refined.explanation and "application A" not in refined.explanation
+
+
+def test_half_english_tamil_answer_is_rejected() -> None:
+    request = build_request(memory_diagnosis("ta"), "x", anonymize_processes=True)
+    # Shape of a real Gemini reply that mixed English into the Tamil fields.
+    mixed = good_answer(
+        likely_contributing_factor_localized="application A processors use அதிகமாக்குகிறது",
+        explanation_localized="Memory use 93% ஆக இருந்தது, peak usage high. High memory, low disk space, "
+                              "and network issues were checked.")
+    with pytest.raises(AIValidationError, match="not mostly written in Tamil"):
+        validate_assessment(parse_assessment(json.dumps(mixed)), request)
+
+
+def test_mostly_tamil_answer_with_names_and_units_is_accepted() -> None:
+    request = build_request(memory_diagnosis("ta"), "x", anonymize_processes=True)
+    good = good_answer(
+        likely_contributing_factor_localized="application A அதிக நினைவகத்தைப் பயன்படுத்துகிறது",
+        explanation_localized="நினைவக பயன்பாடு 93% ஆக உள்ளது; application A 4200 MB பயன்படுத்துகிறது. "
+                              "இது லேப்டாப்பை மெதுவாக்கலாம்.")
+    validate_assessment(parse_assessment(json.dumps(good)), request)

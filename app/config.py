@@ -71,6 +71,11 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
 # Windows' own connectivity-check host: Windows already contacts it, so probing it reveals
 # nothing new about the user.
 DEFAULT_TEST_HOST = "www.msftconnecttest.com"
+
+# Google retires Gemini models for new keys over time (gemini-2.5-flash was, in 2026), so the
+# model is configurable and a lighter fallback model is tried when the main one is unavailable.
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_TEST_PORT = 80
 
 
@@ -79,7 +84,8 @@ class Settings(BaseModel):
 
     ai_provider: AIProvider = AIProvider.AUTO
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    gemini_fallback_model: str = DEFAULT_GEMINI_FALLBACK_MODEL  # "" disables the fallback
 
     ollama_enabled: bool = False
     ollama_url: str = "http://localhost:11434"
@@ -225,7 +231,9 @@ def load_settings(
         return Settings(
             ai_provider=AIProvider((get("UNSTUCK_AI_PROVIDER") or "auto").lower()),
             gemini_api_key=SecretStr(api_key) if api_key else None,
-            gemini_model=get("GEMINI_MODEL") or "gemini-2.5-flash",
+            gemini_model=get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
+            gemini_fallback_model=(get("GEMINI_FALLBACK_MODEL") if get("GEMINI_FALLBACK_MODEL") is not None
+                                   else DEFAULT_GEMINI_FALLBACK_MODEL),
             ollama_enabled=_parse_bool("OLLAMA_ENABLED", get("OLLAMA_ENABLED"), False),
             ollama_url=get("OLLAMA_URL") or "http://localhost:11434",
             ollama_model=get("OLLAMA_MODEL") or "gemma3:4b",

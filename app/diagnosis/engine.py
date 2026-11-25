@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from collections.abc import Callable
 
@@ -221,7 +222,10 @@ class DiagnosticEngine:
                 continue
             logger.info("AI explanation accepted", extra={"context": {
                 "provider": provider.name, "seconds": round(self._clock() - started, 1)}})
-            return _merge(diagnosis, assessment, provider.name, notes)
+            label = provider.name
+            if getattr(provider, "last_model", None):
+                label = f"{provider.name} ({provider.last_model})"
+            return _merge(diagnosis, _dealias(assessment, request.aliases), label, notes)
         # Every provider failed or was rejected: keep the rule-based diagnosis and say why.
         return diagnosis.model_copy(update={
             "ai_notes": diagnosis.ai_notes + notes,
@@ -277,6 +281,25 @@ def _short_reason(notes: list[str]) -> str:
     return "; ".join(n.split(":")[0] for n in notes)
 
 
+def _dealias(ai: AIAssessment, aliases: dict[str, str]) -> AIAssessment:
+    """Cloud providers only saw "application A"; show the user the real app name again.
+    The substitution happens on this laptop, after validation."""
+    if not aliases:
+        return ai
+
+    def fix(text: str) -> str:
+        for alias in sorted(aliases, key=len, reverse=True):  # "application AB" before "application A"
+            text = re.sub(rf"\b{re.escape(alias)}\b", aliases[alias], text, flags=re.IGNORECASE)
+        return text
+
+    return ai.model_copy(update={
+        "likely_contributing_factor_localized": fix(ai.likely_contributing_factor_localized),
+        "explanation_localized": fix(ai.explanation_localized),
+        "ruled_out_localized": [fix(x) for x in ai.ruled_out_localized],
+        "limitations_localized": [fix(x) for x in ai.limitations_localized],
+    })
+
+
 def _merge(diagnosis: Diagnosis, ai: AIAssessment, provider: str, notes: list[str]) -> Diagnosis:
     """Combine a validated AI explanation with rule-derived facts."""
     finding = next((f for f in diagnosis.findings if f.category is ai.issue_category and f.triggered), None)
@@ -293,7 +316,7 @@ def _merge(diagnosis: Diagnosis, ai: AIAssessment, provider: str, notes: list[st
     if action and action != (finding.recommended_action_id if finding else None):
         params = {}  # only the ticket action can differ from the rule's choice; it takes no params
     explanation = ai.explanation_localized.strip() + " " + _action_sentence(diagnosis.language, action, params)
-    source = DiagnosisSource.GEMINI if provider == "gemini" else DiagnosisSource.OLLAMA
+    source = DiagnosisSource.GEMINI if provider.startswith("gemini") else DiagnosisSource.OLLAMA
     return diagnosis.model_copy(update={
         "issue_category": ai.issue_category, "severity": severity, "confidence": confidence,
         "confidence_basis": basis, "evidence": evidence,

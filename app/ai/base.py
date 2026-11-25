@@ -53,6 +53,7 @@ class AIRequest(BaseModel):
     candidates: list[AICandidate]  # categories the rules found (empty → nothing found)
     ruled_out: list[str]
     limitations: list[str]
+    aliases: dict[str, str] = {}  # alias → real process name; local only, never sent (see payload())
 
     @property
     def allowed_categories(self) -> set[IssueCategory]:
@@ -128,6 +129,24 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 _SCRIPT = {"si": re.compile(r"[඀-෿]"), "ta": re.compile(r"[஀-௿]")}
 
 
+MIN_SCRIPT_RATIO = 0.7
+# Words that legitimately stay in Latin script inside Sinhala/Tamil text.
+_LATIN_OK = {"cpu", "ram", "gb", "mb", "ms", "s", "kb", "dns", "wi", "fi", "wifi", "windows", "it", "unstuck",
+             "teams", "ssd", "pid"}
+_WORD = re.compile(r"[^\W\d_][\w'\-.]*", re.UNICODE)
+
+
+def _script_ratio(text: str, script: re.Pattern[str], request: AIRequest) -> float:
+    """Share of words written in the requested script, ignoring app names, aliases and units."""
+    for name in [*request.aliases, *request.aliases.values()]:
+        text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    words = [w for w in _WORD.findall(text) if w.lower().strip(".-'") not in _LATIN_OK]
+    words = [w for w in words if not re.search(r"\.(exe|com)$", w, re.IGNORECASE)]
+    if not words:
+        return 0.0
+    return sum(1 for w in words if script.search(w)) / len(words)
+
+
 def _numbers(text: str) -> set[float]:
     return {float(n.replace(",", ".")) for n in _NUMBER.findall(text)}
 
@@ -167,8 +186,12 @@ def validate_assessment(assessment: AIAssessment, request: AIRequest) -> AIAsses
             problems.append(f"{label} contains numbers not in the evidence: {sorted(bad)}")
 
     script = _SCRIPT.get(request.language)
-    if script and not script.search(assessment.explanation_localized):
-        problems.append(f"explanation is not written in {request.language_name}")
+    if script:
+        for field_name in ("explanation_localized", "likely_contributing_factor_localized"):
+            ratio = _script_ratio(getattr(assessment, field_name), script, request)
+            if ratio < MIN_SCRIPT_RATIO:
+                problems.append(f"{field_name} is not mostly written in {request.language_name} "
+                                f"({ratio:.0%} of words)")
 
     if problems:
         raise AIValidationError("; ".join(problems))
