@@ -76,6 +76,9 @@ def run_gui() -> int:
     app.setStyle("Fusion")
     app.setFont(application_font())
     app.setStyleSheet(build_stylesheet())
+    from app.ui.icons import app_icon
+
+    app.setWindowIcon(app_icon())  # window, title bar and taskbar (with the AppUserModelID above)
     install_exception_hooks(_qt_error_dialog)
 
     try:

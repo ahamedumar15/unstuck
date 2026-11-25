@@ -35,7 +35,7 @@ from app.ui.components.diagnosis_card import DiagnosisCard
 from app.ui.components.ticket_offer import TicketOffer
 from app.ui.components.voice_bar import VoiceBar
 from app.ui.voice_controller import VoiceController
-from app.voice.conversation import is_fix_request, spoken_reply
+from app.voice.conversation import is_fix_request, smalltalk_reply, spoken_reply
 from app.voice.models import Transcript
 from app.ui.workers import run_in_background
 from app.ui.components.common import button, clear_layout, icon_label, label
@@ -348,6 +348,9 @@ class AssistantPage(Page):
         )
         if is_fix_request(text):
             self._fix_requested(lang)
+            return
+        if (key := smalltalk_reply(text)) is not None:
+            self._reply(key, lang)  # a greeting is not a problem: no measuring, no diagnosis
             return
         self._reply("voice.ack", lang)
         self.busy = True

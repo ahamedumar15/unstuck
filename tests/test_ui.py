@@ -540,9 +540,8 @@ def test_language_selector_persists_and_localizes(qtbot, window, ctx: AppContext
 
 def test_new_conversation_clears(qtbot, window) -> None:
     page = _assistant(window)
-    page.send("hello")
-    _wait_diagnosis(qtbot, page)
-    assert _messages(page)
+    page.send("hello")  # small talk: a short reply, no diagnosis
+    assert len(_messages(page)) == 2 and page.diagnosis_cards == []
     qtbot.mouseClick(page.new_button, Qt.MouseButton.LeftButton)
     assert _messages(page) == []
     assert page.welcome is not None and not page.welcome.isHidden()
@@ -1106,3 +1105,15 @@ def test_productivity_page_in_demo_mode_counts_only_real_sessions(qtbot, window,
                if type(w).__name__ == "Banner"]
     assert any("never counted" in lbl.text() for group in banners for lbl in group)
     assert page.tiles["diagnosed"].value_label.text() == "0"
+
+
+def test_greeting_gets_a_short_reply_without_diagnosing(qtbot, window, ctx: AppContext) -> None:
+    page = _assistant(window)
+    page.send("Hi")
+    messages = _messages(page)
+    assert [m.sender for m in messages] == [Sender.USER, Sender.ASSISTANT]
+    assert messages[1].text_label.text().startswith("Hi! I'm Unstuck.")
+    assert page.diagnosis_cards == [] and not page.busy and page.thinking is None
+    assert ctx.repos.sessions.recent_activity() == []  # nothing measured, nothing saved
+    page.send("hi my laptop is slow")
+    _wait_diagnosis(qtbot, page)

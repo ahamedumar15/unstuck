@@ -14,7 +14,7 @@ import pytest
 
 from app.config import load_settings
 from app.voice import microphone, tts
-from app.voice.conversation import is_fix_request
+from app.voice.conversation import is_fix_request, smalltalk_reply
 from app.voice.gemini_live import GeminiLiveRecognizer, friendly_error
 from app.voice.models import AudioClip, SupportLevel, VoiceError
 from app.voice.service import VoiceService, error_message
@@ -331,3 +331,16 @@ def test_settings_validate_voice_options() -> None:
     assert load_settings({"UNSTUCK_VOICE_MODEL": "SMALL"}).voice_stt_model == "small"
     with pytest.raises(ConfigError):
         load_settings({"UNSTUCK_VOICE_MODEL": "large-v3"})
+
+
+@pytest.mark.parametrize(("text", "key"), [
+    ("Hi", "chat.greeting"), ("hello there", "chat.greeting"), ("Good morning!", "chat.greeting"),
+    ("ආයුබෝවන්", "chat.greeting"), ("வணக்கம்", "chat.greeting"),
+    ("thanks", "chat.thanks"), ("Thank you so much", "chat.thanks"), ("ස්තූතියි", "chat.thanks"), ("நன்றி", "chat.thanks"),
+    ("what can you do?", "chat.help"), ("who are you", "chat.help"), ("bye", "chat.bye"), ("ok", "chat.prompt"),
+    # anything that describes a problem is diagnosed, even with a greeting
+    ("hi my laptop is slow", None), ("Hello, my wifi keeps disconnecting", None),
+    ("My computer is acting weird", None), ("thanks but it is still slow", None),
+])
+def test_small_talk_gets_a_short_reply_and_problems_are_still_diagnosed(text: str, key: str | None) -> None:
+    assert smalltalk_reply(text) == key
