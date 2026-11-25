@@ -68,8 +68,8 @@ variables take precedence. See [.env.example](.env.example).
 | --- | --- | --- |
 | `UNSTUCK_AI_PROVIDER` | `auto` | `auto`, `gemini`, `ollama` or `rules` |
 | `GEMINI_API_KEY` | *(empty)* | Optional free-tier Gemini key |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model name |
-| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | Tried if the main model is unavailable or overloaded (empty disables) |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model name (fast, and the most reliably available on the free tier in testing) |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.8-flash` | Tried if the main model is unavailable or overloaded (empty disables) |
 | `OLLAMA_ENABLED` | `false` | Use a local Ollama server |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint |
 | `OLLAMA_MODEL` | `gemma3:4b` | Local model name |

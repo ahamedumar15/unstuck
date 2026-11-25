@@ -362,7 +362,7 @@ def test_fallback_can_be_disabled() -> None:
 
 def test_default_models() -> None:
     s = load_settings({})
-    assert s.gemini_model == "gemini-3.8-flash" and s.gemini_fallback_model == "gemini-3.5-flash-lite"
+    assert s.gemini_model == "gemini-3.5-flash-lite" and s.gemini_fallback_model == "gemini-3.8-flash"
 
 
 def test_merged_note_names_the_model_that_answered() -> None:

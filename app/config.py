@@ -80,9 +80,11 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
 DEFAULT_TEST_HOST = "www.msftconnecttest.com"
 
 # Google retires Gemini models for new keys over time (gemini-2.5-flash was, in 2026), so the
-# model is configurable and a lighter fallback model is tried when the main one is unavailable.
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
-DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+# model is configurable and a fallback model is tried when the main one is unavailable.
+# Flash Lite is the default: in live tests (2026-11-25) it answered in 2-9 s with valid
+# explanations, while gemini-3.8-flash was often overloaded and its free-tier quota ran out.
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 DEFAULT_TEST_PORT = 80
 DEFAULT_VERIFICATION_WINDOW_S = 30
 

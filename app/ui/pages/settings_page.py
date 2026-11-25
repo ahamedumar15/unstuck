@@ -161,7 +161,7 @@ class SettingsPage(Page):
         ))
         self.gemini_model_edit = _line_edit()
         self.gemini_model_edit.setAccessibleName("Gemini model")
-        self.gemini_model_edit.setPlaceholderText("gemini-3.8-flash")
+        self.gemini_model_edit.setPlaceholderText("gemini-3.5-flash-lite")
         card.body.addWidget(setting_row("Model", "Any Gemini model your key can use.", self.gemini_model_edit))
         env_button = button("Open .env folder", variant="ghost", icon_name="folder")
         env_button.clicked.connect(lambda: self._open_folder(PROJECT_ROOT))
