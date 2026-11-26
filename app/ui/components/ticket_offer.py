@@ -14,6 +14,7 @@ from app.core.models import Ticket
 from app.i18n import t
 from app.ui.components.badges import DemoBadge
 from app.ui.components.common import button, icon_label, label
+from app.ui.components.flow_layout import FlowLayout
 from app.ui.styles.theme import PALETTE, tint
 
 class TicketOffer(QFrame):
@@ -34,7 +35,7 @@ class TicketOffer(QFrame):
         col.setSpacing(6)
         head = QHBoxLayout()
         head.addWidget(icon_label("tickets", PALETTE.violet, 15))
-        head.addWidget(label(t("ticket.offer.title", lang), "cardTitle"), 1)
+        head.addWidget(label(t("ticket.offer.title", lang), "cardTitle", wrap=True), 1)
         if simulated:
             head.addWidget(DemoBadge())
         col.addLayout(head)
@@ -44,8 +45,8 @@ class TicketOffer(QFrame):
         self.status_label = label("", "faint", wrap=True)
         self.status_label.hide()
         col.addWidget(self.status_label)
-        row = QHBoxLayout()
-        row.addStretch(1)
+        row = FlowLayout(align=Qt.AlignmentFlag.AlignRight)  # wraps when the offer is narrow
+        row.add_stretch()
         self.view_button = button(t("ticket.offer.view", lang), variant="ghost", icon_name="arrow_right")
         self.view_button.clicked.connect(self.view_clicked.emit)
         self.view_button.hide()

@@ -1,7 +1,8 @@
 """Entry point.
 
-    python run.py            launch the desktop app
-    python run.py --check    run health checks headlessly (exit code 0 = healthy)
+    python run.py                launch the desktop app
+    python run.py --background   start with only the floating icon and tray (no dashboard)
+    python run.py --check        run health checks headlessly (exit code 0 = healthy)
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ _ICONS = {HealthState.OK: "[ OK ]", HealthState.WARNING: "[WARN]", HealthState.E
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="unstuck", description=f"{APP_NAME} — AI IT teammate")
     parser.add_argument("--check", action="store_true", help="run health checks and exit")
+    parser.add_argument("--background", action="store_true",
+                        help="start with only the floating icon and tray icon (no dashboard)")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     return parser.parse_args(argv)
 
@@ -56,10 +59,11 @@ def _qt_error_dialog(
     QMessageBox.critical(None, APP_NAME, message)
 
 
-def run_gui() -> int:
+def run_gui(background: bool = False) -> int:
     from PySide6.QtWidgets import QApplication, QMessageBox
 
-    from app.ui.main_window import MainWindow
+    from app.ui.shell import AppShell
+    from app.ui.single_instance import InstanceServer, notify_running_instance
     from app.ui.styles.theme import application_font, build_stylesheet
 
     if sys.platform == "win32":
@@ -71,6 +75,10 @@ def run_gui() -> int:
             pass
 
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)  # the shell decides when the app ends
+    if notify_running_instance():  # one copy at a time: wake the running one and leave
+        return 0
+    instance_server = InstanceServer(parent=app)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
@@ -89,8 +97,9 @@ def run_gui() -> int:
         return 2
 
     ctx.start_monitoring()  # background threads; the UI only reads the results
-    window = MainWindow(ctx)
-    window.show()
+    shell = AppShell(ctx)
+    instance_server.show_requested.connect(shell.open_chat)
+    shell.start(background=background)
     try:
         return app.exec()
     finally:
@@ -100,7 +109,7 @@ def run_gui() -> int:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     install_exception_hooks()
-    return run_check() if args.check else run_gui()
+    return run_check() if args.check else run_gui(background=args.background)
 
 
 if __name__ == "__main__":

@@ -31,13 +31,19 @@ pytestmark = pytest.mark.gui
 
 @pytest.fixture
 def window(qtbot, ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> Iterator:
-    from app.ui.main_window import MainWindow
+    from app.ui.shell import AppShell
     ctx.start_monitoring()
     ctx.engine.min_sampling_s = 0  # mocked monitoring has no time history to wait for
     ctx.engine.evidence_wait_s = 0  # mocked live data (FakeBackend), collected synchronously
-    win = MainWindow(ctx)
+    # The dashboard is built by the shell (the assistant lives in its popup). start() is not called:
+    # tests never show the launcher or tray, and never stop the real event loop.
+    shell = AppShell(ctx, quit_app=lambda: None, tray_available=False)
+    win = shell.dashboard
+    win.shell = shell  # type: ignore[attr-defined]
     win.live_timer.stop()  # tests drive updates explicitly
     qtbot.addWidget(win)
+    qtbot.addWidget(shell.popup)
+    qtbot.addWidget(shell.launcher)
     win.resize(1280, 820)
     win.show()
     qtbot.waitExposed(win)
@@ -53,7 +59,8 @@ def _visible_demo_badges(win) -> list[DemoBadge]:  # noqa: ANN001
 
 
 def test_all_pages_render_and_sidebar_navigates(qtbot, window) -> None:
-    assert len(NAV_ITEMS) == 7
+    assert len(NAV_ITEMS) == 6  # the assistant is the chat popup, not a page
+    assert PageKey.ASSISTANT not in window.pages
     for key, _, _ in NAV_ITEMS:
         qtbot.mouseClick(window.sidebar.buttons[key], Qt.MouseButton.LeftButton)
         assert window.stack.currentWidget() is window.pages[key]
@@ -67,8 +74,10 @@ def test_footer_settings_shortcut_and_keyboard_shortcuts(qtbot, window) -> None:
     qtbot.mouseClick(window.sidebar.settings_button, Qt.MouseButton.LeftButton)
     assert window.current is PageKey.SETTINGS
     shortcuts = {s.key().toString(): s for s in window.findChildren(QShortcut)}
-    shortcuts["Ctrl+3"].activated.emit()
+    shortcuts["Ctrl+2"].activated.emit()
     assert window.current is PageKey.HEALTH
+    shortcuts["Ctrl+6"].activated.emit()
+    assert window.current is PageKey.SETTINGS
 
 
 def test_footer_shows_device_and_status(window) -> None:
@@ -99,7 +108,7 @@ def test_resize_collapses_sidebar_and_reflows(qtbot, window) -> None:
 def test_no_horizontal_overflow_at_minimum_size(qtbot, window, ctx: AppContext, demo: bool) -> None:
     ctx.update_preferences({"demo_mode": demo})
     window.resize(window.minimumSize())
-    for key in PageKey:
+    for key in window.pages:
         window.navigate(key, animate=False)
         QApplication.processEvents()
         page = window.pages[key]
@@ -173,7 +182,8 @@ def test_demo_mode_switches_to_labelled_simulation(qtbot, window, ctx: AppContex
 
 def test_diagnose_button_opens_assistant(qtbot, window) -> None:
     qtbot.mouseClick(window.pages[PageKey.OVERVIEW].diagnose_button, Qt.MouseButton.LeftButton)
-    assert window.current is PageKey.ASSISTANT
+    assert window.shell.popup.isVisible()  # the chat popup, not a dashboard page
+    assert window.current is PageKey.OVERVIEW
 
 
 def test_overview_shows_real_activity(window, ctx: AppContext) -> None:
@@ -189,8 +199,10 @@ def test_overview_shows_real_activity(window, ctx: AppContext) -> None:
 
 
 def _assistant(window):  # noqa: ANN001, ANN202
-    window.navigate(PageKey.ASSISTANT, animate=False)
-    return window.pages[PageKey.ASSISTANT]
+    popup = window.shell.popup
+    popup.set_pinned(True)  # offscreen focus changes would otherwise hide an unpinned popup
+    window.shell.open_chat()
+    return popup.assistant
 
 
 def _messages(page) -> list[MessageRow]:  # noqa: ANN001
@@ -523,14 +535,15 @@ def test_speak_replies_uses_a_voice_only_when_one_exists(qtbot, window, ctx: App
     page.reset_conversation()
     page.language_combo.setCurrentIndex(page.language_combo.findData("si"))  # no Sinhala voice installed
     page.send("Fix it")
-    assert window.toast.isVisible() and "No Sinhala voice is installed" in window.toast.text()
+    toast = window.shell.popup.toast  # the chat is open, so its own toast shows the notice
+    assert toast.isVisible() and "No Sinhala voice is installed" in toast.text()
     assert all(lang == "en" for lang, _ in fake_voice["synth"].spoken)  # never pretended to speak Sinhala
     assert page.voice.last_spoken is not None and not page.voice.last_spoken.spoken
 
 
 def test_language_selector_persists_and_localizes(qtbot, window, ctx: AppContext) -> None:
     from app.config import Language
-    from app.ui.pages.assistant_page import PLACEHOLDERS
+    from app.ui.pages.assistant_page import PLACEHOLDERS_COMPACT as PLACEHOLDERS  # the popup is compact
 
     page = _assistant(window)
     page.language_combo.setCurrentIndex(page.language_combo.findData(Language.SINHALA))

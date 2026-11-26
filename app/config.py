@@ -49,6 +49,12 @@ class AIProvider(StrEnum):
     RULES = "rules"  # offline rule engine only
 
 
+class LauncherMode(StrEnum):
+    FLOATING = "floating"  # floating icon + tray icon
+    TRAY = "tray"  # tray icon only
+    OFF = "off"  # neither: the dashboard is the only surface and closing it quits
+
+
 # Non-secret settings the user may change from the Settings page. Saved preferences
 # override environment/.env values. Secrets (the API key) are never editable here.
 USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
@@ -72,6 +78,9 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "voice_speak_replies",
         "gemini_live_enabled",
         "gemini_live_model",
+        "launcher_mode",
+        "start_with_windows",
+        "start_in_background",
     }
 )
 
@@ -134,6 +143,21 @@ class Settings(BaseModel):
     # Optional cloud speech recognition (feature flag, off by default; checked before use).
     gemini_live_enabled: bool = False
     gemini_live_model: str = ""  # "" = the first Live model the key can use
+
+    # Desktop: floating launcher + tray. ``start_with_windows`` mirrors the HKCU Run value;
+    # ``start_in_background`` skips the dashboard on start once the first run is done.
+    launcher_mode: LauncherMode = LauncherMode.FLOATING
+    start_with_windows: bool = False
+    start_in_background: bool = True
+
+    @field_validator("launcher_mode", mode="before")
+    @classmethod
+    def _known_launcher_mode(cls, value: object) -> LauncherMode:
+        # One bad saved value would make the app drop ALL saved preferences, so fall back instead.
+        try:
+            return LauncherMode(value)
+        except (ValueError, TypeError):
+            return LauncherMode.FLOATING
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
         """Return validated settings with user preferences applied.

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QPlainTextEdit, QProgressBar,
 
 from app.i18n import t
 from app.ui.components.common import button, clear_layout, icon_label, label
+from app.ui.components.flow_layout import FlowLayout
 from app.ui.components.state_view import Spinner
 from app.ui.styles.theme import PALETTE, tint
 from app.voice.models import Transcript, VoiceState
@@ -28,6 +29,7 @@ class VoiceBar(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.state = VoiceState.IDLE
+        self.compact = False  # narrow hosts (the chat popup) stack rows that would not fit side by side
         self.lang = "en"
         self.transcript: Transcript | None = None
         self.setObjectName("VoiceBar")
@@ -63,6 +65,19 @@ class VoiceBar(QFrame):
         clear_layout(self._col)
         self.hide()
 
+    def set_compact(self, compact: bool) -> None:
+        """Applies to the next state shown."""
+        self.compact = compact
+
+    @staticmethod
+    def _actions(*widgets: QWidget) -> FlowLayout:
+        """Buttons on the right; they wrap onto a second line when the bar is too narrow for them."""
+        row = FlowLayout(align=Qt.AlignmentFlag.AlignRight)
+        row.add_stretch()
+        for widget in widgets:
+            row.addWidget(widget)
+        return row
+
     def set_listening(self, lang: str) -> None:
         self.lang = lang
         self._frame(PALETTE.error)
@@ -71,10 +86,14 @@ class VoiceBar(QFrame):
         self.dot = label("●")
         self.dot.setAccessibleName("Recording")
         row.addWidget(self.dot)
-        self.status_label = label(t("voice.listening", lang), "cardTitle")
+        self.status_label = label(t("voice.listening", lang), "cardTitle", wrap=self.compact)
         row.addWidget(self.status_label)
         self.elapsed_label = label("0:00", "muted")
         row.addWidget(self.elapsed_label)
+        if self.compact:
+            row.addStretch(1)
+            self._col.addLayout(row)
+            row = QHBoxLayout()
         self.level_bar = QProgressBar()
         self.level_bar.setRange(0, 100)
         self.level_bar.setTextVisible(False)
@@ -87,9 +106,13 @@ class VoiceBar(QFrame):
         stop = button(t("voice.stop", lang), icon_name="stop")
         stop.clicked.connect(self.stop_clicked.emit)
         self.stop_button = stop
-        row.addWidget(cancel)
-        row.addWidget(stop)
-        self._col.addLayout(row)
+        if self.compact:
+            self._col.addLayout(row)
+            self._col.addLayout(self._actions(cancel, stop))
+        else:
+            row.addWidget(cancel)
+            row.addWidget(stop)
+            self._col.addLayout(row)
         self._pulse.start()
 
     def update_level(self, level: float, elapsed_s: float) -> None:
@@ -121,9 +144,10 @@ class VoiceBar(QFrame):
         lang = transcript.language
         head = QHBoxLayout()
         head.addWidget(icon_label("mic", PALETTE.accent, 14))
-        self.status_label = label(t("voice.heard", lang, language=t(f"voice.lang.{lang}", lang)), "section")
+        self.status_label = label(t("voice.heard", lang, language=t(f"voice.lang.{lang}", lang)), "section",
+                                  wrap=self.compact)
         head.addWidget(self.status_label, 1)
-        head.addWidget(label(transcript.engine, "faint"))
+        head.addWidget(label(transcript.engine, "faint", wrap=self.compact))
         self._col.addLayout(head)
         self.preview_edit = QPlainTextEdit(transcript.text)
         self.preview_edit.setAccessibleName("Recognised speech (you can correct it)")
@@ -139,17 +163,13 @@ class VoiceBar(QFrame):
             row.addWidget(label(note, "faint", wrap=True), 1)
             self._col.addLayout(row)
             self.notes.append(note)
-        actions = QHBoxLayout()
-        actions.addStretch(1)
         discard = button(t("voice.discard", lang), variant="ghost")
         discard.clicked.connect(self.discard_clicked.emit)
         retry = button(t("voice.retry", lang), variant="ghost", icon_name="refresh")
         retry.clicked.connect(self.retry_clicked.emit)
         self.send_button = button(t("voice.send", lang), icon_name="send")
         self.send_button.clicked.connect(lambda: self.send_clicked.emit(self.preview_edit.toPlainText().strip()))
-        for b in (discard, retry, self.send_button):
-            actions.addWidget(b)
-        self._col.addLayout(actions)
+        self._col.addLayout(self._actions(discard, retry, self.send_button))
         self.preview_edit.setFocus()
 
     def set_speaking(self, voice: str, lang: str) -> None:
@@ -157,12 +177,16 @@ class VoiceBar(QFrame):
         self.state = VoiceState.SPEAKING
         row = QHBoxLayout()
         row.addWidget(icon_label("speaker", PALETTE.violet, 16))
-        self.status_label = label(t("voice.speaking", lang, voice=voice), "muted")
+        self.status_label = label(t("voice.speaking", lang, voice=voice), "muted", wrap=self.compact)
         row.addWidget(self.status_label, 1)
         stop = button(t("voice.stop", lang), variant="ghost", icon_name="stop")
         stop.clicked.connect(self.stop_speaking_clicked.emit)
-        row.addWidget(stop)
-        self._col.addLayout(row)
+        if self.compact:
+            self._col.addLayout(row)
+            self._col.addLayout(self._actions(stop))
+        else:
+            row.addWidget(stop)
+            self._col.addLayout(row)
 
     def set_error(self, message: str, lang: str, *, permission: bool = False) -> None:
         self._frame(PALETTE.warning)
@@ -172,17 +196,14 @@ class VoiceBar(QFrame):
         self.status_label = label(message, wrap=True)
         row.addWidget(self.status_label, 1)
         self._col.addLayout(row)
-        actions = QHBoxLayout()
-        actions.addStretch(1)
+        buttons = []
         if permission:
             open_settings = button("Open microphone settings", variant="ghost", icon_name="settings")
             open_settings.clicked.connect(self.open_settings_clicked.emit)
-            actions.addWidget(open_settings)
+            buttons.append(open_settings)
         dismiss = button(t("voice.type_instead", lang), variant="ghost")
         dismiss.clicked.connect(self.discard_clicked.emit)
         retry = button(t("voice.retry", lang), icon_name="refresh")
         retry.clicked.connect(self.retry_clicked.emit)
         self.retry_button = retry
-        actions.addWidget(dismiss)
-        actions.addWidget(retry)
-        self._col.addLayout(actions)
+        self._col.addLayout(self._actions(*buttons, dismiss, retry))

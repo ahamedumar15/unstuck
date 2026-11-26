@@ -16,6 +16,7 @@ from app.core.orchestrator import AppContext, bootstrap
 from app.database.db import Database
 from app.monitoring.manager import MonitoringManager
 from tests.fakes import FakeActionOps, FakeBackend, FakeRecognizer, FakeRecorder, FakeSynth
+from tests.fakes_autostart import FakeRunKey
 
 
 @pytest.fixture
@@ -60,13 +61,18 @@ def fake_voice() -> dict:
 
 
 @pytest.fixture
+def fake_run_key() -> FakeRunKey:
+    return FakeRunKey()
+
+
+@pytest.fixture
 def ctx(settings: Settings, fake_backend: FakeBackend, fake_action_ops: FakeActionOps,
-        fake_voice: dict) -> Iterator[AppContext]:
+        fake_voice: dict, fake_run_key: FakeRunKey) -> Iterator[AppContext]:
     """App context whose live monitoring reads mocked system data, synchronously (no threads).
     Tests advance monitoring with ``ctx.monitoring.tick()``."""
     manager = MonitoringManager(live_backend=lambda: fake_backend, threaded=False)
     manager._real_ops = fake_action_ops  # noqa: SLF001 — tests must never act on the real laptop
-    context = bootstrap(settings, console_logging=False, monitoring=manager)
+    context = bootstrap(settings, console_logging=False, monitoring=manager, run_key=fake_run_key)
     from app.voice.service import VoiceService
 
     context._voice = VoiceService(  # noqa: SLF001

@@ -16,6 +16,8 @@ from typing import Any
 
 from app import __version__
 from app.config import USER_EDITABLE_FIELDS, Settings, load_settings
+from app.core import autostart
+from app.core.autostart import RunKey, WindowsRunKey
 from app.core.data_source import DeviceDataSource
 from app.core.errors import ConfigError
 from app.core.events import EventBus, EventNames
@@ -80,6 +82,8 @@ class AppContext:
     repos: Repositories
     log_file: Path
     monitoring: MonitoringManager = field(default_factory=MonitoringManager)
+    run_key: RunKey = field(default_factory=WindowsRunKey)
+    """Where "Start with Windows" is written (tests pass a fake: they never touch the real registry)."""
     _monitoring_started: bool = field(default=False)
     _engine: DiagnosticEngine | None = field(default=None)
     _actions: ActionExecutor | None = field(default=None)
@@ -238,6 +242,12 @@ class AppContext:
         if not changed:
             return self.settings
         serialized = {k: (v.value if hasattr(v, "value") else v) for k, v in changed.items()}
+        if "start_with_windows" in changed:
+            # First, so a refusal by Windows saves nothing and the setting never disagrees with the registry.
+            try:
+                autostart.set_enabled(new_settings.start_with_windows, self.run_key)
+            except OSError as exc:
+                raise ConfigError(f"Could not change Windows startup: {exc}") from exc
         self.repos.preferences.set_many(serialized)
         self.settings = new_settings
         self.audit.append(
@@ -275,6 +285,7 @@ def bootstrap(
     *,
     console_logging: bool = True,
     monitoring: MonitoringManager | None = None,
+    run_key: RunKey | None = None,
 ) -> AppContext:
     """Create the application context. Raises ConfigError / DatabaseError on fatal problems."""
     base = settings or load_settings()
@@ -308,6 +319,7 @@ def bootstrap(
         repos=repos,
         log_file=log_file,
         monitoring=monitoring or MonitoringManager(),
+        run_key=run_key or WindowsRunKey(),
     )
     ctx.audit.append("app.started", f"Unstuck {__version__} started", details={"demo_mode": effective.demo_mode})
     ctx.events.publish(EventNames.APP_STARTED)

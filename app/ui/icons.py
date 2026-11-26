@@ -12,6 +12,7 @@ from app.ui.styles.theme import PALETTE
 ICONS: dict[str, str] = {
     "overview": "ph.house",
     "assistant": "ph.chat-circle-dots",
+    "assistant_bubble": "ph.chat-circle",
     "health": "ph.heartbeat",
     "history": "ph.clock-counter-clockwise",
     "tickets": "ph.ticket",
@@ -57,6 +58,13 @@ ICONS: dict[str, str] = {
     "magnifier": "ph.magnifying-glass",
     "lightning": "ph.lightning",
     "hourglass": "ph.hourglass",
+    "pin": "ph.push-pin",
+    "pin_fill": "ph.push-pin-fill",
+    "close": "ph.x",
+    "more": "ph.dots-three-vertical",
+    "open_dashboard": "ph.arrow-square-out",
+    "new_chat": "ph.note-pencil",
+    "check": "ph.check",
 }
 
 

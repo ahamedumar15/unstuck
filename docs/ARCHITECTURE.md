@@ -7,7 +7,7 @@
 | `app/config.py` | Typed settings from env / `.env`; secrets as `SecretStr` | 0 |
 | `app/core` | Bootstrap (`orchestrator`), event bus, shared models, logging, errors, health checks | 0 |
 | `app/database` | SQLite, versioned migrations, repositories | 0 |
-| `app/ui` | PySide6 window, six pages, reusable components, theme, icons | 1 |
+| `app/ui` | PySide6 shell (dashboard, chat popup, floating launcher, tray), six pages, reusable components, theme, icons | 1 |
 | `app/demo` | Labelled sample history, the scripted demo assistant, and the scenario simulator | 1–2 |
 | `app/monitoring` | Backends, collectors, store, background service, evidence snapshots ([MONITORING.md](MONITORING.md)) | 2 |
 | `app/diagnosis` | Intent, rules, documented confidence, engine ([DIAGNOSIS.md](DIAGNOSIS.md)) | 3 |
@@ -44,6 +44,17 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
 
 ## UI structure (Phase 1)
 
+- `ui/shell.py`: `AppShell` owns the dashboard, the chat popup (`ui/chat_popup.py`, holds the single
+  compact `AssistantPage`), the floating launcher (`ui/launcher.py`) and the tray icon, and ends the app
+  (`quit()` → `ctx.shutdown()`). While a launcher or tray exists, closing the dashboard only hides it
+  (`MainWindow.hide_on_close`); with `launcher_mode = off` closing it quits. The launcher's health dot
+  polls `assess_snapshot()` (nothing publishes device health as an event). Launcher position, popup size and
+  pin state are UI state stored beside the preferences (`ui_*` keys): no audit row, no `SETTINGS_CHANGED`.
+  `ui/single_instance.py` hands a second launch to the running copy over a local socket.
+  `MainWindow` has no Assistant page: `navigate(PageKey.ASSISTANT)`, `ask_assistant()` and the sidebar
+  "Ask Unstuck" button emit `assistant_requested`, which the shell routes to the popup.
+- `core/autostart.py`: "Start with Windows" (one `HKCU\...\Run` value, written through an injectable `RunKey`
+  so tests never touch the registry; `update_preferences` writes it before saving).
 - `ui/main_window.py`: sidebar + `QStackedWidget`, fade transitions, `Ctrl+1…6`
   shortcuts, toast notifications. The sidebar collapses to icons below 1100 px.
 - `ui/services.py`: `UiServices` (navigate, notify, set demo mode) is handed to every page.

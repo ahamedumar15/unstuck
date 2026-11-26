@@ -55,6 +55,7 @@ Or run everything in one step: `powershell -ExecutionPolicy Bypass -File scripts
 
 ```powershell
 .\.venv\Scripts\python.exe run.py            # desktop app
+.\.venv\Scripts\python.exe run.py --background  # only the floating icon and tray, no dashboard
 .\.venv\Scripts\python.exe run.py --check    # headless health check (exit 0 = healthy)
 .\.venv\Scripts\python.exe -m pytest         # tests
 ```
@@ -97,8 +98,9 @@ key can only be set in the environment or `.env`.
 
 ## Using the app
 
-- **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+7`. Below 1100 px the sidebar collapses to icons.
-- **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
+- **Floating icon and tray.** Unstuck keeps a small round "AI" icon on your desktop (drag it to any screen edge; it remembers where) and a tray icon. Click either to open the chat popup from any app. Right-click for Open chat, Open dashboard, Settings and **Quit Unstuck**. Closing the dashboard only hides it; the app keeps running until you quit from that menu. The health dot on the icon turns amber or red when the laptop needs attention. **Settings → Desktop** sets floating icon + tray, tray only, or off (then closing the dashboard quits), and optionally starts Unstuck with Windows. Run with `--background` to start with only the icon and tray. A second launch just opens the running copy's chat.
+- **Navigate** the dashboard with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons. **Ask Unstuck** (top of the sidebar) opens the chat.
+- **Diagnose my laptop** (Overview) opens the chat popup. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
 - **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop, check the text, then Send. "Fix it"
   shows the suggested fix again; only the APPROVE FIX button runs it. Turn on **Speak replies** in the

@@ -38,8 +38,8 @@ from app.ui.voice_controller import VoiceController
 from app.voice.conversation import is_fix_request, smalltalk_reply, spoken_reply
 from app.voice.models import Transcript
 from app.ui.workers import run_in_background
-from app.ui.components.common import button, clear_layout, icon_label, label, logo_label
-from app.ui.components.page import Page
+from app.ui.components.common import button, clear_layout, icon_label, label, logo_label, repolish
+from app.ui.components.page import PAGE_MARGIN_X, PAGE_MARGIN_Y, Page
 from app.ui.components.responsive_grid import ResponsiveGrid
 from app.ui.icons import icon
 from app.ui.services import PageKey, UiServices
@@ -57,6 +57,13 @@ PLACEHOLDERS: dict[Language, str] = {
     Language.TAMIL: "உங்கள் லேப்டாப்பில் உள்ள பிரச்சனையை விவரிக்கவும்…",
 }
 
+# The same prompts without "your laptop", for the narrow popup where the full line does not fit.
+PLACEHOLDERS_COMPACT: dict[Language, str] = {
+    Language.ENGLISH: "Describe the problem…",
+    Language.SINHALA: "ගැටලුව විස්තර කරන්න…",
+    Language.TAMIL: "பிரச்சனையை விவரிக்கவும்…",
+}
+
 SUGGESTIONS = [
     "My laptop is really slow today",
     "I'm running out of disk space",
@@ -71,6 +78,9 @@ PROVIDER_NAMES = {"gemini": "Gemini", "ollama": "Gemma (local)"}
 
 MAX_MESSAGE_CHARS = 2000
 CONTENT_MAX_WIDTH = 820
+QWIDGETSIZE_MAX = 16777215
+PRIVACY_HINT = "Unstuck only reads performance data — never keystrokes, screenshots, browsing history or files."
+PRIVACY_HINT_COMPACT = "Reads performance data only: no keystrokes, screenshots, history or files."
 
 
 class Composer(QPlainTextEdit):
@@ -103,6 +113,7 @@ class AssistantPage(Page):
     def __init__(self, services: UiServices) -> None:
         super().__init__("AI Assistant", "", scrollable=False)
         self.services = services
+        self.compact = False  # see set_compact(): the chat popup's narrow layout
         self.busy = False
         self.action_flows: dict[int, list[ActionFlow]] = {}
         self.diagnosis_cards: list[DiagnosisCard] = []
@@ -136,7 +147,7 @@ class AssistantPage(Page):
         self.conversation_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         host = QWidget()
         host.setObjectName("PageBody")
-        outer = QHBoxLayout(host)
+        outer = self._conversation_row = QHBoxLayout(host)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addStretch(1)
         self.column_widget = QWidget()
@@ -154,7 +165,7 @@ class AssistantPage(Page):
         self.body.addWidget(self.conversation_scroll, 1)
 
         # voice bar (listening / transcribing / preview / speaking / error), hidden when idle
-        voice_row = QHBoxLayout()
+        voice_row = self._voice_row = QHBoxLayout()
         voice_row.addStretch(1)
         self.voice_bar = VoiceBar()
         self.voice_bar.setMaximumWidth(CONTENT_MAX_WIDTH)
@@ -163,7 +174,7 @@ class AssistantPage(Page):
         self.body.addLayout(voice_row)
 
         # composer
-        composer_row = QHBoxLayout()
+        composer_row = self._composer_row = QHBoxLayout()
         composer_row.addStretch(1)
         self.composer_frame = QFrame()
         self.composer_frame.setObjectName("Composer")
@@ -195,11 +206,7 @@ class AssistantPage(Page):
         composer_row.addWidget(self.composer_frame, 100)
         composer_row.addStretch(1)
         self.body.addLayout(composer_row)
-        self.privacy_hint = label(
-            "Unstuck only reads performance data — never keystrokes, screenshots, browsing history or files.",
-            "faint",
-            wrap=True,
-        )
+        self.privacy_hint = label(PRIVACY_HINT, "faint", wrap=True)
         self.privacy_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body.addWidget(self.privacy_hint)
 
@@ -210,6 +217,40 @@ class AssistantPage(Page):
         self.thinking: ThinkingIndicator | None = None
         self.welcome: QWidget | None = None
         self.reset_conversation()
+
+    # ------------------------------------------------------------------ compact (chat popup)
+    def set_compact(self, compact: bool) -> None:
+        """Narrow layout for the chat popup (fits 360px wide): no page header, the conversation uses the
+        full width and every card and bar uses its compact form. Header widgets stay alive for
+        ``set_language`` / ``set_speak_replies`` / ``reset_conversation``. Applies to content created
+        from now on; call it right after creating the page."""
+        self.compact = compact
+        self.title_label.parentWidget().setVisible(not compact)  # title, subtitle and the header actions
+        self.body.setContentsMargins(*((12, 0, 12, 10) if compact else (PAGE_MARGIN_X, 4, PAGE_MARGIN_X,
+                                                                         PAGE_MARGIN_Y)))
+        self.body.setSpacing(8 if compact else 16)
+        cap, side = (QWIDGETSIZE_MAX, 0) if compact else (CONTENT_MAX_WIDTH, 1)
+        for widget in (self.column_widget, self.voice_bar, self.composer_frame):
+            widget.setMaximumWidth(cap)
+        for row in (self._conversation_row, self._voice_row, self._composer_row):
+            row.setStretch(0, side)  # the side spacers
+            row.setStretch(2, side)
+        self.column.setSpacing(10 if compact else 14)
+        self.voice_bar.set_compact(compact)
+        self.privacy_hint.setText(PRIVACY_HINT_COMPACT if compact else PRIVACY_HINT)
+        self.privacy_hint.setProperty("role", "muted" if compact else "faint")  # faint grey is 3.9:1 on the page
+        repolish(self.privacy_hint)
+        self._set_placeholder()
+        if self.column.count() == 2:  # nothing said yet: rebuild the welcome for the new width
+            self.reset_conversation()
+
+    def set_language(self, language: Language) -> None:
+        index = self.language_combo.findData(language)
+        if index >= 0:
+            self.language_combo.setCurrentIndex(index)  # saves the preference like the combo does
+
+    def set_speak_replies(self, enabled: bool) -> None:
+        self.speak_toggle.setChecked(enabled)
 
     # ------------------------------------------------------------------ state
     @property
@@ -224,7 +265,7 @@ class AssistantPage(Page):
             self.language_combo.blockSignals(True)
             self.language_combo.setCurrentIndex(index)
             self.language_combo.blockSignals(False)
-        self.input.setPlaceholderText(PLACEHOLDERS[self.language])
+        self._set_placeholder()
         self.speak_toggle.blockSignals(True)
         self.speak_toggle.setChecked(settings.voice_speak_replies)
         self.speak_toggle.blockSignals(False)
@@ -239,8 +280,12 @@ class AssistantPage(Page):
     def focus_input(self) -> None:
         self.input.setFocus()
 
+    def _set_placeholder(self) -> None:
+        texts = PLACEHOLDERS_COMPACT if self.compact else PLACEHOLDERS
+        self.input.setPlaceholderText(texts[self.language])
+
     def _language_changed(self) -> None:
-        self.input.setPlaceholderText(PLACEHOLDERS[self.language])
+        self._set_placeholder()
         try:
             self.services.ctx.update_preferences({"language": self.language})
         except ConfigError as exc:
@@ -288,12 +333,12 @@ class AssistantPage(Page):
     def _build_welcome(self) -> QWidget:
         w = QWidget()
         col = QVBoxLayout(w)
-        col.setContentsMargins(0, 40, 0, 0)
+        col.setContentsMargins(0, 12 if self.compact else 40, 0, 0)
         col.setSpacing(10)
-        mark = logo_label(52)
+        mark = logo_label(44 if self.compact else 52)
         self.welcome_logo = mark
         col.addWidget(mark, alignment=Qt.AlignmentFlag.AlignHCenter)
-        title = label("What's slowing you down?", "title")
+        title = label("What's slowing you down?", "title", wrap=self.compact)
         title.setStyleSheet("font-size: 15pt;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         col.addWidget(title)
@@ -304,7 +349,10 @@ class AssistantPage(Page):
         )
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setMaximumWidth(520)
-        col.addWidget(sub, alignment=Qt.AlignmentFlag.AlignHCenter)
+        if self.compact:
+            col.addWidget(sub)  # full width: a centred item would shrink to a narrow column and clip the text
+        else:
+            col.addWidget(sub, alignment=Qt.AlignmentFlag.AlignHCenter)
         chips = ResponsiveGrid(min_column_width=210, max_columns=3, spacing=8)
         self.suggestion_buttons: list[QPushButton] = []
         for text in SUGGESTIONS:
@@ -314,7 +362,10 @@ class AssistantPage(Page):
             self.suggestion_buttons.append(chip)
         chips.setMaximumWidth(720)
         col.addSpacing(6)
-        col.addWidget(chips, alignment=Qt.AlignmentFlag.AlignHCenter)
+        if self.compact:
+            col.addWidget(chips)
+        else:
+            col.addWidget(chips, alignment=Qt.AlignmentFlag.AlignHCenter)
         return w
 
     def send_current(self) -> None:
@@ -336,7 +387,8 @@ class AssistantPage(Page):
         caption = t("voice.caption", "en", text=transcript.english_caption) if (
             transcript is not None and transcript.english_caption and lang != "en") else None
         # The user's own words (in their language) are what the conversation keeps.
-        self._append(MessageRow(Sender.USER, text, caption=caption, spoken=transcript is not None))
+        self._append(MessageRow(Sender.USER, text, caption=caption, spoken=transcript is not None,
+                                compact=self.compact))
         self.services.ctx.audit.append(
             "assistant.message", "Problem described", actor=AuditActor.USER,
             details={"chars": len(text), "language": lang, "voice": transcript is not None},
@@ -350,7 +402,7 @@ class AssistantPage(Page):
         self._reply("voice.ack", lang)
         self.busy = True
         self._update_send_state()
-        self.thinking = ThinkingIndicator("Measuring your laptop")
+        self.thinking = ThinkingIndicator("Measuring your laptop", compact=self.compact)
         self._append(self.thinking)
         lang = self.language.value
         engine = self.services.ctx.engine
@@ -364,7 +416,7 @@ class AssistantPage(Page):
         read aloud if enabled."""
         text = t(key, lang)
         caption = t("voice.caption", "en", text=t(key, "en")) if lang != "en" else None
-        row = MessageRow(Sender.ASSISTANT, text, caption=caption)
+        row = MessageRow(Sender.ASSISTANT, text, caption=caption, compact=self.compact)
         self._append(row)
         self.voice.speak(text, lang)
         return row
@@ -405,13 +457,13 @@ class AssistantPage(Page):
 
     def _diagnosis_failed(self, exc: Exception) -> None:
         self._clear_thinking()
-        self._append(MessageRow(Sender.ASSISTANT, DIAGNOSIS_FAILED_REPLY))
+        self._append(MessageRow(Sender.ASSISTANT, DIAGNOSIS_FAILED_REPLY, compact=self.compact))
 
     def _diagnosed(self, problem: str, diagnosis: Diagnosis) -> None:
         self._clear_thinking()
         ctx = self.services.ctx
         session_id = ctx.record_diagnosis(problem, diagnosis)
-        reply = MessageRow(Sender.ASSISTANT, "", is_demo=diagnosis.is_simulated)
+        reply = MessageRow(Sender.ASSISTANT, "", is_demo=diagnosis.is_simulated, compact=self.compact)
         card = DiagnosisCard(diagnosis)
         reply.body.addWidget(card)
         self.diagnosis_cards.append(card)
@@ -474,6 +526,7 @@ class AssistantPage(Page):
             why=diagnosis.likely_contributing_factor, session_id=session_id, lang=diagnosis.language,
             simulated=diagnosis.is_simulated, category=diagnosis.issue_category.value, tracker=self.tracker,
             on_verified=lambda verification, report, s=slot: self._verified(s, verification),
+            compact=self.compact,
         )
         self.action_flows.setdefault(id(slot), []).append(flow)
 

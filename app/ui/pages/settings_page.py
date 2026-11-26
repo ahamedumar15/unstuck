@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import __version__
-from app.config import PROJECT_ROOT, AIProvider, Language
+from app.config import PROJECT_ROOT, AIProvider, Language, LauncherMode
 from app.core.errors import ConfigError
 from app.core.health import check_ollama
 from app.core.models import HealthCheckResult, HealthState
@@ -44,6 +44,12 @@ PROVIDER_OPTIONS: list[tuple[AIProvider, str]] = [
     (AIProvider.GEMINI, "Google Gemini (cloud, free tier)"),
     (AIProvider.OLLAMA, "Ollama / Gemma (local)"),
     (AIProvider.RULES, "Offline rules only"),
+]
+
+LAUNCHER_OPTIONS: list[tuple[LauncherMode, str]] = [
+    (LauncherMode.FLOATING, "Floating icon + tray"),
+    (LauncherMode.TRAY, "Tray icon only"),
+    (LauncherMode.OFF, "Off (closing the dashboard quits Unstuck)"),
 ]
 
 NEVER_COLLECTED = ["Keystrokes", "Screenshots", "Browsing history", "Window titles", "Personal files"]
@@ -108,6 +114,7 @@ class SettingsPage(Page):
         grid.add(self._build_network_card())
         grid.add(self._build_verification_card())
         grid.add(self._build_voice_card())
+        grid.add(self._build_desktop_card())
         grid.add(self._build_demo_card())
         self.body.addWidget(grid)
 
@@ -130,10 +137,12 @@ class SettingsPage(Page):
             self.baseline_minutes_spin.valueChanged,
             self.baseline_interactions_spin.valueChanged,
             self.voice_model_combo.currentIndexChanged,
+            self.launcher_combo.currentIndexChanged,
         ):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
-                       self.network_toggle, self.speak_replies_toggle, self.live_toggle):
+                       self.network_toggle, self.speak_replies_toggle, self.live_toggle,
+                       self.startup_toggle, self.background_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -418,6 +427,28 @@ class SettingsPage(Page):
         self.live_status_label.setText(f"Available: {status.model}" if status.available
                                        else f"Not available: {status.reason}")
 
+    def _build_desktop_card(self) -> Card:
+        card = Card("Desktop", icon_name="laptop")
+        self.launcher_combo = _combo(LAUNCHER_OPTIONS, width=250)
+        self.launcher_combo.setAccessibleName("Floating icon and tray")
+        card.body.addWidget(setting_row(
+            "Floating icon and tray",
+            "How Unstuck stays within reach. With Off, closing the dashboard quits Unstuck.",
+            self.launcher_combo))
+        self.startup_toggle = ToggleSwitch()
+        self.startup_toggle.setAccessibleName("Start Unstuck when I sign in to Windows")
+        card.body.addWidget(setting_row(
+            "Start Unstuck when I sign in to Windows",
+            "Adds one startup entry for your account only. No administrator rights; switching this off "
+            "removes it.", self.startup_toggle))
+        self.background_toggle = ToggleSwitch()
+        self.background_toggle.setAccessibleName("Start without opening the dashboard")
+        card.body.addWidget(setting_row(
+            "Start without opening the dashboard (after the first run)",
+            "Unstuck starts quietly with the floating icon or tray icon.", self.background_toggle))
+        card.body.addStretch(1)
+        return card
+
     def _build_demo_card(self) -> Card:
         card = Card("Demo mode", icon_name="flask")
         self.demo_toggle = ToggleSwitch()
@@ -470,6 +501,9 @@ class SettingsPage(Page):
             "voice_stt_model": self.voice_model_combo.currentData(),
             "voice_speak_replies": self.speak_replies_toggle.isChecked(),
             "gemini_live_enabled": self.live_toggle.isChecked(),
+            "launcher_mode": LauncherMode(self.launcher_combo.currentData()),
+            "start_with_windows": self.startup_toggle.isChecked(),
+            "start_in_background": self.background_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -482,7 +516,8 @@ class SettingsPage(Page):
                    self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
-                   self.voice_model_combo, self.speak_replies_toggle, self.live_toggle)
+                   self.voice_model_combo, self.speak_replies_toggle, self.live_toggle,
+                   self.launcher_combo, self.startup_toggle, self.background_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -503,6 +538,9 @@ class SettingsPage(Page):
         self.voice_model_combo.setCurrentIndex(self.voice_model_combo.findData(s.voice_stt_model))
         self.speak_replies_toggle.setChecked(s.voice_speak_replies)
         self.live_toggle.setChecked(s.gemini_live_enabled)
+        self.launcher_combo.setCurrentIndex(self.launcher_combo.findData(s.launcher_mode))
+        self.startup_toggle.setChecked(s.start_with_windows)
+        self.background_toggle.setChecked(s.start_in_background)
         for w in widgets:
             w.blockSignals(False)
 
