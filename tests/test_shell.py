@@ -200,7 +200,7 @@ def test_changing_the_launcher_mode_applies_immediately(ctx: AppContext, make_sh
 
 def test_menu_has_the_documented_entries_and_they_work(shell: AppShell, quits) -> None:
     actions = {a.text(): a for a in shell.menu.actions() if a.text()}
-    assert list(actions) == ["Open chat", "Open dashboard", "Show floating icon", "Settings", "Quit Unstuck"]
+    assert list(actions) == ["Open chat", "Open dashboard", "Hide floating icon", "Settings", "Quit Unstuck"]
     actions["Open chat"].trigger()
     assert shell.popup.isVisible()
     shell.dashboard.hide_on_close = True
@@ -211,22 +211,34 @@ def test_menu_has_the_documented_entries_and_they_work(shell: AppShell, quits) -
     assert quits == [1]
 
 
-def test_show_floating_icon_toggle_switches_between_floating_and_tray(ctx: AppContext, make_shell) -> None:
+def _floating_action(shell: AppShell):  # noqa: ANN202
+    return next(a for a in shell.menu.actions() if a.text().endswith("floating icon"))
+
+
+def test_floating_icon_menu_item_says_what_the_click_does(ctx: AppContext, make_shell) -> None:
     s = make_shell(tray_available=True)
     s.start(background=True)
-    toggle = next(a for a in s.menu.actions() if a.text() == "Show floating icon")
-    assert toggle.isEnabled() and toggle.isChecked()
-    toggle.trigger()  # untick
+    toggle = _floating_action(s)
+    assert toggle.text() == "Hide floating icon" and not toggle.isCheckable() and toggle.isEnabled()
+    toggle.trigger()
     assert ctx.settings.launcher_mode is LauncherMode.TRAY and not s.launcher.isVisible()
+    assert toggle.text() == "Show floating icon"  # the same item now offers the opposite
     toggle.trigger()
     assert ctx.settings.launcher_mode is LauncherMode.FLOATING and s.launcher.isVisible()
+    assert toggle.text() == "Hide floating icon"
+
+
+def test_the_label_follows_a_change_made_in_settings(ctx: AppContext, make_shell) -> None:
+    s = make_shell(tray_available=True)
+    s.start(background=True)
+    ctx.update_preferences({"launcher_mode": "tray"})
+    assert _floating_action(s).text() == "Show floating icon"
 
 
 def test_without_a_tray_the_floating_icon_cannot_be_hidden(make_shell) -> None:
     s = make_shell(tray_available=False)
     s.start(background=True)
-    toggle = next(a for a in s.menu.actions() if a.text() == "Show floating icon")
-    assert not toggle.isEnabled()  # it is the only way back in
+    assert not _floating_action(s).isEnabled()  # it is the only way back in
 
 
 def test_badge_follows_device_health(ctx: AppContext, make_shell, fake_backend) -> None:

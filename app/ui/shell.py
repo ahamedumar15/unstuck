@@ -199,16 +199,26 @@ class AppShell(QObject):
         menu = self.menu
         menu.addAction("Open chat", self.open_chat)
         menu.addAction("Open dashboard", self.show_dashboard)
-        self._floating_action = QAction("Show floating icon", menu)
-        self._floating_action.setCheckable(True)
-        self._floating_action.toggled.connect(self._floating_toggled)
+        # One plain action whose label says what the click does ("Hide ..." while shown, "Show ..." while
+        # hidden), not a checkbox whose label never changes.
+        self._floating_action = QAction(menu)
+        self._floating_action.triggered.connect(lambda _checked=False: self._toggle_floating())
         menu.addAction(self._floating_action)
+        self._sync_floating_action()
         menu.addAction("Settings", lambda: self.show_dashboard(PageKey.SETTINGS))
         menu.addSeparator()
         menu.addAction("Quit Unstuck", self.quit)
 
-    def _floating_toggled(self, checked: bool) -> None:
-        mode = LauncherMode.FLOATING if checked else LauncherMode.TRAY
+    def _launcher_wanted(self) -> bool:
+        mode = self.ctx.settings.launcher_mode
+        return mode is LauncherMode.FLOATING or (mode is LauncherMode.TRAY and not self._tray_available)
+
+    def _sync_floating_action(self) -> None:
+        self._floating_action.setText("Hide floating icon" if self._launcher_wanted() else "Show floating icon")
+        self._floating_action.setEnabled(self._tray_available)  # never hide the last way back in
+
+    def _toggle_floating(self) -> None:
+        mode = LauncherMode.TRAY if self._launcher_wanted() else LauncherMode.FLOATING
         try:
             self.ctx.update_preferences({"launcher_mode": mode.value})
         except ConfigError as exc:
@@ -217,15 +227,12 @@ class AppShell(QObject):
     def _apply_mode(self) -> None:
         """Show or hide the launcher and tray for the current ``launcher_mode``."""
         mode = self.ctx.settings.launcher_mode
-        launcher_on = mode is LauncherMode.FLOATING or (mode is LauncherMode.TRAY and not self._tray_available)
+        launcher_on = self._launcher_wanted()
         self.tray.setVisible(self._tray_available and mode is not LauncherMode.OFF)
         self.launcher.setVisible(launcher_on)
         # Without a launcher or tray nothing could bring a hidden dashboard back, so closing it quits.
         self.dashboard.hide_on_close = mode is not LauncherMode.OFF
-        self._floating_action.blockSignals(True)
-        self._floating_action.setChecked(launcher_on)
-        self._floating_action.blockSignals(False)
-        self._floating_action.setEnabled(self._tray_available)  # never hide the last way back in
+        self._sync_floating_action()
         if launcher_on:
             self._update_badge()
             self.badge_timer.start()
