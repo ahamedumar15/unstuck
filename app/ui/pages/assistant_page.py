@@ -21,6 +21,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from typing import TYPE_CHECKING
+
+from app.actions.models import ActionPreview
 from app.config import Language
 from app.core.errors import ConfigError
 from app.core.models import AuditActor
@@ -29,7 +32,7 @@ from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory
 from app.i18n import t
 from app.metrics.productivity import ProductivityTracker
 from app.ui.action_flow import ActionFlow
-from app.ui.components.action_card import ActionCard
+from app.ui.components.action_card import ActionCard, CardState
 from app.ui.components.chat import MessageRow, Sender, ThinkingIndicator
 from app.ui.components.diagnosis_card import DiagnosisCard
 from app.ui.components.ticket_offer import TicketOffer
@@ -44,6 +47,9 @@ from app.ui.components.responsive_grid import ResponsiveGrid
 from app.ui.icons import icon
 from app.ui.services import PageKey, UiServices
 from app.ui.styles.theme import PALETTE, tint
+
+if TYPE_CHECKING:
+    from app.ui.prepared_alert import PreparedAlert
 
 LANGUAGE_OPTIONS: list[tuple[Language, str]] = [
     (Language.ENGLISH, "English"),
@@ -459,10 +465,39 @@ class AssistantPage(Page):
         self._clear_thinking()
         self._append(MessageRow(Sender.ASSISTANT, DIAGNOSIS_FAILED_REPLY, compact=self.compact))
 
-    def _diagnosed(self, problem: str, diagnosis: Diagnosis) -> None:
+    def has_work_in_flight(self) -> bool:
+        """A diagnosis, an approved fix or its verification is still running (so don't replace this chat)."""
+        if self.busy:
+            return True
+        return any(
+            flow.card.state is CardState.RUNNING or (flow.verification_panel is not None and flow.verification is None)
+            for flows in self.action_flows.values() for flow in flows)
+
+    def present_prepared(self, prepared: PreparedAlert, *, fresh: bool = True) -> None:
+        """Show a diagnosis Unstuck prepared in the background: its own message, then the diagnosis and the fix
+        card (dry run already done, so nothing is left to wait for). ``fresh`` starts a new conversation first,
+        unless something is still running in this one."""
+        if fresh and not self.has_work_in_flight():
+            self.reset_conversation()
+        if self.welcome is not None:
+            self.welcome.hide()
+        self._append(MessageRow(Sender.ASSISTANT, prepared.intro, is_demo=prepared.diagnosis.is_simulated,
+                                compact=self.compact))
+        preview = prepared.preview
+        if preview is not None:  # an approval lasts 120 s from the dry run: only reuse one with time to spare
+            from app.actions.approvals import APPROVAL_TTL_S
+            from app.core.models import utc_now
+
+            if (utc_now() - preview.created_at).total_seconds() > APPROVAL_TTL_S * 0.75:
+                preview = None
+        self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id, preview=preview)
+
+    def _diagnosed(self, problem: str, diagnosis: Diagnosis, *, session_id: str | None = None,
+                   preview: ActionPreview | None = None) -> None:
         self._clear_thinking()
         ctx = self.services.ctx
-        session_id = ctx.record_diagnosis(problem, diagnosis)
+        if session_id is None:  # a prepared diagnosis was recorded when it was made
+            session_id = ctx.record_diagnosis(problem, diagnosis)
         reply = MessageRow(Sender.ASSISTANT, "", is_demo=diagnosis.is_simulated, compact=self.compact)
         card = DiagnosisCard(diagnosis)
         reply.body.addWidget(card)
@@ -471,7 +506,7 @@ class AssistantPage(Page):
         reply.body.addLayout(fix_slot)
         self.turns[id(fix_slot)] = {"problem": problem, "diagnosis": diagnosis, "session_id": session_id,
                                     "started_at": self.tracker.started_at}
-        self._show_fix(fix_slot, diagnosis, session_id)
+        self._show_fix(fix_slot, diagnosis, session_id, preview)
         self._append(reply)
         self.voice.speak(spoken_reply(diagnosis), diagnosis.language)
 
@@ -509,7 +544,8 @@ class AssistantPage(Page):
             self.action_flows[id(fix_slot)] = []
             self._show_fix(fix_slot, refined, session_id)
 
-    def _show_fix(self, slot: QVBoxLayout, diagnosis: Diagnosis, session_id: str | None) -> None:
+    def _show_fix(self, slot: QVBoxLayout, diagnosis: Diagnosis, session_id: str | None,
+                  preview: ActionPreview | None = None) -> None:
         """Show a dry-run card for the recommended registry action (never anything else)."""
         action_id = diagnosis.recommended_action_id
         category = diagnosis.issue_category.value
@@ -526,7 +562,7 @@ class AssistantPage(Page):
             why=diagnosis.likely_contributing_factor, session_id=session_id, lang=diagnosis.language,
             simulated=diagnosis.is_simulated, category=diagnosis.issue_category.value, tracker=self.tracker,
             on_verified=lambda verification, report, s=slot: self._verified(s, verification),
-            compact=self.compact,
+            compact=self.compact, preview=preview,
         )
         self.action_flows.setdefault(id(slot), []).append(flow)
 

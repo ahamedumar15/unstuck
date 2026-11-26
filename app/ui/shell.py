@@ -20,12 +20,14 @@ from app.config import LauncherMode
 from app.core.assessment import assess_snapshot
 from app.core.errors import ConfigError
 from app.core.events import Event, EventNames
-from app.core.models import HealthState
+from app.core.models import HealthState, SystemSnapshot
 from app.core.orchestrator import AppContext
+from app.core.red_alert import RedKind, RedMonitor, RedProblem, RedState
 from app.ui.chat_popup import ChatPopup
 from app.ui.icons import app_icon
-from app.ui.launcher import DEFAULT_TIP, FloatingLauncher
+from app.ui.launcher import DEFAULT_TIP, AlertGlow, FloatingLauncher
 from app.ui.main_window import MainWindow
+from app.ui.prepared_alert import PreparedAlert, prepare
 from app.ui.services import PageKey, UiServices
 
 logger = logging.getLogger(__name__)
@@ -37,8 +39,12 @@ LAUNCHER_POSITIONS_KEY = "ui_launcher_positions"
 POPUP_SIZE_KEY = "ui_popup_size"
 POPUP_PINNED_KEY = "ui_popup_pinned"
 
-BADGE_POLL_MS = 3000
+HEALTH_POLL_MS = 3000  # the health dot and the red-alert rule are polled (nothing publishes health)
 REOPEN_GUARD_S = 0.3  # a click that just hid the popup (by blur) must not immediately reopen it
+# The diagnosis rules judge the last 30 s, so right after the 3 s trigger they may not see the problem yet. The
+# fix card is then retried every few polls while it lasts, and given up after about 45 s.
+RETRY_POLLS = 3
+MAX_ATTEMPTS = 5
 
 
 def should_show_dashboard(*, background: bool, first_run: bool, start_in_background: bool,
@@ -64,10 +70,13 @@ def _size_from(value: object) -> tuple[int, int]:
 
 class AppShell(QObject):
     def __init__(self, ctx: AppContext, *, quit_app: Callable[[], None] = QApplication.quit,
-                 tray_available: bool | None = None, parent: QObject | None = None) -> None:
+                 tray_available: bool | None = None, red: RedMonitor | None = None,
+                 snapshots: Callable[[], SystemSnapshot | None] | None = None,
+                 parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.ctx = ctx
         self._quit_app = quit_app  # injectable so tests never stop the real event loop
+        self._snapshots = snapshots or (lambda: ctx.data_source.snapshot())
         self._tray_available = QSystemTrayIcon.isSystemTrayAvailable() if tray_available is None else tray_available
         self._quitting = False
         self._started = False
@@ -103,9 +112,20 @@ class AppShell(QObject):
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._tray_activated)
 
-        self.badge_timer = QTimer(self)
-        self.badge_timer.setInterval(BADGE_POLL_MS)
-        self.badge_timer.timeout.connect(self._update_badge)
+        # Red alert: once CPU, memory or a drive has stayed over its red limit for 3 s (see app/core/red_alert.py)
+        # the icon glows and a diagnosis with its fix card is prepared in the background, to be shown the moment
+        # the chat is opened.
+        self.red = red or RedMonitor()
+        self._prepared: dict[RedKind, PreparedAlert] = {}  # ready, not yet shown in the chat
+        self._preparing: set[RedKind] = set()
+        self._attempts: dict[RedKind, int] = {}  # tries to prepare a card in this episode
+        self._retry_at: dict[RedKind, int] = {}  # the poll at which to try again
+        self._polls = 0
+        self._acknowledged = False  # the chat has been opened since the glow began (pulse -> steady)
+
+        self.health_timer = QTimer(self)
+        self.health_timer.setInterval(HEALTH_POLL_MS)
+        self.health_timer.timeout.connect(self._update_health)
         self._unsubscribe = ctx.events.subscribe(EventNames.SETTINGS_CHANGED, self._settings_changed)
 
     # ------------------------------------------------------------------ start / quit
@@ -128,7 +148,7 @@ class AppShell(QObject):
             return
         self._quitting = True
         self._unsubscribe()
-        self.badge_timer.stop()
+        self.health_timer.stop()
         self.dashboard.hide_on_close = False
         self.dashboard.dispose()
         self.popup.hide()
@@ -147,12 +167,17 @@ class AppShell(QObject):
         dashboard.activateWindow()
 
     def open_chat(self) -> None:
+        was_visible = self.popup.isVisible()
         self.popup.show_near(self._anchor())
+        self._present_prepared(fresh=not was_visible)
 
     def ask_chat(self, text: str = "") -> None:
         """Open the chat popup and send ``text`` as the user's message (empty: just open it)."""
-        if not self.popup.isVisible():
+        was_visible = self.popup.isVisible()
+        if not was_visible:
             self.popup.show_near(self._anchor())
+        if not text:  # a specific question isn't interrupted by a prepared card; just opening the chat shows it
+            self._present_prepared(fresh=not was_visible)
         self.popup.ask(text)
 
     def toggle_chat(self) -> None:
@@ -172,7 +197,10 @@ class AppShell(QObject):
         return QRect(avail.right() - 55, avail.bottom() - 55, 56, 56)
 
     def _popup_visibility(self, visible: bool) -> None:
-        if not visible:
+        if visible:
+            self._acknowledged = True  # they have seen it: the glow stops pulsing
+            self._sync_glow()
+        else:
             self._popup_hidden_at = time.monotonic()
 
     def _open_dashboard_from_popup(self) -> None:
@@ -233,21 +261,98 @@ class AppShell(QObject):
         # Without a launcher or tray nothing could bring a hidden dashboard back, so closing it quits.
         self.dashboard.hide_on_close = mode is not LauncherMode.OFF
         self._sync_floating_action()
-        if launcher_on:
-            self._update_badge()
-            self.badge_timer.start()
+        if mode is not LauncherMode.OFF:  # the dot and the glow need a launcher or tray to sit by
+            self._update_health()
+            self.health_timer.start()
         else:
-            self.badge_timer.stop()
+            self.health_timer.stop()
+            self.launcher.set_alert(AlertGlow.OFF)
 
-    def _update_badge(self) -> None:
-        """Health dot on the launcher: polled (nothing publishes device health as an event)."""
-        snapshot = self.ctx.data_source.snapshot()
+    # ------------------------------------------------------------------ health dot and red alert
+    def _update_health(self) -> None:
+        """Poll the monitor: set the launcher dot, and for a problem that stayed red glow and prepare the fix."""
+        if self._quitting:
+            return
+        snapshot = self._snapshots()
+        state = self.red.update(snapshot)
+        self._polls += 1
+        self._set_dot(snapshot)
+        self._handle_red(state)
+
+    def _set_dot(self, snapshot: SystemSnapshot | None) -> None:
+        """The dot reacts at once, like the Overview's device health (yellow, red, from one reading). It also stays
+        red while a red alert is active. The glow and the prepared fix wait for the problem to stay red."""
         if snapshot is None:
             self.launcher.set_status(HealthState.SKIPPED, DEFAULT_TIP)
             return
         assessment = assess_snapshot(snapshot)
-        tip = assessment.reasons[0] if assessment.reasons else DEFAULT_TIP
-        self.launcher.set_status(assessment.state, tip)
+        if self.red.active:
+            self.launcher.set_status(HealthState.ERROR, self.red.active[0].title)
+        else:
+            self.launcher.set_status(assessment.state, assessment.reasons[0] if assessment.reasons else DEFAULT_TIP)
+
+    def _handle_red(self, state: RedState) -> None:
+        for kind in state.resolved:  # gone: whatever was prepared for it is stale
+            self._forget(kind)
+        if self._alerts_enabled():
+            for problem in state.new:  # once per episode: ``new`` only reports a problem that has stayed red
+                self._acknowledged = False  # a new problem: catch the eye again
+                self._attempts[problem.kind] = 0
+                self._prepare(problem)
+            for problem in self.red.active:  # the rules may not see it yet: try again while it lasts
+                due = self._retry_at.get(problem.kind)
+                if due is not None and self._polls >= due:
+                    self._prepare(problem)
+        self._sync_glow()
+
+    def _forget(self, kind: RedKind) -> None:
+        self._prepared.pop(kind, None)
+        self._preparing.discard(kind)
+        self._attempts.pop(kind, None)
+        self._retry_at.pop(kind, None)
+
+    def _alerts_enabled(self) -> bool:
+        return self.ctx.settings.critical_alerts_enabled
+
+    def _sync_glow(self) -> None:
+        """Red glow while a red alert lasts: pulsing until the chat has been opened, then steady."""
+        if not self.red.active:
+            self._acknowledged = False
+        if not (self.red.active and self._alerts_enabled()):
+            self.launcher.set_alert(AlertGlow.OFF)
+        else:
+            self.launcher.set_alert(AlertGlow.STEADY if self._acknowledged else AlertGlow.PULSE)
+
+    def _prepare(self, problem: RedProblem) -> None:
+        """Diagnose (offline rules) and dry-run the fix in the background so the chat can show it at once."""
+        kind = problem.kind
+        if kind in self._preparing or kind in self._prepared:
+            return
+        self._preparing.add(kind)
+        self._attempts[kind] = self._attempts.get(kind, 0) + 1
+        self._retry_at.pop(kind, None)
+        prepare(self.ctx, problem, lambda prepared, k=kind: self._prepared_ready(k, prepared), receiver=self)
+
+    def _prepared_ready(self, kind: RedKind, prepared: PreparedAlert | None) -> None:
+        self._preparing.discard(kind)
+        if (self._quitting or not self._alerts_enabled()
+                or not any(p.kind is kind for p in self.red.active)):  # it cleared while we prepared
+            return
+        if prepared is None:  # the rules don't see a problem yet: try again soon, a few times
+            if self._attempts.get(kind, 0) < MAX_ATTEMPTS:
+                self._retry_at[kind] = self._polls + RETRY_POLLS
+            return
+        self._prepared[kind] = prepared
+        if self.popup.isVisible():  # they are in the chat: add it below what they see, never wipe it
+            self._present_prepared(fresh=False)
+
+    def _present_prepared(self, *, fresh: bool) -> None:
+        """Show the prepared cards in the chat (a fresh conversation unless something is running in it)."""
+        for problem in self.red.active:
+            prepared = self._prepared.pop(problem.kind, None)
+            if prepared is not None:
+                self.popup.assistant.present_prepared(prepared, fresh=fresh)
+                fresh = False  # later cards are added below the first
 
     def _tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason is QSystemTrayIcon.ActivationReason.Trigger:
@@ -257,6 +362,14 @@ class AppShell(QObject):
         if self._started and not self._quitting:
             self._apply_mode()
             self.popup.refresh()
+            if self._alerts_enabled():  # switched on while a problem is already red: prepare it now
+                for problem in self.red.active:
+                    self._attempts[problem.kind] = 0
+                    self._prepare(problem)
+            else:
+                self._prepared.clear()
+                self._retry_at.clear()
+            self._sync_glow()
 
     # ------------------------------------------------------------------ remembered UI state
     def _ui_state(self) -> dict[str, Any]:

@@ -10,11 +10,19 @@ from pathlib import Path
 
 import pytest
 
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtWidgets import QApplication
+
 from app.config import LauncherMode
 from app.core.models import HealthState
 from app.core.orchestrator import AppContext
+from app.core.red_alert import RedKind, RedMonitor
 from app.main import _parse_args
+from app.ui.components.action_card import CardState
+from app.ui.components.chat import MessageRow, Sender
+from app.ui.launcher import AlertGlow
 from app.ui.services import PageKey
+from tests.test_red_alert import Clock, snap
 from app.ui.shell import (
     CLOSE_HINT_KEY,
     FIRST_RUN_KEY,
@@ -38,11 +46,11 @@ def quits() -> list[int]:
 def make_shell(qtbot, ctx: AppContext, quits: list[int]) -> Iterator[Callable[..., AppShell]]:
     made: list[AppShell] = []
 
-    def make(*, tray_available: bool = False, pin: bool = True) -> AppShell:
+    def make(*, tray_available: bool = False, pin: bool = True, **extra) -> AppShell:
         ctx.start_monitoring()
         ctx.engine.min_sampling_s = 0  # mocked monitoring has no time history to wait for
         ctx.engine.evidence_wait_s = 0
-        s = AppShell(ctx, quit_app=lambda: quits.append(1), tray_available=tray_available)  # never stops Qt
+        s = AppShell(ctx, quit_app=lambda: quits.append(1), tray_available=tray_available, **extra)  # never stops Qt
         s.dashboard.live_timer.stop()  # tests drive updates explicitly
         for widget in (s.dashboard, s.popup, s.launcher):
             qtbot.addWidget(widget)
@@ -130,8 +138,6 @@ def test_ask_assistant_opens_the_popup_and_sends_the_text_once(shell: AppShell, 
 
 
 def test_sidebar_ask_button_opens_the_popup(qtbot, shell: AppShell) -> None:
-    from PySide6.QtCore import Qt
-
     qtbot.mouseClick(shell.dashboard.sidebar.ask_button, Qt.MouseButton.LeftButton)
     assert shell.popup.isVisible()
 
@@ -241,20 +247,21 @@ def test_without_a_tray_the_floating_icon_cannot_be_hidden(make_shell) -> None:
     assert not _floating_action(s).isEnabled()  # it is the only way back in
 
 
-def test_badge_follows_device_health(ctx: AppContext, make_shell, fake_backend) -> None:
+def test_dot_reacts_at_once_but_one_busy_reading_never_glows(ctx: AppContext, make_shell, fake_backend) -> None:
     s = make_shell()
     s.start(background=True)
     for _ in range(10):
         ctx.monitoring.tick()
-    s._update_badge()  # noqa: SLF001
+    s._update_health()  # noqa: SLF001
     assert not s.launcher.dot_visible
     fake_backend.cpu = 96.0
     for _ in range(10):
         ctx.monitoring.tick()
-    s._update_badge()  # noqa: SLF001
+    s._update_health()  # noqa: SLF001
+    # The dot follows the reading at once (CPU 96% is red), but one reading never glows: it must stay red for 3 s.
     assert s.launcher.state is HealthState.ERROR and s.launcher.dot_visible
     assert "CPU" in s.launcher.toolTip()  # the one-line issue
-    assert not s.popup.isVisible()  # a red state never opens the chat on its own
+    assert not s.popup.isVisible() and s.launcher.alert_glow is AlertGlow.OFF
 
 
 def test_first_run_shows_the_dashboard_once(ctx: AppContext, make_shell) -> None:
@@ -298,13 +305,13 @@ def test_ui_state_is_remembered_without_settings_noise(ctx: AppContext, make_she
     assert again.popup.pinned and again._positions == {"Screen 1": [1500, 300]}  # noqa: SLF001
 
 
-def test_quit_hides_every_surface_and_stops_the_badge_timer(make_shell, quits) -> None:
+def test_quit_hides_every_surface_and_stops_the_health_timer(make_shell, quits) -> None:
     s = make_shell()
     s.start()
     s.open_chat()
     s.quit()
     assert not (s.launcher.isVisible() or s.popup.isVisible() or s.tray.isVisible())
-    assert not s.badge_timer.isActive()
+    assert not s.health_timer.isActive()
     assert quits == [1]
 
 
@@ -332,6 +339,234 @@ def test_start_up_rules(background, first_run, start_in_background, mode, expect
     assert should_show_dashboard(
         background=background, first_run=first_run, start_in_background=start_in_background, launcher_mode=mode,
     ) is expected
+
+
+# --- red alert: glow and a fix prepared in the background once a limit stays red -----------------------
+
+
+class Feed:
+    """A controllable snapshot source and clock for the red-alert rule."""
+
+    def __init__(self) -> None:
+        self.clock = Clock()
+        self.snapshot = snap()
+
+    def __call__(self):  # noqa: ANN204
+        return self.snapshot
+
+
+@pytest.fixture
+def feed() -> Feed:
+    return Feed()
+
+
+@pytest.fixture
+def alerts(make_shell, feed: Feed) -> AppShell:
+    s = make_shell(snapshots=feed, red=RedMonitor(feed.clock))
+    s.start(background=True)
+    return s
+
+
+def run(s: AppShell, feed: Feed, snapshot, seconds: float) -> None:  # noqa: ANN001
+    """Poll like the 3 s timer does, with ``snapshot`` as the reading."""
+    feed.snapshot = snapshot
+    for _ in range(round(seconds / 3)):
+        s._update_health()  # noqa: SLF001
+        feed.clock.now += 3.0
+
+
+def busy_teams(ctx: AppContext, fake_backend) -> None:  # noqa: ANN001
+    """The mocked laptop really is pegged by Teams.exe, so the offline rules recommend closing it."""
+    fake_backend.procs[0] = fake_backend.procs[0].__class__(pid=10, name="Teams.exe", cpu_percent=400.0,
+                                                            rss_bytes=900 * 1024**2, memory_percent=5.5)
+    fake_backend.cpu = 96.0
+    for _ in range(10):
+        ctx.monitoring.tick()
+
+
+MAXED = snap(cpu=100.0)  # CPU over its red limit: it glows once that has lasted 3 s
+LOW_MEMORY = snap(free_gb=0.3)
+
+
+def texts(chat) -> list[str]:  # noqa: ANN001
+    QApplication.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # removed rows are deleted later
+    return [row.text_label.text() for row in chat.findChildren(MessageRow)]
+
+
+def prepared_for(s: AppShell, qtbot, kind: RedKind):  # noqa: ANN201
+    qtbot.waitUntil(lambda: kind in s._prepared, timeout=8000)  # noqa: SLF001
+    return s._prepared[kind]  # noqa: SLF001
+
+
+def test_a_one_reading_spike_turns_the_dot_red_at_once_but_does_not_glow_or_prepare(alerts: AppShell, feed: Feed) -> None:
+    run(alerts, feed, snap(cpu=100.0), 3)  # one poll, then it is over
+    assert alerts.launcher.state is HealthState.ERROR and alerts.launcher.dot_visible  # the dot reacts at once
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._prepared and not alerts._preparing  # noqa: SLF001
+    run(alerts, feed, snap(), 12)
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._preparing  # noqa: SLF001
+
+
+def test_it_glows_once_the_red_has_lasted_three_seconds(alerts: AppShell, feed: Feed) -> None:
+    run(alerts, feed, snap(cpu=100.0), 3)
+    assert alerts.launcher.alert_glow is AlertGlow.OFF
+    run(alerts, feed, snap(cpu=100.0), 3)  # the second reading in a row: 3 s in the red
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+    assert alerts._preparing  # noqa: SLF001 — and the fix is being prepared
+
+
+@pytest.mark.parametrize(("snapshot", "kind"), [
+    (snap(cpu=90.0), RedKind.CPU),
+    (snap(free_gb=1.2), RedKind.MEMORY),  # 92.5% of 16 GB used
+    (snap(disk_total_gb=100.0, disk_free_gb=5.0), RedKind.DISK),  # 95% full
+])
+def test_each_limit_starts_the_alert_and_just_under_does_not(alerts: AppShell, feed: Feed, snapshot, kind) -> None:
+    run(alerts, feed, snapshot, 9)
+    assert {p.kind for p in alerts.red.active} == {kind} and alerts.launcher.alert_glow is AlertGlow.PULSE
+
+
+def test_a_lasting_problem_turns_the_dot_red_and_the_icon_pulses(alerts: AppShell, feed: Feed) -> None:
+    run(alerts, feed, MAXED, 12)
+    assert alerts.launcher.state is HealthState.ERROR
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+    assert not alerts.popup.isVisible()  # an alert never opens the chat by itself
+
+
+def test_the_fix_is_prepared_in_the_background_and_nothing_runs(qtbot, alerts, feed, ctx, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared = prepared_for(alerts, qtbot, RedKind.CPU)
+    assert prepared.diagnosis.recommended_action_id == "close_app" and prepared.preview is not None
+    assert prepared.preview.session_id == prepared.session_id  # its approval and history belong to the session
+    assert ctx.monitoring._real_ops.calls == []  # noqa: SLF001 — a dry run only
+    assert not alerts.popup.isVisible()
+
+
+def test_clicking_the_icon_shows_the_ready_card_in_a_fresh_conversation(qtbot, alerts, feed, ctx, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    chat = alerts.popup.assistant
+    chat._append(MessageRow(Sender.USER, "an earlier question"))  # noqa: SLF001
+    run(alerts, feed, MAXED, 12)
+    prepared = prepared_for(alerts, qtbot, RedKind.CPU)
+    alerts.launcher.clicked.emit()
+    assert alerts.popup.isVisible()
+    shown = texts(chat)
+    assert "an earlier question" not in shown  # a fresh conversation
+    assert prepared.intro in shown  # Unstuck's own message comes first
+    [card] = chat.diagnosis_cards
+    assert card.diagnosis.issue_category.value == "high_cpu"
+    [flow] = [f for flows in chat.action_flows.values() for f in flows]
+    assert flow.card.state is CardState.PREVIEW and flow.card.preview is prepared.preview  # ready: no waiting
+    assert alerts.launcher.alert_glow is AlertGlow.STEADY  # seen: it stops pulsing
+    assert ctx.monitoring._real_ops.calls == []  # noqa: SLF001
+
+
+def test_the_chat_intro_says_what_unstuck_noticed(qtbot, alerts, feed, ctx, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared = prepared_for(alerts, qtbot, RedKind.CPU)
+    alerts.open_chat()
+    assert prepared.intro.startswith("I noticed a serious problem: CPU usage is very high")
+    assert prepared.intro in texts(alerts.popup.assistant)
+
+
+def test_a_conversation_with_work_in_flight_is_not_wiped(qtbot, alerts, feed, ctx, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    chat = alerts.popup.assistant
+    chat._append(MessageRow(Sender.USER, "keep me"))  # noqa: SLF001
+    chat.busy = True  # a diagnosis is running in this conversation
+    run(alerts, feed, MAXED, 12)
+    prepared = prepared_for(alerts, qtbot, RedKind.CPU)
+    alerts.open_chat()
+    assert "keep me" in texts(chat) and prepared.intro in texts(chat)  # the card was added below, nothing removed
+    assert len(chat.diagnosis_cards) == 1
+
+
+def test_if_the_chat_is_already_open_the_card_is_added_without_wiping_it(qtbot, alerts, feed, ctx, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    alerts.open_chat()
+    chat = alerts.popup.assistant
+    chat._append(MessageRow(Sender.USER, "what you are reading"))  # noqa: SLF001
+    run(alerts, feed, MAXED, 12)
+    qtbot.waitUntil(lambda: len(chat.diagnosis_cards) == 1, timeout=8000)
+    assert "what you are reading" in texts(chat)
+
+
+def test_a_prepared_card_is_dropped_if_the_problem_clears_first(qtbot, alerts, feed, ctx, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    chat = alerts.popup.assistant
+    chat._append(MessageRow(Sender.USER, "still here"))  # noqa: SLF001
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    run(alerts, feed, snap(), 60)  # it went away before anyone looked
+    assert not alerts._prepared and alerts.launcher.alert_glow is AlertGlow.OFF  # noqa: SLF001
+    alerts.open_chat()
+    assert chat.diagnosis_cards == [] and "still here" in texts(chat)  # the chat was left alone
+
+
+def test_the_glow_pulses_until_the_chat_is_opened_then_stays_steady_until_it_clears(alerts, feed) -> None:
+    run(alerts, feed, MAXED, 12)
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+    alerts.open_chat()
+    assert alerts.launcher.alert_glow is AlertGlow.STEADY
+    alerts.popup.hide()
+    run(alerts, feed, MAXED, 30)
+    assert alerts.launcher.alert_glow is AlertGlow.STEADY  # still in trouble: the icon stays honest
+    run(alerts, feed, snap(), 12)
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts.launcher.dot_visible
+    run(alerts, feed, MAXED, 12)  # a new episode catches the eye again
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+
+
+def test_a_second_problem_makes_the_glow_pulse_again(alerts, feed) -> None:
+    run(alerts, feed, MAXED, 12)
+    alerts.open_chat()
+    alerts.popup.hide()
+    assert alerts.launcher.alert_glow is AlertGlow.STEADY
+    run(alerts, feed, snap(cpu=100.0, free_gb=0.3), 45)  # memory is now critical too
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+
+
+def test_asking_a_question_does_not_swallow_the_prepared_card(qtbot, alerts, feed, ctx, fake_backend, monkeypatch) -> None:
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    sent: list[str] = []
+    monkeypatch.setattr(alerts.popup.assistant, "send", sent.append)
+    alerts.ask_chat("a specific question")
+    assert sent == ["a specific question"] and RedKind.CPU in alerts._prepared  # noqa: SLF001
+    alerts.popup.hide()
+    alerts.ask_chat("")  # the sidebar's "Ask Unstuck" just opens the chat: now the card shows
+    assert RedKind.CPU not in alerts._prepared and alerts.popup.assistant.diagnosis_cards  # noqa: SLF001
+
+
+def test_alerts_off_in_settings_keep_the_red_dot_but_no_glow_and_no_preparing(alerts, feed, ctx: AppContext) -> None:
+    ctx.update_preferences({"critical_alerts_enabled": False})
+    run(alerts, feed, MAXED, 12)
+    assert alerts.launcher.state is HealthState.ERROR  # the dot stays honest
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._prepared and not alerts._preparing  # noqa: SLF001
+
+
+def test_switching_alerts_off_stops_the_glow_and_on_prepares_for_a_problem_already_confirmed(
+        qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+    ctx.update_preferences({"critical_alerts_enabled": False})
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._prepared  # noqa: SLF001
+    ctx.update_preferences({"critical_alerts_enabled": True})  # the problem is still there
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+    prepared_for(alerts, qtbot, RedKind.CPU)
+
+
+def test_nothing_is_prepared_when_the_rules_see_nothing_to_act_on(qtbot, alerts, feed) -> None:
+    # The reading says CPU is pegged but the mocked laptop is calm, so there is nothing honest to show.
+    run(alerts, feed, MAXED, 12)
+    qtbot.waitUntil(lambda: not alerts._preparing, timeout=8000)  # noqa: SLF001
+    assert not alerts._prepared  # noqa: SLF001
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE  # the glow still shows; the chat just opens normally
+    alerts.open_chat()
+    assert alerts.popup.assistant.diagnosis_cards == []
 
 
 # --- single instance (T2) ----------------------------------------------------------------
@@ -366,3 +601,59 @@ def test_a_stale_socket_does_not_block_listening(qtbot) -> None:
     assert first.listening
     second = InstanceServer(name)  # e.g. after a crash: the name is taken over, not refused
     assert second.listening
+
+
+# --- a prepared card must match its own problem, and appear once ------------------------------
+
+
+def _diagnosis(category: str, lang: str = "en"):  # noqa: ANN202
+    from app.diagnosis.schema import Diagnosis, IssueCategory, Severity
+
+    return Diagnosis(issue_category=IssueCategory(category), severity=Severity.HIGH, likely_contributing_factor="x",
+                     confidence=0.8, explanation="x", limitations=[], language=lang, intents=[])
+
+
+def test_a_diagnosis_about_a_different_problem_is_not_shown_for_this_one(qtbot, alerts, feed, ctx, monkeypatch) -> None:
+    # CPU is critical, but the rules' most urgent finding is the disk: no CPU card (no wrong fix, no duplicate).
+    monkeypatch.setattr(ctx.engine, "diagnose", lambda question, lang: _diagnosis("low_disk"))
+    run(alerts, feed, MAXED, 12)
+    qtbot.waitUntil(lambda: not alerts._preparing, timeout=8000)  # noqa: SLF001
+    assert not alerts._prepared and alerts.launcher.alert_glow is AlertGlow.PULSE  # noqa: SLF001
+
+
+# --- the fix card is retried while the problem lasts ---------------------------------------------
+
+
+def _settle(qtbot, s: AppShell) -> None:  # noqa: ANN001
+    qtbot.waitUntil(lambda: not s._preparing, timeout=8000)  # noqa: SLF001
+
+
+def test_the_card_is_retried_until_the_rules_see_the_problem(qtbot, alerts, feed, ctx, fake_backend, monkeypatch) -> None:
+    busy_teams(ctx, fake_backend)
+    real, calls = ctx.engine.diagnose, []
+
+    def diagnose(question, lang):  # noqa: ANN001, ANN202
+        calls.append(1)
+        return _diagnosis("no_issue_detected") if len(calls) < 3 else real(question, lang)  # not seen at first
+
+    monkeypatch.setattr(ctx.engine, "diagnose", diagnose)
+    feed.snapshot = MAXED
+    for _ in range(30):  # polls, letting each background attempt finish
+        run(alerts, feed, MAXED, 3)
+        _settle(qtbot, alerts)
+        if RedKind.CPU in alerts._prepared:  # noqa: SLF001
+            break
+    assert RedKind.CPU in alerts._prepared and len(calls) == 3  # noqa: SLF001
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE  # the glow never waited for the card
+
+
+def test_it_gives_up_after_a_few_tries_but_the_glow_stays(qtbot, alerts, feed, ctx, monkeypatch) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(ctx.engine, "diagnose", lambda question, lang: (calls.append(1), _diagnosis("no_issue_detected"))[1])
+    for _ in range(60):
+        run(alerts, feed, MAXED, 3)
+        _settle(qtbot, alerts)
+    assert len(calls) == 5 and not alerts._prepared  # noqa: SLF001 — the first try and four retries
+    assert alerts.launcher.alert_glow is AlertGlow.PULSE
+    run(alerts, feed, snap(), 12)  # it clears; a later episode starts counting again
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._retry_at  # noqa: SLF001
