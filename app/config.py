@@ -72,6 +72,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "voice_speak_replies",
         "gemini_live_enabled",
         "gemini_live_model",
+        "gemini_stt_enabled",
     }
 )
 
@@ -134,6 +135,8 @@ class Settings(BaseModel):
     # Optional cloud speech recognition (feature flag, off by default; checked before use).
     gemini_live_enabled: bool = False
     gemini_live_model: str = ""  # "" = the first Live model the key can use
+    # Sinhala/Tamil speech transcribed by Gemini (the recording is sent to Google). Off by default.
+    gemini_stt_enabled: bool = False
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
         """Return validated settings with user preferences applied.
@@ -331,6 +334,7 @@ def load_settings(
             voice_stt_model=get("UNSTUCK_VOICE_MODEL") or "base",
             voice_speak_replies=_parse_bool("UNSTUCK_SPEAK_REPLIES", get("UNSTUCK_SPEAK_REPLIES"), False),
             gemini_live_enabled=_parse_bool("GEMINI_LIVE_ENABLED", get("GEMINI_LIVE_ENABLED"), False),
+            gemini_stt_enabled=_parse_bool("GEMINI_STT_ENABLED", get("GEMINI_STT_ENABLED"), False),
             gemini_live_model=get("GEMINI_LIVE_MODEL") or "",
         )
     except ValueError as exc:  # includes pydantic ValidationError and bad enum values

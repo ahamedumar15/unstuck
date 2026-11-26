@@ -84,14 +84,14 @@ class GeminiProvider:
         message = str(exc).replace(self._api_key, "***")[:160]
         return f"{type(exc).__name__}: {message}"
 
-    def _generate(self, model: str, contents: str, config: Any) -> str | None:
+    def _generate(self, model: str, contents: Any, config: Any) -> str | None:
         # Keep a reference to the client: the SDK closes its HTTP connection when the Client
         # object is garbage-collected.
         client = self._client_factory(self._api_key)
         response = client.models.generate_content(model=model, contents=contents, config=config)
         return getattr(response, "text", None)
 
-    def _call(self, contents: str, config: Any) -> str:
+    def _call(self, contents: Any, config: Any) -> str:
         """Try each model (configured, then fallback), retrying temporary failures once."""
         failures: list[str] = []
         for model in self._models:
@@ -115,6 +115,13 @@ class GeminiProvider:
                 self.last_model = model
                 return text
         raise AIProviderError("; ".join(failures))
+
+    def transcribe_audio(self, wav: bytes, prompt: str) -> str:
+        """Speech → text for an in-memory WAV clip (same models, retry and fallback as ``assess``)."""
+        from google.genai import types
+
+        audio = types.Part.from_bytes(data=wav, mime_type="audio/wav")
+        return self._call([audio, prompt], types.GenerateContentConfig(temperature=0.0, max_output_tokens=1024))
 
     def assess(self, request: AIRequest) -> AIAssessment:
         from google.genai import types

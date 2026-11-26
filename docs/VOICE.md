@@ -15,6 +15,7 @@ Code: `app/voice/` (models, microphone, stt, tts, gemini_live, service, conversa
 | Windows speech recognition (SAPI / OneCore) | ✅ | ❌ | ❌ | Recognisers exist only for a few languages; this laptop has en-US only. |
 | Vosk (offline) | ✅ | ❌ | ❌ | The official model list has no Sinhala or Tamil model (checked 2026-11-25). |
 | **Whisper** (`faster-whisper`, local) | ✅ | ❌ base: 107% CER, no Sinhala script | ⚠️ experimental | Trained on both, but accuracy is low, especially with laptop-sized models. **Used by Unstuck.** |
+| **Gemini** `generateContent` (cloud, optional) | (not used) | ✅ 7% CER (SLR30, 8 clips) | not measured | Off by default; sends Sinhala/Tamil recordings to Google. See below. |
 | Gemini Live (cloud, optional) | depends on key | depends on key | depends on key | The test key had **no** Live-capable model (`bidiGenerateContent`) on 2026-11-25. |
 | Windows voices (speech output) | ✅ David, Zira, Mark | ❌ none exists | ⚠️ "Microsoft Valluvar" if the Tamil speech feature is added | Detected at runtime from the registry. |
 
@@ -74,6 +75,33 @@ It uses an installed Windows voice for the conversation language, through SAPI. 
 optional `comtypes` package; without it, the app says so. Unstuck never talks over you: speech
 output is skipped while you are recording or while speech is being transcribed, and it can be
 stopped at any time.
+
+## Sinhala and Tamil speech with Gemini (optional, behind a feature flag)
+
+Whisper can't transcribe Sinhala on this hardware, so Sinhala/Tamil recordings can be sent to the
+regular Gemini API (`generateContent` with the clip as inline WAV audio). This is not the Live API.
+
+Measured on 2026-11-26 on the first 8 clips of OpenSLR SLR30 (Sinhala studio speech, CC BY-SA 4.0).
+CER ignores spaces and punctuation:
+
+| Engine | Mean CER | Sinhala script | Time per clip |
+| --- | --- | --- | --- |
+| Whisper base (local) | 107% (romanised or garbled) | 0% | 3–21 s |
+| Gemini `gemini-3.5-flash-lite` (free tier) | **7%** (2 of 8 exact) | 100% | 3–10 s |
+
+This is studio speech, so real-world accuracy will be lower. Tamil has not been measured yet.
+
+- **Off by default:** `GEMINI_STT_ENABLED=false`, or **Settings → Voice → Sinhala & Tamil speech with
+  Gemini**. It's never used in offline mode or without a key.
+- **Sinhala and Tamil only.** English is still transcribed on this laptop.
+- **Same safeguards as local speech:** the clip lives only in memory, and the WAV header is built in
+  memory (`gemini_stt.wav_bytes`). The script check is skipped: Gemini often writes
+  Sinhala speech as Singlish ("mage computer eka slow"), which is how people speak and which the
+  diagnosis understands ("slow", "hang", "internet"). It uses the same models, retry and fallback as the diagnosis explanations
+  (`GeminiProvider.transcribe_audio`).
+- **Falls back safely:** on quota, network or API errors, the same clip is transcribed locally.
+- **Privacy:** when the flag is on, Sinhala/Tamil recordings are sent to Google for transcription.
+  Unstuck keeps no copy, and the audit log records `local: false` but never the words.
 
 ## Gemini Live (optional, behind a feature flag)
 

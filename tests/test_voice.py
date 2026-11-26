@@ -396,3 +396,64 @@ def test_settings_validate_voice_options() -> None:
 ])
 def test_small_talk_gets_a_short_reply_and_problems_are_still_diagnosed(text: str, key: str | None) -> None:
     assert smalltalk_reply(text) == key
+
+
+# ---- Sinhala/Tamil transcription with Gemini (fake provider: nothing is sent anywhere) -------------------
+class FakeGeminiProvider:
+    def __init__(self, text: str = "මගේ ලැප්ටොප් එක හරිම slow", error: Exception | None = None) -> None:
+        self.text, self.error, self.calls, self.last_model = text, error, [], "gemini-3.5-flash-lite"
+
+    def transcribe_audio(self, wav: bytes, prompt: str) -> str:
+        self.calls.append((wav, prompt))
+        if self.error is not None:
+            raise self.error
+        return self.text
+
+
+def gemini_service(enabled: bool = True, offline: bool = False, provider: FakeGeminiProvider | None = None):  # noqa: ANN201
+    from app.voice.gemini_stt import GeminiRecognizer
+
+    settings = load_settings({"UNSTUCK_DATA_DIR": "x", "GEMINI_API_KEY": "k" * 39,
+                              "GEMINI_STT_ENABLED": str(enabled).lower(), "UNSTUCK_OFFLINE_MODE": str(offline).lower()})
+    provider = provider or FakeGeminiProvider()
+    service, recognizer, audit = make_service(settings, gemini=GeminiRecognizer(lambda: settings, lambda s: provider))
+    return service, recognizer, audit, provider
+
+
+def test_gemini_transcribes_sinhala_when_enabled_and_the_clip_is_discarded() -> None:
+    import wave
+    import io
+
+    service, recognizer, audit, provider = gemini_service()
+    clip = AudioClip(pcm=speech_pcm())
+    transcript = service.transcribe(clip, "si")
+    assert transcript.text == "මගේ ලැප්ටොප් එක හරිම slow" and not transcript.is_local
+    assert transcript.engine == "Gemini (gemini-3.5-flash-lite, cloud)" and recognizer.calls == []
+    [(wav, prompt)] = provider.calls
+    with wave.open(io.BytesIO(wav)) as w:  # a valid 16 kHz mono WAV, built in memory
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)
+    assert "Sinhala script" in prompt and clip.pcm == b""
+    assert audit.events[-1][1]["local"] is False and "මගේ" not in str(audit.events)  # the words are not logged
+    assert service.support("si").input is SupportLevel.SUPPORTED and service.input_engine_name("si") == "Gemini (cloud)"
+
+
+@pytest.mark.parametrize(("enabled", "offline", "lang"), [(False, False, "si"), (True, True, "si"), (True, False, "en")])
+def test_gemini_is_off_by_default_offline_and_for_english(enabled: bool, offline: bool, lang: str) -> None:
+    service, recognizer, _, provider = gemini_service(enabled=enabled, offline=offline)
+    service.transcribe(AudioClip(pcm=speech_pcm()), lang)
+    assert provider.calls == [] and recognizer.calls  # transcribed on this laptop
+    assert not load_settings({"UNSTUCK_DATA_DIR": "x"}).gemini_stt_enabled
+
+
+def test_gemini_failure_falls_back_to_local_transcription() -> None:
+    from app.ai.base import AIProviderError
+
+    service, recognizer, _, provider = gemini_service(provider=FakeGeminiProvider(error=AIProviderError("429 quota")))
+    transcript = service.transcribe(AudioClip(pcm=speech_pcm()), "si")
+    assert provider.calls and recognizer.calls and transcript.engine == recognizer.name
+
+
+def test_gemini_singlish_answer_is_accepted() -> None:
+    # Sri Lankans often speak Singlish; the diagnosis understands it, so it isn't "unclear".
+    service, _, _, _ = gemini_service(provider=FakeGeminiProvider(text="mage computer eka slow"))
+    assert service.transcribe(AudioClip(pcm=speech_pcm()), "si").text == "mage computer eka slow"

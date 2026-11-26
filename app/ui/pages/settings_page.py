@@ -133,7 +133,7 @@ class SettingsPage(Page):
         ):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
-                       self.network_toggle, self.speak_replies_toggle, self.live_toggle):
+                       self.network_toggle, self.speak_replies_toggle, self.live_toggle, self.gemini_stt_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -332,6 +332,12 @@ class SettingsPage(Page):
         row.addWidget(mic_button)
         card.body.addLayout(row)
         card.body.addWidget(divider())
+        self.gemini_stt_toggle = ToggleSwitch()
+        self.gemini_stt_toggle.setAccessibleName("Sinhala and Tamil speech with Gemini")
+        card.body.addWidget(setting_row(
+            "Sinhala & Tamil speech with Gemini (cloud)",
+            "Send Sinhala and Tamil recordings to Google Gemini for transcription. The local engine can't "
+            "recognise Sinhala. English stays on this laptop. Recordings are not kept.", self.gemini_stt_toggle))
         self.live_toggle = ToggleSwitch()
         self.live_toggle.setAccessibleName("Gemini Live")
         card.body.addWidget(setting_row(
@@ -470,6 +476,7 @@ class SettingsPage(Page):
             "voice_stt_model": self.voice_model_combo.currentData(),
             "voice_speak_replies": self.speak_replies_toggle.isChecked(),
             "gemini_live_enabled": self.live_toggle.isChecked(),
+            "gemini_stt_enabled": self.gemini_stt_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -482,7 +489,7 @@ class SettingsPage(Page):
                    self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
-                   self.voice_model_combo, self.speak_replies_toggle, self.live_toggle)
+                   self.voice_model_combo, self.speak_replies_toggle, self.live_toggle, self.gemini_stt_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -503,6 +510,7 @@ class SettingsPage(Page):
         self.voice_model_combo.setCurrentIndex(self.voice_model_combo.findData(s.voice_stt_model))
         self.speak_replies_toggle.setChecked(s.voice_speak_replies)
         self.live_toggle.setChecked(s.gemini_live_enabled)
+        self.gemini_stt_toggle.setChecked(s.gemini_stt_enabled)
         for w in widgets:
             w.blockSignals(False)
 
