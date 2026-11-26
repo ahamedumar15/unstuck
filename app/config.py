@@ -81,6 +81,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "launcher_mode",
         "start_with_windows",
         "start_in_background",
+        "critical_alerts_enabled",
     }
 )
 
@@ -149,6 +150,8 @@ class Settings(BaseModel):
     launcher_mode: LauncherMode = LauncherMode.FLOATING
     start_with_windows: bool = False
     start_in_background: bool = True
+    # A bubble beside the floating icon when a crash or freeze is likely (see app/core/critical.py).
+    critical_alerts_enabled: bool = True
 
     @field_validator("launcher_mode", mode="before")
     @classmethod
