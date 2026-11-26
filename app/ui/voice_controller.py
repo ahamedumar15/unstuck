@@ -1,8 +1,9 @@
 """Drives voice input/output for the assistant page.
 
-Microphone → (Stop) → transcribe on a worker thread → editable preview → Send / Retry / Discard.
-Replies are spoken on a worker thread when "Speak replies" is on and a voice exists for the
-language. Any failure shows an explanation in the voice bar; typing keeps working throughout.
+Microphone → (Stop) → transcribe on a worker thread → sent straight away (no review step). A
+doubtful transcript is not sent; the page answers "didn't catch that" instead. Replies are spoken
+on a worker thread when the user spoke (or "Speak replies" is on) and a voice exists for the
+language. Any other failure shows an explanation in the voice bar; typing keeps working throughout.
 """
 
 from __future__ import annotations
@@ -32,13 +33,15 @@ MIC_SETTINGS_URL = "ms-settings:privacy-microphone"
 
 class VoiceController(QObject):
     def __init__(self, services: UiServices, bar: VoiceBar, mic_button: QPushButton,
-                 language: Callable[[], str], on_send: Callable[[str, Transcript], None]) -> None:
+                 language: Callable[[], str], on_send: Callable[[str, Transcript], None],
+                 on_unclear: Callable[[], None]) -> None:
         super().__init__(bar)
         self.services = services
         self.bar = bar
         self.mic_button = mic_button
         self._language = language
         self._on_send = on_send
+        self._on_unclear = on_unclear
         self.recorder: Recorder | None = None
         self._stop_speaking = threading.Event()
         self._told_no_voice: set[str] = set()
@@ -49,7 +52,6 @@ class VoiceController(QObject):
         self._meter.timeout.connect(self._tick)
         bar.stop_clicked.connect(self.stop_listening)
         bar.cancel_clicked.connect(self.cancel)
-        bar.send_clicked.connect(self._send)
         bar.retry_clicked.connect(self.start_listening)
         bar.discard_clicked.connect(self.cancel)
         bar.stop_speaking_clicked.connect(self.stop_speaking)
@@ -117,7 +119,7 @@ class VoiceController(QObject):
             self._error(exc)
             return
         voice = self.voice
-        self.bar.set_transcribing(voice.input_engine_name())
+        self.bar.set_transcribing(voice.input_engine_name(lang))
         self._style_mic()
         run_in_background(lambda: voice.transcribe(clip, lang), self._transcribed, self._transcribe_failed,
                           receiver=self.bar)
@@ -132,21 +134,20 @@ class VoiceController(QObject):
 
     def _transcribed(self, transcript: Transcript) -> None:
         self.last_error = None
-        self.bar.set_preview(transcript)
-        self._style_mic()
-
-    def _transcribe_failed(self, exc: Exception) -> None:
-        self._error(exc if isinstance(exc, VoiceError) else
-                    VoiceError("stt_failed", "speech recognition failed", detail=type(exc).__name__))
-
-    def _send(self, text: str) -> None:
-        transcript = self.bar.transcript
         self.bar.set_idle()
         self._style_mic()
-        if text and transcript is not None:
-            if text != transcript.text:  # corrected by the user: the caption no longer matches
-                transcript = transcript.model_copy(update={"text": text, "english_caption": None})
-            self._on_send(text, transcript)
+        self._on_send(transcript.text, transcript)
+
+    def _transcribe_failed(self, exc: Exception) -> None:
+        if isinstance(exc, VoiceError) and exc.code == "unclear":
+            # Not an error to fix in settings: the assistant just asks again, in the conversation.
+            self.last_error = exc
+            self.bar.set_idle()
+            self._style_mic()
+            self._on_unclear()
+            return
+        self._error(exc if isinstance(exc, VoiceError) else
+                    VoiceError("stt_failed", "speech recognition failed", detail=type(exc).__name__))
 
     def _error(self, exc: VoiceError) -> None:
         self.last_error = exc
@@ -155,11 +156,12 @@ class VoiceController(QObject):
         self._style_mic()
 
     # ------------------------------------------------------------------ output
-    def speak(self, text: str, lang: str) -> None:
-        """Read a reply aloud if enabled. Without a voice, the text on screen is the reply."""
-        if not self.services.ctx.settings.voice_speak_replies or not text.strip():
+    def speak(self, text: str, lang: str, *, force: bool = False) -> None:
+        """Read a reply aloud if enabled, or always (``force``) when the user spoke: voice in, voice out.
+        Without a voice, the text on screen is the reply."""
+        if not (force or self.services.ctx.settings.voice_speak_replies) or not text.strip():
             return
-        if self.state in (VoiceState.LISTENING, VoiceState.TRANSCRIBING, VoiceState.PREVIEW):
+        if self.state in (VoiceState.LISTENING, VoiceState.TRANSCRIBING):
             return  # never talk over the user
         support = self.voice.support(lang)
         if support.output_voice is None or support.output.value == "unavailable":

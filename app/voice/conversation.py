@@ -13,7 +13,8 @@ from __future__ import annotations
 import re
 
 from app.diagnosis.intent import classify
-from app.diagnosis.schema import Diagnosis
+from app.diagnosis.schema import PROBLEM_CATEGORIES, Diagnosis
+from app.i18n import t
 
 _FIX_PATTERNS = [
     # English
@@ -66,5 +67,13 @@ def smalltalk_reply(text: str) -> str | None:
 
 
 def spoken_reply(diagnosis: Diagnosis) -> str:
-    """What is read aloud after a diagnosis: exactly the explanation shown on screen."""
-    return diagnosis.explanation
+    """A short spoken answer after a diagnosis: the likely cause and the suggested step, built from
+    the rule-based facts (so names and numbers match the screen). The full detail stays in the chat."""
+    lang = diagnosis.language
+    if diagnosis.issue_category not in PROBLEM_CATEGORIES:
+        return diagnosis.explanation  # "nothing found" / "no measurements" are already one or two sentences
+    factor = diagnosis.likely_contributing_factor
+    action = diagnosis.recommended_action_id
+    if not action or action == "create_it_ticket":
+        return t("voice.say.ticket", lang, factor=factor)
+    return t("voice.say.fix", lang, factor=factor, action=t(f"action.{action}.title", lang, **diagnosis.action_params))

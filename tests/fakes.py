@@ -282,6 +282,7 @@ class FakeRecognizer:
         self.levels = {"en": SupportLevel.SUPPORTED, "si": SupportLevel.EXPERIMENTAL, "ta": SupportLevel.EXPERIMENTAL}
         self.unavailable_reason = ""
         self.error = None
+        self.confidence = 0.8
         self.calls: list[tuple[int, str]] = []
 
     def support(self, lang):  # noqa: ANN001, ANN201
@@ -300,7 +301,8 @@ class FakeRecognizer:
             raise self.error
         text = self.texts[lang]
         return Transcript(text=text, language=lang, english_caption=self.captions.get(lang), engine=self.name,
-                          duration_s=clip.duration_s, confidence=0.8, notes=review_notes(text, lang, 0.8))
+                          duration_s=clip.duration_s, confidence=self.confidence,
+                          notes=review_notes(text, lang, self.confidence))
 
 
 class FakeSynth:

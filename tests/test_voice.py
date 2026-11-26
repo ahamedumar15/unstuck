@@ -86,6 +86,58 @@ def test_empty_transcript_is_an_error() -> None:
     assert err.value.code == "empty"
 
 
+@pytest.mark.parametrize(("lang", "text", "confidence"), [
+    ("si", "mage laptop eka slow", 0.8),  # Sinhala speech returned in Latin letters
+    ("ta", "en laptop slow", 0.8),
+    ("en", "my laptop is slow", 0.2),  # low engine confidence
+])
+def test_doubtful_transcripts_are_not_sent(lang: str, text: str, confidence: float) -> None:
+    recognizer = FakeRecognizer()
+    recognizer.texts[lang], recognizer.confidence = text, confidence
+    service, _, audit = make_service(recognizer=recognizer)
+    clip = AudioClip(pcm=speech_pcm())
+    with pytest.raises(VoiceError) as err:
+        service.transcribe(clip, lang)
+    assert err.value.code == "unclear" and clip.pcm == b""  # still discarded
+    assert not audit.events  # nothing counted as a transcribed message
+
+
+def test_clear_transcripts_in_each_language_are_sent() -> None:
+    service, _, _ = make_service()
+    for lang in ("en", "si", "ta"):
+        assert service.transcribe(AudioClip(pcm=speech_pcm()), lang).text  # right script, confident
+
+
+# ---- short spoken reply ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("lang", ["en", "si", "ta"])
+def test_spoken_reply_is_a_short_summary_with_the_same_facts(lang: str) -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from app.voice.conversation import spoken_reply
+    from tests.diag_helpers import evidence, proc
+
+    hog = proc(10, "Teams.exe", cpu=90.0)
+    ev = evidence(cpu_avg=96, cpu_high=1.0, top_cpu=[hog], top_mem=[hog])
+    engine = DiagnosticEngine(lambda: ev, lambda: load_settings({"UNSTUCK_DATA_DIR": "x"}))
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    diagnosis = engine.diagnose("slow", lang)
+    said = spoken_reply(diagnosis)
+    assert diagnosis.likely_contributing_factor in said and "Teams.exe" in said
+    assert set(re.findall(r"\d+", said)) <= set(re.findall(r"\d+", diagnosis.explanation))  # no new numbers
+    if lang == "en":
+        assert said.startswith("The likely cause is ") and said.endswith("Press Approve on screen if you want me to do it.")
+
+
+def test_spoken_reply_when_nothing_is_wrong_is_the_short_explanation() -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from app.voice.conversation import spoken_reply
+    from tests.diag_helpers import evidence
+
+    engine = DiagnosticEngine(lambda: evidence(), lambda: load_settings({"UNSTUCK_DATA_DIR": "x"}))
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    diagnosis = engine.diagnose("slow", "en")
+    assert spoken_reply(diagnosis) == diagnosis.explanation
+
+
 # ---- honest language support ---------------------------------------------------------------------------
 def test_support_report_matches_what_is_installed() -> None:
     service, _, _ = make_service(synth=FakeSynth({"en": "Microsoft Zira"}))

@@ -380,70 +380,97 @@ def test_diagnosis_in_selected_language(qtbot, window, ctx: AppContext, fake_bac
 # --- voice (Phase 6): tests use fake engines; they never record or speak on this laptop ----------
 
 
-def _record_and_preview(qtbot, page) -> None:  # noqa: ANN001
+def _speak_into_mic(qtbot, page) -> None:  # noqa: ANN001
+    """Press the mic, then press it again to stop. The (fake) transcript is sent straight away."""
     from app.voice.models import VoiceState
 
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
-    assert page.voice_bar.state is VoiceState.LISTENING
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)  # stop
-    qtbot.waitUntil(lambda: page.voice_bar.state in (VoiceState.PREVIEW, VoiceState.ERROR), timeout=5000)
-
-
-def test_voice_input_english_end_to_end(qtbot, window, ctx: AppContext, fake_backend, fake_voice) -> None:
-    from app.voice.models import VoiceState
-
-    _sustain_cpu(ctx, fake_backend)
-    page = _assistant(window)
     qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
     assert page.voice_bar.state is VoiceState.LISTENING and page.mic_button.accessibleName() == "Stop recording"
     assert page.voice_bar.isVisibleTo(page)  # recording indicator
-    _record_and_preview_stop = page.mic_button
-    qtbot.mouseClick(_record_and_preview_stop, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: page.voice_bar.state is VoiceState.PREVIEW, timeout=5000)
-    assert page.voice_bar.preview_edit.toPlainText() == "My laptop is very slow"  # transcription preview
-    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)  # stop
+    qtbot.waitUntil(lambda: page.voice_bar.state is not VoiceState.TRANSCRIBING, timeout=5000)
+
+
+def test_voice_input_english_is_a_spoken_conversation(qtbot, window, ctx: AppContext, fake_backend,
+                                                      fake_voice) -> None:
+    _closable_teams(fake_backend)
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    assert not ctx.settings.voice_speak_replies  # voice in gets voice out even with the toggle off
+    _speak_into_mic(qtbot, page)
     card = _wait_diagnosis(qtbot, page)
     user, ack = _messages(page)[0], _messages(page)[1]
-    assert user.text_label.text() == "My laptop is very slow" and user.spoken and user.caption_label is None
+    # No review step, and the recognised words are not shown: just a "Voice message" bubble.
+    assert user.spoken and user.text_label.text() == "Voice message" and user.caption_label is None
+    assert "My laptop" not in user.text_label.text()
     assert ack.text_label.text() == "I'll check your device performance."
     assert card.diagnosis.issue_category is IssueCategory.HIGH_CPU
     assert not page.voice_bar.isVisibleTo(page)
+    [fix] = _wait_action_preview(qtbot, page)  # the fix and APPROVE button appear as when typing
+    assert fix.state is CardState.PREVIEW and ctx.monitoring._real_ops.calls == []  # noqa: SLF001
+    qtbot.waitUntil(lambda: len(fake_voice["synth"].spoken) >= 2, timeout=5000)
+    assert fake_voice["synth"].spoken[0] == ("en", "I'll check your device performance.")
+    lang, summary = fake_voice["synth"].spoken[1]
+    assert lang == "en" and summary.startswith("The likely cause is ") and "Press Approve on screen" in summary
+    assert summary != card.diagnosis.explanation  # a short summary, not the full explanation
+    [activity] = ctx.repos.sessions.recent_activity()
+    assert activity.title == "My laptop is very slow"  # local history keeps the words, like typed text
     events = {e.event_type: e for e in ctx.audit.list_recent(20)}
     assert events["voice.transcribed"].details["chars"] == len("My laptop is very slow")
     assert "My laptop" not in str(events["voice.transcribed"].details)  # the words are not logged
 
 
-def test_corrected_transcript_is_sent_without_a_stale_caption(qtbot, window, ctx: AppContext, fake_voice) -> None:
+def test_typed_messages_are_not_spoken_unless_speak_replies_is_on(qtbot, window, ctx: AppContext, fake_backend,
+                                                                   fake_voice) -> None:
+    _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
-    page.language_combo.setCurrentIndex(page.language_combo.findData("ta"))
-    _record_and_preview(qtbot, page)
-    page.voice_bar.preview_edit.setPlainText("என் கணினி மெதுவாக உள்ளது")
-    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
-    user = _messages(page)[0]
-    assert user.text_label.text() == "என் கணினி மெதுவாக உள்ளது" and user.caption_label is None
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    assert fake_voice["synth"].spoken == [] and not _messages(page)[0].spoken
 
 
 @pytest.mark.parametrize(("lang", "script"), [("si", r"[඀-෿]"), ("ta", r"[஀-௿]")])
-def test_voice_in_sinhala_and_tamil_keeps_original_words_with_english_captions(
+def test_voice_in_sinhala_and_tamil_shows_a_voice_message_and_replies_as_text(
         qtbot, window, ctx: AppContext, fake_backend, fake_voice, lang: str, script: str) -> None:
     import re
 
     _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
     page.language_combo.setCurrentIndex(page.language_combo.findData(lang))
-    _record_and_preview(qtbot, page)
-    assert page.voice_bar.caption_label.text() == "English: My laptop is very slow"
-    assert page.voice_bar.notes and re.search(script, page.voice_bar.notes[0])  # the experimental caveat
-    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
+    _speak_into_mic(qtbot, page)
     card = _wait_diagnosis(qtbot, page)
     user, ack = _messages(page)[0], _messages(page)[1]
-    assert user.text_label.text() == fake_voice["recognizer"].texts[lang]  # original language preserved
-    assert user.caption_label.text() == "English: My laptop is very slow"
+    assert user.spoken and re.search(script, user.text_label.text()) and user.caption_label is None
+    assert fake_voice["recognizer"].texts[lang] not in user.text_label.text()  # the words aren't shown
     assert re.search(script, ack.text_label.text()) and ack.caption_label.text().startswith("English: I'll check")
     assert re.search(script, card.explanation_label.text())  # the reply is in the user's language
-    assert card.caption_label is not None and card.caption_label.text().startswith("English: ")
     [activity] = ctx.repos.sessions.recent_activity()
     assert activity.title == fake_voice["recognizer"].texts[lang]  # history keeps the original words
+    assert fake_voice["synth"].spoken == []  # no Sinhala/Tamil voice: never pretends to speak
+    assert window.toast.isVisible() and "voice is installed" in window.toast.text()
+
+
+@pytest.mark.parametrize(("lang", "text", "confidence"), [
+    ("si", "mage laptop eka slow", 0.8),  # Sinhala speech came back in Latin letters
+    ("en", "my lap top is very slow", 0.2),  # the recogniser wasn't confident
+])
+def test_unclear_speech_is_not_sent_and_the_assistant_asks_again(
+        qtbot, window, ctx: AppContext, fake_voice, lang: str, text: str, confidence: float) -> None:
+    from app.i18n import t
+    from app.voice.models import VoiceState
+
+    fake_voice["recognizer"].texts[lang] = text
+    fake_voice["recognizer"].confidence = confidence
+    page = _assistant(window)
+    page.language_combo.setCurrentIndex(page.language_combo.findData(lang))
+    _speak_into_mic(qtbot, page)
+    [reply] = _messages(page)  # no user bubble: nothing was sent
+    assert reply.sender is Sender.ASSISTANT and reply.text_label.text() == t("voice.unclear", lang)
+    assert page.voice_bar.state in (VoiceState.IDLE, VoiceState.SPEAKING)  # no error box, no review box
+    assert not page.busy and not page.diagnosis_cards
+    assert ctx.repos.sessions.recent_activity() == []
+    if lang == "en":
+        assert fake_voice["synth"].spoken == [("en", t("voice.unclear", "en"))]  # said out loud too
 
 
 def test_microphone_blocked_shows_help_and_typing_still_diagnoses_and_fixes(

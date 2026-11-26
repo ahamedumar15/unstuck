@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.ui.components.badges import DemoBadge
-from app.ui.components.common import label, logo_label
+from app.ui.components.common import icon_label, label, logo_label
 from app.ui.styles.theme import PALETTE, tint
 
 
@@ -53,18 +53,24 @@ class MessageRow(QWidget):
                 self.text_label.setWordWrap(False)
             else:
                 self.text_label.setMinimumWidth(420)
-        bubble_col.addWidget(self.text_label)
-        # The original words are always kept; an English caption is added underneath (si/ta).
+        self.spoken = spoken
+        if spoken:
+            # A voice message: a mic icon beside the label; the recognised words are not shown.
+            voice_row = QHBoxLayout()
+            voice_row.setSpacing(6)
+            voice_row.addWidget(icon_label("mic", PALETTE.accent, 16))
+            voice_row.addWidget(self.text_label)
+            self.setToolTip("Sent by voice. The recording itself was not kept.")
+            self.text_label.setAccessibleName(text)
+            bubble_col.addLayout(voice_row)
+        else:
+            bubble_col.addWidget(self.text_label)
+        # An English caption can be added underneath (si/ta replies).
         self.caption_label = None
         if caption:
             self.caption_label = label(caption, "faint", wrap=True)
             self.caption_label.setTextFormat(Qt.TextFormat.PlainText)
             bubble_col.addWidget(self.caption_label)
-        self.spoken = spoken
-        if spoken:
-            marker = label("🎙 spoken", "faint")
-            marker.setToolTip("Sent by voice. The recording itself was not kept.")
-            bubble_col.addWidget(marker, alignment=Qt.AlignmentFlag.AlignRight)
         self.body = bubble_col  # extra content (cards) can be appended here
         self.bubble.setMaximumWidth(640)
 

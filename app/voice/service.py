@@ -21,7 +21,7 @@ from app.i18n import t
 from app.voice.gemini_live import GeminiLiveRecognizer
 from app.voice.microphone import Recorder, WinmmRecorder
 from app.voice.models import AudioClip, LanguageSupport, SpeakResult, SupportLevel, Transcript, VoiceError
-from app.voice.stt import WhisperRecognizer
+from app.voice.stt import WhisperRecognizer, is_unclear
 from app.voice.tts import SapiSynthesizer, SpeechSynthesizer
 
 logger = logging.getLogger(__name__)
@@ -82,8 +82,8 @@ class VoiceService:
         return LanguageSupport(language=lang, input=level, input_engine=engine, input_note=note,
                                output=out_level, output_voice=voice, output_note=out_note)
 
-    def input_engine_name(self) -> str:
-        if self.live.support("en")[0] is not SupportLevel.UNAVAILABLE:
+    def input_engine_name(self, lang: str = "en") -> str:
+        if self.live.support(lang)[0] is not SupportLevel.UNAVAILABLE:
             return self.live.name
         return self.whisper.name
 
@@ -104,6 +104,8 @@ class VoiceService:
             transcript = self._transcribe(clip, lang)
             if not transcript.text.strip():
                 raise VoiceError("empty", "no words were recognised")
+            if is_unclear(transcript.text, lang, transcript.confidence):
+                raise VoiceError("unclear", "the speech was not recognised clearly")
         finally:
             duration = clip.duration_s
             clip.discard()  # recordings are never kept

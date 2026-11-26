@@ -53,6 +53,13 @@ def script_share(text: str, lang: str) -> float | None:
     return sum(1 for c in letters if pattern.match(c)) / len(letters) if letters else 0.0
 
 
+def is_unclear(text: str, lang: str, confidence: float | None) -> bool:
+    """True when a transcript is too doubtful to send unseen: wrong script for si/ta, or low confidence.
+    Voice messages are sent without a review step, so these are not sent at all."""
+    share = script_share(text, lang)
+    return (share is not None and share < MIN_SCRIPT_SHARE) or (confidence is not None and confidence < LOW_CONFIDENCE)
+
+
 def review_notes(text: str, lang: str, confidence: float | None) -> list[str]:
     """Caveats shown under a transcript preview."""
     language = t(f"voice.lang.{lang}", lang)
