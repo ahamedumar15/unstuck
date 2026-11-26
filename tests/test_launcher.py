@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import HealthState
-from app.ui.launcher import FloatingLauncher, clamp_into, snap_to_edge
+from app.ui.launcher import GLOW_MARGIN, PULSE_PERIOD_MS, AlertGlow, FloatingLauncher, clamp_into, pulse_alpha, snap_to_edge
 from app.ui.styles.theme import PALETTE
 
 pytestmark = pytest.mark.gui
@@ -35,7 +35,7 @@ def _mouse(widget: FloatingLauncher, kind: QEvent.Type, global_pos: QPoint, butt
 
 
 def _drag(widget: FloatingLauncher, dx: int, dy: int) -> None:
-    start = widget.pos() + QPoint(28, 28)
+    start = widget.anchor_rect().center()
     _mouse(widget, QEvent.Type.MouseButtonPress, start)
     _mouse(widget, QEvent.Type.MouseMove, start + QPoint(dx // 2, dy // 2), Qt.MouseButton.NoButton)
     _mouse(widget, QEvent.Type.MouseMove, start + QPoint(dx, dy), Qt.MouseButton.NoButton)
@@ -78,10 +78,10 @@ def test_window_flags_size_and_accessibility(launcher: FloatingLauncher) -> None
                  Qt.WindowType.WindowDoesNotAcceptFocus):
         assert flags & flag
     assert launcher.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    assert launcher.size() == SIZE
+    assert launcher.anchor_rect().size() == SIZE and launcher.size() == SIZE + QSize(2 * GLOW_MARGIN, 2 * GLOW_MARGIN)
     assert launcher.accessibleName() == "Ask Unstuck" and launcher.toolTip() == "Ask Unstuck"
     assert launcher.cursor().shape() is Qt.CursorShape.PointingHandCursor
-    assert launcher.anchor_rect() == QRect(launcher.pos(), SIZE)
+    assert launcher.anchor_rect() == QRect(launcher.circle_pos(), SIZE)
 
 
 def test_a_click_emits_clicked(qtbot, launcher: FloatingLauncher) -> None:
@@ -90,30 +90,31 @@ def test_a_click_emits_clicked(qtbot, launcher: FloatingLauncher) -> None:
 
 
 def test_a_small_wobble_is_still_a_click_but_a_drag_is_not(qtbot, launcher: FloatingLauncher) -> None:
-    launcher.move(300, 300)
+    launcher.move_circle(QPoint(300, 300))
     clicks, moves = [], []
     launcher.clicked.connect(lambda: clicks.append(1))
     launcher.position_changed.connect(lambda *a: moves.append(a))
     _drag(launcher, 3, 2)  # 3.6 px
-    assert clicks == [1] and moves == [] and launcher.pos() == QPoint(300, 300)
+    assert clicks == [1] and moves == [] and launcher.circle_pos() == QPoint(300, 300)
     _drag(launcher, 5, 0)  # more than 4 px
     assert clicks == [1] and len(moves) == 1
 
 
 def test_drag_snaps_to_the_nearest_side_and_reports_once_after_release(qtbot, launcher: FloatingLauncher) -> None:
     avail = QGuiApplication.primaryScreen().availableGeometry()
-    launcher.move(avail.center())
+    launcher.move_circle(avail.center())
     moves = []
     launcher.position_changed.connect(lambda *a: moves.append(a))
-    start = launcher.pos() + QPoint(28, 28)
+    start = launcher.anchor_rect().center()
     _mouse(launcher, QEvent.Type.MouseButtonPress, start)
     for step in range(1, 6):
         _mouse(launcher, QEvent.Type.MouseMove, start + QPoint(-60 * step, 10), Qt.MouseButton.NoButton)
     assert moves == []  # never while dragging
     _mouse(launcher, QEvent.Type.MouseButtonRelease, start + QPoint(-300, 10), buttons=Qt.MouseButton.NoButton)
     name = QGuiApplication.primaryScreen().name()
-    assert moves == [(name, avail.x() + 8, launcher.y())]
-    assert launcher.x() == avail.x() + 8 and avail.y() <= launcher.y() <= avail.bottom() - 56
+    circle = launcher.circle_pos()
+    assert moves == [(name, avail.x() + 8, circle.y())]
+    assert circle.x() == avail.x() + 8 and avail.y() <= circle.y() <= avail.bottom() - 56
 
 
 def test_right_click_asks_for_the_menu_with_the_global_position(qtbot, launcher: FloatingLauncher) -> None:
@@ -121,15 +122,15 @@ def test_right_click_asks_for_the_menu_with_the_global_position(qtbot, launcher:
     launcher.context_menu_requested.connect(got.append)
     clicks = []
     launcher.clicked.connect(lambda: clicks.append(1))
-    QTest.mouseClick(launcher, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, QPoint(10, 12))
-    assert got == [launcher.mapToGlobal(QPoint(10, 12))] and clicks == []
+    QTest.mouseClick(launcher, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, launcher.rect().center() + QPoint(10, 12))
+    assert got == [launcher.mapToGlobal(launcher.rect().center() + QPoint(10, 12))] and clicks == []
 
 
 # --- status dot -------------------------------------------------------------------------------------
 
 
 def _dot_pixel(launcher: FloatingLauncher) -> QColor:
-    return QColor(launcher.grab().toImage().pixel(46, 10))
+    return QColor(launcher.grab().toImage().pixel(46 + GLOW_MARGIN, 10 + GLOW_MARGIN))
 
 
 @pytest.mark.parametrize(("state", "color"), [(HealthState.WARNING, PALETTE.warning),
@@ -150,15 +151,15 @@ def test_no_dot_when_healthy_and_tooltip_falls_back(launcher: FloatingLauncher, 
 
 def test_hover_and_press_change_the_fill(launcher: FloatingLauncher) -> None:
     def disc() -> str:  # a pixel inside the disc, away from the bubble
-        return QColor(launcher.grab().toImage().pixel(6, 28)).name()
+        return QColor(launcher.grab().toImage().pixel(6 + GLOW_MARGIN, 28 + GLOW_MARGIN)).name()
 
     QApplication.sendEvent(launcher, QEvent(QEvent.Type.Leave))  # the offscreen cursor starts over the widget
     assert disc() == PALETTE.accent
     QApplication.sendEvent(launcher, QEvent(QEvent.Type.Enter))
     assert disc() == PALETTE.accent_hover
-    _mouse(launcher, QEvent.Type.MouseButtonPress, launcher.pos() + QPoint(28, 28))
+    _mouse(launcher, QEvent.Type.MouseButtonPress, launcher.anchor_rect().center())
     assert disc() == PALETTE.accent_pressed
-    _mouse(launcher, QEvent.Type.MouseButtonRelease, launcher.pos() + QPoint(28, 28), buttons=Qt.MouseButton.NoButton)
+    _mouse(launcher, QEvent.Type.MouseButtonRelease, launcher.anchor_rect().center(), buttons=Qt.MouseButton.NoButton)
     QApplication.sendEvent(launcher, QEvent(QEvent.Type.Leave))
     assert disc() == PALETTE.accent
 
@@ -169,27 +170,120 @@ def test_hover_and_press_change_the_fill(launcher: FloatingLauncher) -> None:
 def test_default_position_is_the_right_edge_vertically_centred(launcher: FloatingLauncher) -> None:
     launcher.restore_position({})
     avail = QGuiApplication.primaryScreen().availableGeometry()
-    assert launcher.x() == avail.x() + avail.width() - 56 - 8
-    assert launcher.y() == avail.y() + (avail.height() - 56) // 2
+    assert launcher.circle_pos().x() == avail.x() + avail.width() - 56 - 8
+    assert launcher.circle_pos().y() == avail.y() + (avail.height() - 56) // 2
 
 
 def test_saved_position_is_restored_and_clamped_on_the_screen(launcher: FloatingLauncher) -> None:
     screen = QGuiApplication.primaryScreen()
     avail = screen.availableGeometry()
     launcher.restore_position({screen.name(): [avail.x() + 20, avail.y() + 90]})
-    assert launcher.pos() == QPoint(avail.x() + 20, avail.y() + 90)
+    assert launcher.circle_pos() == QPoint(avail.x() + 20, avail.y() + 90)
     launcher.restore_position({screen.name(): [99999, -400]})  # the spot is off-screen now
-    assert launcher.pos() == QPoint(avail.right() + 1 - 56, avail.y())
+    assert launcher.circle_pos() == QPoint(avail.right() + 1 - 56, avail.y())
 
 
 def test_a_saved_position_for_a_screen_that_is_gone_uses_the_default(launcher: FloatingLauncher) -> None:
     launcher.restore_position({"DISPLAY9-gone": [10, 10]})
     avail = QGuiApplication.primaryScreen().availableGeometry()
-    assert launcher.x() == avail.x() + avail.width() - 56 - 8
+    assert launcher.circle_pos().x() == avail.x() + avail.width() - 56 - 8
 
 
 def test_it_comes_back_on_screen_when_a_monitor_goes_away(qtbot, launcher: FloatingLauncher) -> None:
     screen = QGuiApplication.primaryScreen()
-    launcher.move(5000, 4000)  # where a second monitor used to be
+    launcher.move_circle(QPoint(5000, 4000))  # where a second monitor used to be
     QGuiApplication.instance().screenRemoved.emit(screen)
-    assert screen.availableGeometry().contains(launcher.geometry())
+    assert screen.availableGeometry().contains(launcher.anchor_rect())
+
+
+# --- alert glow ---------------------------------------------------------------------------------------
+
+
+def _glow_pixel(launcher: FloatingLauncher, dx: int = 4) -> QColor:
+    """A pixel in the halo, just outside the left edge of the disc."""
+    return QColor.fromRgba(launcher.grab().toImage().pixel(GLOW_MARGIN - dx, GLOW_MARGIN + 28))
+
+
+def test_set_alert_modes_and_property(launcher: FloatingLauncher) -> None:
+    assert launcher.alert_glow is AlertGlow.OFF and _glow_pixel(launcher).alpha() == 0
+    launcher.set_alert(AlertGlow.STEADY)
+    assert launcher.alert_glow is AlertGlow.STEADY
+    halo = _glow_pixel(launcher)
+    assert halo.alpha() > 40 and halo.red() > halo.blue()  # a red halo outside the disc
+    launcher.set_alert(AlertGlow.OFF)
+    assert launcher.alert_glow is AlertGlow.OFF and _glow_pixel(launcher).alpha() == 0
+
+
+def test_glow_does_not_replace_the_dot(launcher: FloatingLauncher) -> None:
+    launcher.set_status(HealthState.ERROR, "Memory is almost full")
+    launcher.set_alert(AlertGlow.STEADY)
+    assert _dot_pixel(launcher).name() == PALETTE.error and launcher.toolTip() == "Memory is almost full"
+
+
+def test_pulse_runs_only_when_pulsing_and_visible(qtbot, launcher: FloatingLauncher) -> None:
+    running = launcher._pulse.isActive  # noqa: SLF001
+    assert not running()
+    launcher.set_alert(AlertGlow.PULSE)
+    assert running()
+    launcher.hide()
+    assert not running()
+    launcher.show()
+    assert running()
+    launcher.set_alert(AlertGlow.STEADY)
+    assert not running()
+    launcher.set_alert(AlertGlow.PULSE)
+    launcher.set_alert(AlertGlow.OFF)
+    assert not running()
+
+
+def test_pulse_set_while_hidden_starts_on_show(qtbot) -> None:
+    widget = FloatingLauncher()
+    qtbot.addWidget(widget)
+    widget.set_alert(AlertGlow.PULSE)
+    assert not widget._pulse.isActive()  # noqa: SLF001
+    widget.show()
+    assert widget._pulse.isActive()  # noqa: SLF001
+
+
+def test_pulse_breathes_slowly_and_smoothly_between_its_limits() -> None:
+    assert PULSE_PERIOD_MS >= 1600
+    samples = [pulse_alpha(ms) for ms in range(0, PULSE_PERIOD_MS, 20)]
+    assert min(samples) == pytest.approx(0.25) and max(samples) == pytest.approx(0.8)
+    assert max(abs(a - b) for a, b in zip(samples, samples[1:], strict=False)) < 0.03  # no jumps: not a blink
+    assert pulse_alpha(0) == pytest.approx(pulse_alpha(PULSE_PERIOD_MS))
+
+
+def test_circle_stays_the_meaning_of_position(launcher: FloatingLauncher) -> None:
+    launcher.set_alert(AlertGlow.STEADY)
+    launcher.move_circle(QPoint(300, 300))
+    assert launcher.anchor_rect() == QRect(300, 300, 56, 56)
+    assert launcher.width() == 56 + 2 * GLOW_MARGIN
+
+
+def test_presses_in_the_glow_margin_are_ignored(qtbot, launcher: FloatingLauncher) -> None:
+    launcher.set_alert(AlertGlow.STEADY)
+    clicks, got = [], []
+    launcher.clicked.connect(lambda: clicks.append(1))
+    launcher.context_menu_requested.connect(got.append)
+    QTest.mouseClick(launcher, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(3, 3))
+    QTest.mouseClick(launcher, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, QPoint(3, 40))
+    start = launcher.pos()
+    _mouse(launcher, QEvent.Type.MouseButtonPress, launcher.pos() + QPoint(2, 40))
+    _mouse(launcher, QEvent.Type.MouseMove, launcher.pos() + QPoint(80, 40), Qt.MouseButton.NoButton)
+    assert clicks == [] and got == [] and launcher.pos() == start
+    _mouse(launcher, QEvent.Type.MouseButtonRelease, launcher.pos() + QPoint(80, 40), buttons=Qt.MouseButton.NoButton)
+    QTest.mouseClick(launcher, Qt.MouseButton.LeftButton)  # the disc itself still works
+    assert clicks == [1]
+
+
+def test_accessible_description_set_and_cleared(launcher: FloatingLauncher) -> None:
+    assert launcher.accessibleDescription() == ""
+    launcher.set_alert(AlertGlow.PULSE)
+    assert launcher.accessibleDescription() == "Problem detected. Click to see the fix."
+    launcher.set_status(HealthState.ERROR, "Disk is full")  # the glow's message wins while it is on
+    assert launcher.accessibleDescription() == "Problem detected. Click to see the fix."
+    assert launcher.toolTip() == "Disk is full"
+    launcher.set_alert(AlertGlow.OFF)
+    assert launcher.accessibleDescription() == "Disk is full"
+    launcher.set_status(HealthState.OK, "")
+    assert launcher.accessibleDescription() == ""

@@ -142,7 +142,7 @@ class SettingsPage(Page):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
                        self.network_toggle, self.speak_replies_toggle, self.live_toggle,
-                       self.startup_toggle, self.background_toggle):
+                       self.startup_toggle, self.background_toggle, self.alerts_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -446,6 +446,12 @@ class SettingsPage(Page):
         card.body.addWidget(setting_row(
             "Start without opening the dashboard (after the first run)",
             "Unstuck starts quietly with the floating icon or tray icon.", self.background_toggle))
+        self.alerts_toggle = ToggleSwitch()
+        self.alerts_toggle.setAccessibleName("Glow red and prepare a fix when the dot stays red")
+        card.body.addWidget(setting_row(
+            "Glow red and prepare a fix when the dot stays red",
+            "When CPU, memory or a drive stays in the red for a few seconds, the floating icon glows and Unstuck "
+            "has a diagnosis and fix ready in the chat. It never fixes anything on its own.", self.alerts_toggle))
         card.body.addStretch(1)
         return card
 
@@ -504,6 +510,7 @@ class SettingsPage(Page):
             "launcher_mode": LauncherMode(self.launcher_combo.currentData()),
             "start_with_windows": self.startup_toggle.isChecked(),
             "start_in_background": self.background_toggle.isChecked(),
+            "critical_alerts_enabled": self.alerts_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -517,7 +524,7 @@ class SettingsPage(Page):
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.voice_model_combo, self.speak_replies_toggle, self.live_toggle,
-                   self.launcher_combo, self.startup_toggle, self.background_toggle)
+                   self.launcher_combo, self.startup_toggle, self.background_toggle, self.alerts_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -541,6 +548,7 @@ class SettingsPage(Page):
         self.launcher_combo.setCurrentIndex(self.launcher_combo.findData(s.launcher_mode))
         self.startup_toggle.setChecked(s.start_with_windows)
         self.background_toggle.setChecked(s.start_in_background)
+        self.alerts_toggle.setChecked(s.critical_alerts_enabled)
         for w in widgets:
             w.blockSignals(False)
 
