@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
 from app.config import LauncherMode
@@ -339,6 +339,43 @@ def test_start_up_rules(background, first_run, start_in_background, mode, expect
     assert should_show_dashboard(
         background=background, first_run=first_run, start_in_background=start_in_background, launcher_mode=mode,
     ) is expected
+
+
+# --- the app ending without the Quit menu: Windows sign-out and shutdown (review #5) ---------------------
+
+
+class FakeApp(QObject):
+    """Just the signal Qt emits when the event loop is ending, however it ended."""
+
+    aboutToQuit = Signal()  # noqa: N815
+
+
+def stopped_records(ctx: AppContext) -> list:
+    return [e for e in ctx.audit.list_recent(200) if e.event_type == "app.stopped"]
+
+
+def test_the_app_ending_without_the_quit_menu_runs_the_same_cleanup(make_shell, ctx: AppContext, quits: list[int]) -> None:
+    from app.main import stop_when_app_ends
+
+    s = make_shell()
+    s.start(background=True)
+    app = FakeApp()
+    stop_when_app_ends(app, s)
+    assert not stopped_records(ctx)
+    app.aboutToQuit.emit()  # what Qt does when Windows signs out or shuts down
+    assert len(stopped_records(ctx)) == 1 and quits == [1]
+    app.aboutToQuit.emit()  # and again, or the Quit menu on top: nothing is done twice
+    s.quit()
+    assert len(stopped_records(ctx)) == 1
+
+
+def test_shutting_the_context_down_twice_writes_one_record_and_cancels_checks_once(
+        ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled: list[int] = []
+    monkeypatch.setattr(type(ctx.verification), "cancel", lambda self: cancelled.append(1))
+    ctx.shutdown()
+    ctx.shutdown()
+    assert len(stopped_records(ctx)) == 1 and cancelled == [1]
 
 
 # --- red alert: glow and a fix prepared in the background once a limit stays red -----------------------

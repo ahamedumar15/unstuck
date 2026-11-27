@@ -90,6 +90,7 @@ class AppContext:
     _verification: VerificationService | None = field(default=None)
     _voice: VoiceService | None = field(default=None)
     _tickets: TicketService | None = field(default=None)
+    _stopped: bool = field(default=False)
 
     @property
     def engine(self) -> DiagnosticEngine:
@@ -262,6 +263,11 @@ class AppContext:
         return new_settings
 
     def shutdown(self) -> None:
+        """Cancel running checks, stop monitoring and record the stop. Safe to call twice (Quit, then the app
+        ending, or Windows signing out)."""
+        if self._stopped:
+            return
+        self._stopped = True
         self.events.publish(EventNames.APP_STOPPING)
         if self._verification is not None:
             self._verification.cancel()  # unfinished observations stop; no half-measured verdicts

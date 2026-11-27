@@ -99,11 +99,18 @@ def run_gui(background: bool = False) -> int:
     ctx.start_monitoring()  # background threads; the UI only reads the results
     shell = AppShell(ctx)
     instance_server.show_requested.connect(shell.open_chat)
+    stop_when_app_ends(app, shell)
     shell.start(background=background)
     try:
         return app.exec()
     finally:
-        ctx.monitoring.stop()
+        shell.quit()  # however the loop ended; does nothing if the Quit menu already did it
+
+
+def stop_when_app_ends(app, shell) -> None:  # noqa: ANN001
+    """Windows sign-out and shutdown end the event loop without the Quit menu: run the same cleanup then
+    (cancel running checks, stop monitoring, write "app stopped"). ``shell.quit`` is safe to call twice."""
+    app.aboutToQuit.connect(shell.quit)
 
 
 def main(argv: list[str] | None = None) -> int:
