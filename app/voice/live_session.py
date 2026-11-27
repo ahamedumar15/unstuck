@@ -79,6 +79,7 @@ class LiveVoiceSession:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready = threading.Event()
         self._start_error: VoiceError | None = None
+        self._failure: VoiceError | None = None  # set when something we started in the background failed
         self._closing = False
         # state below is touched only on the session's loop
         self._audio_q: asyncio.Queue[bytes] | None = None
@@ -192,6 +193,8 @@ class LiveVoiceSession:
                     error = VoiceError("live_disconnected", "the Gemini Live session disconnected")
                 else:
                     raise VoiceError("live_unavailable", friendly_error(last)) from last
+            if error is None and self._failure is not None:  # stopped because sending text to speak failed
+                error = self._failure
         except VoiceError as exc:
             error = exc
         except Exception as exc:  # never let a thread die silently
@@ -267,7 +270,18 @@ class LiveVoiceSession:
     def _queue_say(self, text: str) -> None:
         self._say_q.append(text)
         if not (self._say_open or self._user_turn_open) and self._session is not None:
-            asyncio.get_running_loop().create_task(self._send_next(self._session))
+            task = asyncio.get_running_loop().create_task(self._send_next(self._session))
+            task.add_done_callback(self._say_task_done)
+
+    def _say_task_done(self, task: asyncio.Task) -> None:
+        """Nobody awaits the task that sends a reply to be spoken, so a failure would vanish and the session
+        would look busy. Treat it as the connection failing: end the session and report it."""
+        if task.cancelled() or task.exception() is None:
+            return
+        logger.warning("Could not send a reply to be spoken: %s", task.exception())
+        self._failure = VoiceError("live_disconnected", "Unstuck could not speak: the voice connection failed")
+        if self._stop is not None:
+            self._stop.set()
 
     async def _send_next(self, session: Any) -> None:
         if not self._say_q or self._say_open or self._user_turn_open:

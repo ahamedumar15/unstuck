@@ -28,6 +28,7 @@ class FakeLive:
     def __init__(self, fail_models: tuple[str, ...] = (), close_delay: float = 0.0) -> None:
         self.fail_models = fail_models
         self.close_delay = close_delay  # how long the server takes to say goodbye when the session closes
+        self.fail_text_sends = False  # the connection broke: text to speak can no longer be sent
         self.models_tried: list[str] = []
         self.configs: list = []
         self.sent: list[dict] = []
@@ -55,6 +56,8 @@ class FakeLive:
         return Ctx()
 
     async def send_realtime_input(self, **kw) -> None:  # noqa: ANN003
+        if "text" in kw and self.fail_text_sends:
+            raise ConnectionError("the websocket closed")
         self.sent.append(kw)
 
     async def receive(self):  # noqa: ANN201
@@ -234,6 +237,16 @@ def test_the_server_closing_the_session_is_reported(live) -> None:  # noqa: ANN0
     live.fake.push(message(go_away=True))
     wait_for(lambda: live.closed)
     assert isinstance(live.closed[0], VoiceError) and live.closed[0].code == "live_disconnected"
+
+
+def test_a_reply_that_cannot_be_sent_ends_the_session_with_an_error_instead_of_staying_busy(live) -> None:  # noqa: ANN001
+    """Review S-b: the failure happened in a background task nobody awaited, so it was swallowed and the session
+    looked busy ("Speaking") until the 60 s watchdog."""
+    live.fake.fail_text_sends = True
+    live.session.say("Close chrome.exe.")
+    wait_for(lambda: live.closed)  # the orb can show an error at once
+    assert isinstance(live.closed[0], VoiceError) and live.closed[0].code == "live_disconnected"
+    assert not live.session.speaking
 
 
 def test_closing_does_not_wait_for_a_slow_goodbye_from_the_server() -> None:
