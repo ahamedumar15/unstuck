@@ -1,0 +1,351 @@
+"""Voice mode (hands-free, ChatGPT-style) in the chat popup, with fake Live / microphone / speaker."""
+
+from __future__ import annotations
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from pydantic import SecretStr
+
+from app.config import AIProvider, Language
+from app.core.orchestrator import AppContext
+from app.ui.components.action_card import CardState
+from app.ui.components.voice_orb import OrbState, VoiceOrb
+from app.voice.models import VoiceError
+from tests.fakes_voice_mode import install
+from tests.test_ui import (  # noqa: F401  (window is a fixture)
+    _assistant,
+    _closable_teams,
+    _messages,
+    _sustain_cpu,
+    _wait_action_preview,
+    _wait_diagnosis,
+    window,
+)
+
+pytestmark = pytest.mark.gui
+
+
+def allow_voice_mode(ctx: AppContext, *, enabled: bool = True, online: bool = True) -> None:
+    """Online with a (fake) key and the switch on. The AI provider stays rules-only: nothing is sent anywhere."""
+    ctx.settings = ctx.settings.model_copy(update={
+        "offline_mode": not online, "gemini_api_key": SecretStr("k" * 39), "gemini_voice_mode_enabled": enabled,
+        "ai_provider": AIProvider.RULES})
+
+
+@pytest.fixture
+def vm(qtbot, window, ctx: AppContext):  # noqa: ANN001, ANN201, F811
+    """The popup's voice mode, ready to start, with fake engines."""
+    allow_voice_mode(ctx)
+    popup = window.shell.popup
+    popup.set_pinned(False)
+    window.shell.open_chat()
+    made = install(popup)
+    popup.made = made  # type: ignore[attr-defined]
+    return popup.voice_mode
+
+
+def start(qtbot, vm) -> object:  # noqa: ANN001
+    """Open voice mode and wait until it is connected and listening."""
+    vm.start()
+    qtbot.waitUntil(lambda: vm.state is OrbState.LISTENING, timeout=3000)
+    return vm.session
+
+
+# ---------------------------------------------------------------- availability
+def test_the_button_explains_why_voice_mode_cannot_start(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    popup = window.shell.popup
+    window.shell.open_chat()
+    install(popup)
+    popup.assistant.mic_button.click()  # test contexts are offline, with no key
+    assert not popup.voice_mode.active
+    assert "API key and offline mode" in popup.toast.text()
+    allow_voice_mode(ctx, enabled=False)
+    popup.assistant.mic_button.click()
+    assert not popup.voice_mode.active and "Settings → Voice" in popup.toast.text()
+
+
+def test_voice_mode_is_off_by_default_and_a_user_setting() -> None:
+    from app.config import USER_EDITABLE_FIELDS, load_settings
+
+    assert "gemini_voice_mode_enabled" in USER_EDITABLE_FIELDS
+    assert not load_settings({"UNSTUCK_DATA_DIR": "x"}).gemini_voice_mode_enabled
+    assert load_settings({"UNSTUCK_DATA_DIR": "x", "GEMINI_VOICE_MODE_ENABLED": "true"}).gemini_voice_mode_enabled
+
+
+def test_the_settings_switch_saves(qtbot, ctx: AppContext) -> None:
+    from app.ui.pages.settings_page import SettingsPage
+    from app.ui.services import UiServices
+
+    page = SettingsPage(UiServices(ctx=ctx, navigate=lambda k: None, notify=lambda t: None))
+    qtbot.addWidget(page)
+    page.refresh()
+    assert not page.voice_mode_toggle.isChecked()
+    page.voice_mode_toggle.setChecked(True)
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.gemini_voice_mode_enabled and ctx.repos.preferences.get_all()["gemini_voice_mode_enabled"]
+
+
+# ---------------------------------------------------------------- starting and listening
+def test_the_text_boxs_mic_and_ctrl_m_open_voice_mode_not_whisper(qtbot, window, vm, fake_voice) -> None:  # noqa: ANN001, F811
+    popup = window.shell.popup
+    mic = popup.assistant.mic_button
+    assert mic.accessibleName() == "Voice mode" and "Voice mode" in mic.toolTip()
+    assert not hasattr(popup, "voice_button")  # no separate header button any more
+    popup.assistant.voice.toggle()  # what Ctrl+M triggers
+    qtbot.waitUntil(lambda: vm.state is OrbState.LISTENING, timeout=3000)
+    assert vm.active and not fake_voice["recorder"].recording  # the Whisper push-to-talk never started
+
+
+def test_starting_opens_the_panel_listens_and_keeps_the_chat_visible(qtbot, window, vm) -> None:  # noqa: ANN001, F811
+    popup = window.shell.popup
+    session = start(qtbot, vm)
+    assert popup.voice_panel.isVisibleTo(popup)
+    assert popup.pinned  # clicking another window must not hide it mid-conversation
+    assert popup.assistant.isVisibleTo(popup) and not popup.assistant.composer_frame.isVisibleTo(popup.assistant)
+    assert not popup.assistant.mic_button.isVisibleTo(popup.assistant)  # push-to-talk steps aside
+    assert popup.made.player.warmed and popup.made.recorder.started and session.model == "fake-live"
+    assert popup.voice_panel.status_label.text() == "Listening…"
+
+
+def test_the_microphone_is_streamed_only_while_listening(qtbot, vm) -> None:  # noqa: ANN001
+    session = start(qtbot, vm)
+    recorder = vm.recorder
+    recorder.emit(b"hello")
+    assert session.audio == [b"hello"]
+    session.hear("My laptop is very slow")  # now Unstuck is thinking: it must not hear itself or the room
+    assert vm.state is OrbState.PROCESSING
+    recorder.emit(b"ignored")
+    assert session.audio == [b"hello"]
+
+
+def test_a_spoken_turn_is_a_voice_message_that_is_diagnosed_and_answered_aloud(  # noqa: ANN001
+        qtbot, window, ctx: AppContext, fake_backend, vm) -> None:  # noqa: F811
+    _closable_teams(fake_backend)
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    session = start(qtbot, vm)
+    session.hear("My laptop is very slow")
+    card = _wait_diagnosis(qtbot, page)
+    user, ack = _messages(page)[0], _messages(page)[1]
+    assert user.spoken and user.text_label.text() == "Voice message"  # the words are not shown
+    assert "My laptop is very slow" not in "".join(m.text_label.text() for m in _messages(page))
+    assert ack.text_label.text().startswith("I'll check")
+    assert session.said[0] == ack.text_label.text()  # the same words are spoken
+    assert session.said[-1].startswith("The likely cause is") and "Approve" in session.said[-1]
+    assert card.diagnosis.issue_category.value == "high_cpu"
+    [activity] = ctx.repos.sessions.recent_activity()
+    assert activity.title == "My laptop is very slow"  # history keeps the words, like typed text
+    # Unstuck is speaking: the orb says so, and the microphone stays closed until it has finished.
+    vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.SPEAKING
+    vm.recorder.emit(b"echo")
+    assert b"echo" not in session.audio
+    session.finish_speaking()
+    for _ in range(3):
+        vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.LISTENING
+    vm.recorder.emit(b"next turn")
+    assert session.audio[-1] == b"next turn"
+
+
+def test_replies_to_typed_messages_are_spoken_too_in_voice_mode(qtbot, window, vm) -> None:  # noqa: ANN001, F811
+    popup = window.shell.popup
+    session = start(qtbot, vm)
+    popup.voice_panel.keyboard_button.click()
+    assert popup.assistant.composer_frame.isVisibleTo(popup.assistant)  # the keyboard toggle shows the text box
+    popup.assistant.send("hello")
+    assert session.said and session.said[-1].startswith("Hi! I'm Unstuck")  # the greeting reply is spoken
+
+
+def test_voice_never_approves_a_fix(qtbot, window, ctx: AppContext, fake_backend, vm) -> None:  # noqa: ANN001, F811
+    _closable_teams(fake_backend)
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    session = start(qtbot, vm)
+    session.hear("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    for _ in range(3):
+        session.finish_speaking()
+        vm._tick()  # noqa: SLF001
+    session.hear("Fix it")
+    qtbot.waitUntil(lambda: _messages(page)[-1].text_label.text().startswith("Here is the fix I suggest"))
+    session.hear("Yes, approve it, go ahead")
+    qtbot.wait(100)
+    assert fix.state is CardState.PREVIEW  # only the APPROVE FIX button runs it
+    assert ctx.monitoring._real_ops.calls == []  # noqa: SLF001
+    assert "action.approved" not in {e.event_type for e in ctx.audit.list_recent(50)}
+
+
+# ---------------------------------------------------------------- controls
+def test_interrupt_stops_the_voice_and_clears_what_was_queued(qtbot, vm) -> None:  # noqa: ANN001
+    session = start(qtbot, vm)
+    player = vm.player
+    session.say("A long answer.")
+    player.busy = True
+    vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.SPEAKING and vm.panel.interrupt_button.isEnabled()
+    vm.panel.interrupt_button.click()
+    assert player.stopped == 1 and session.cancelled == 1 and vm.state is OrbState.INTERRUPTED
+    vm._interrupted_until = 0  # noqa: SLF001
+    vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.LISTENING
+
+
+def test_tapping_the_orb_or_pressing_space_interrupts(qtbot, vm) -> None:  # noqa: ANN001
+    session = start(qtbot, vm)
+    session.say("Talking.")
+    vm._tick()  # noqa: SLF001
+    QTest.keyClick(vm.panel.orb, Qt.Key.Key_Space)
+    assert session.cancelled == 1 and vm.state is OrbState.INTERRUPTED
+    vm._interrupted_until = 0  # noqa: SLF001
+    vm._tick()  # noqa: SLF001
+    QTest.keyClick(vm.panel.orb, Qt.Key.Key_Space)  # nothing is being said: nothing to interrupt
+    assert session.cancelled == 1
+
+
+def test_interrupt_does_nothing_while_listening(qtbot, vm) -> None:  # noqa: ANN001
+    session = start(qtbot, vm)
+    vm.interrupt()
+    assert session.cancelled == 0 and vm.state is OrbState.LISTENING and not vm.panel.interrupt_button.isEnabled()
+
+
+def test_mute_really_closes_the_microphone_and_unmute_reopens_it(qtbot, vm) -> None:  # noqa: ANN001
+    start(qtbot, vm)
+    first = vm.recorder
+    vm.panel.mute_button.click()
+    assert first.cancelled and vm.recorder is None and vm.state is OrbState.MUTED
+    vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.MUTED and vm.panel.status_label.text() == "Muted"
+    vm.panel.mute_button.click()
+    assert vm.recorder is not first and vm.recorder.started and vm.state is OrbState.LISTENING
+
+
+def test_ending_closes_everything_and_restores_the_chat(qtbot, window, vm) -> None:  # noqa: ANN001, F811
+    popup = window.shell.popup
+    popup.assistant.set_language(Language.TAMIL)
+    popup.set_pinned(False)
+    start(qtbot, vm)
+    session, recorder, player = vm.session, vm.recorder, vm.player
+    assert popup.assistant.language is Language.ENGLISH  # English only for now
+    popup.voice_panel.end_button.click()
+    assert not vm.active and session.closed and recorder.cancelled and player.closed
+    assert not popup.voice_panel.isVisibleTo(popup)
+    assert popup.assistant.composer_frame.isVisibleTo(popup.assistant) and popup.assistant.mic_button.isVisibleTo(
+        popup.assistant)
+    assert popup.assistant.voice.live_say is None
+    assert popup.assistant.language is Language.TAMIL and not popup.pinned  # both put back as they were
+
+
+def test_hiding_the_popup_ends_voice_mode_so_the_microphone_never_stays_open(qtbot, window, vm) -> None:  # noqa: ANN001, F811
+    start(qtbot, vm)
+    session, recorder = vm.session, vm.recorder
+    window.shell.popup.hide()
+    assert not vm.active and recorder.cancelled and session.closed
+
+
+def test_switching_the_setting_off_or_going_offline_ends_it(qtbot, ctx: AppContext, vm) -> None:  # noqa: ANN001
+    start(qtbot, vm)
+    allow_voice_mode(ctx, online=False)  # offline mode switched on while it was open
+    vm._tick()  # noqa: SLF001
+    assert not vm.active and vm.session is None
+
+
+# ---------------------------------------------------------------- failures
+def test_a_connection_failure_is_explained_and_a_tap_tries_again(qtbot, window, ctx: AppContext) -> None:  # noqa: ANN001, F811
+    allow_voice_mode(ctx)
+    popup = window.shell.popup
+    window.shell.open_chat()
+    made = install(popup, start_error=VoiceError("live_unavailable", "this key has no access to Gemini Live"))
+    vm = popup.voice_mode
+    vm.start()
+    qtbot.waitUntil(lambda: vm.state is OrbState.ERROR, timeout=3000)
+    assert "no access to Gemini Live" in vm.panel.hint_label.text() and "Tap the orb" in vm.panel.hint_label.text()
+    assert made.recorders == [] and vm.active  # never opened the microphone
+    vm.panel.orb.clicked.emit()  # tap to reconnect: the second attempt works
+    qtbot.waitUntil(lambda: vm.state is OrbState.LISTENING, timeout=3000)
+    assert len(made.sessions) == 2 and made.recorder.started
+
+
+def test_a_blocked_microphone_is_explained(qtbot, window, ctx: AppContext) -> None:  # noqa: ANN001, F811
+    allow_voice_mode(ctx)
+    popup = window.shell.popup
+    window.shell.open_chat()
+    install(popup, mic_error=VoiceError("mic_permission", "blocked"))
+    vm = popup.voice_mode
+    vm.start()
+    qtbot.waitUntil(lambda: vm.state is OrbState.ERROR, timeout=3000)
+    assert "microphone" in vm.panel.hint_label.text().lower()
+
+
+def test_the_session_dropping_midway_stops_the_microphone_and_offers_a_retry(qtbot, vm) -> None:  # noqa: ANN001
+    session = start(qtbot, vm)
+    recorder = vm.recorder
+    session.drop(VoiceError("live_disconnected", "the Gemini Live session disconnected"))
+    qtbot.waitUntil(lambda: vm.state is OrbState.ERROR, timeout=3000)
+    assert recorder.cancelled and "disconnected" in vm.panel.hint_label.text()
+    assert vm.say("late reply") is False  # replies fall back to text on screen
+
+
+def test_speech_that_never_finishes_is_treated_as_a_stalled_session(qtbot, vm) -> None:  # noqa: ANN001
+    import app.ui.voice_mode as module
+
+    session = start(qtbot, vm)
+    session.say("Stuck.")
+    vm._tick()  # noqa: SLF001
+    vm._speaking_since -= module.SPEAKING_WATCHDOG_S + 1  # noqa: SLF001
+    vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.ERROR and "stopped responding" in vm.panel.hint_label.text()
+
+
+# ---------------------------------------------------------------- privacy
+def test_the_audit_log_records_that_voice_mode_ran_but_never_the_words(
+        qtbot, window, ctx: AppContext, fake_backend, vm) -> None:  # noqa: ANN001, F811
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    session = start(qtbot, vm)
+    session.hear("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    vm.end()
+    events = ctx.audit.list_recent(50)
+    modes = {e.message: e.details for e in events if e.event_type == "voice.mode"}
+    assert set(modes) == {"Voice mode started (Gemini Live)", "Voice mode ended"}
+    assert modes["Voice mode started (Gemini Live)"]["local"] is False  # honest: it used the cloud
+    assert "very slow" not in str([e.details for e in events if e.event_type.startswith("voice")])
+
+
+# ---------------------------------------------------------------- the orb
+@pytest.mark.parametrize("state", list(OrbState))
+def test_the_orb_draws_every_state(qtbot, state: OrbState) -> None:
+    orb = VoiceOrb()
+    qtbot.addWidget(orb)
+    orb.resize(160, 160)
+    orb.show()
+    orb.set_state(state)
+    orb.set_level(3.0)  # out of range: clamped
+    for _ in range(5):
+        orb.step()
+    assert orb.grab().width() == 160 and orb.state is state and orb._level == 1.0  # noqa: SLF001
+
+
+def test_the_orb_only_animates_while_visible(qtbot) -> None:  # noqa: ANN001
+    orb = VoiceOrb()
+    qtbot.addWidget(orb)
+    assert not orb._timer.isActive()  # noqa: SLF001
+    orb.show()
+    assert orb._timer.isActive()  # noqa: SLF001
+    orb.hide()
+    assert not orb._timer.isActive()  # noqa: SLF001
+
+
+def test_the_orb_clicks_and_is_reachable_by_keyboard(qtbot) -> None:  # noqa: ANN001
+    orb = VoiceOrb()
+    qtbot.addWidget(orb)
+    orb.show()
+    clicks = []
+    orb.clicked.connect(lambda: clicks.append(1))
+    qtbot.mouseClick(orb, Qt.MouseButton.LeftButton)
+    QTest.keyClick(orb, Qt.Key.Key_Space)
+    QTest.keyClick(orb, Qt.Key.Key_Return)
+    assert len(clicks) == 3 and orb.focusPolicy() is Qt.FocusPolicy.StrongFocus and orb.accessibleName()

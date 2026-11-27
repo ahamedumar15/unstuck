@@ -6,7 +6,7 @@ working. Recordings exist only in memory and are discarded right after transcrip
 
 Code: `app/voice/` (models, microphone, stt, tts, gemini_live, service, conversation), UI in
 `app/ui/voice_controller.py` and `app/ui/components/voice_bar.py`, strings in
-`app/i18n/voice_catalog.py`.
+`app/i18n/voice_catalog.py`. Hands-free **Voice mode** (orb, Gemini Live) is described below.
 
 ## What actually supports Sinhala and Tamil (investigated, not assumed)
 
@@ -102,6 +102,60 @@ This is studio speech, so real-world accuracy will be lower. Tamil has not been 
 - **Falls back safely:** on quota, network or API errors, the same clip is transcribed locally.
 - **Privacy:** when the flag is on, Sinhala/Tamil recordings are sent to Google for transcription.
   Unstuck keeps no copy, and the audit log records `local: false` but never the words.
+
+## Voice mode: a hands-free conversation (Gemini Live, English only for now)
+
+A ChatGPT-style voice screen inside the chat popup. In the popup the **mic icon in the text box**
+(or `Ctrl+M`) opens it; there is no Whisper push-to-talk there any more (the older push-to-talk code
+remains for the dashboard's assistant page). The top of the popup becomes an animated **orb** with a status line and four controls, and the chat
+stays visible below it, so the diagnosis, the fix card and the **APPROVE FIX** button are always in
+view. You just talk; Unstuck answers out loud; then it listens again.
+
+- **Turn on:** Settings → Voice → "Voice mode, hands-free (Gemini Live, cloud)" (`GEMINI_VOICE_MODE_ENABLED`,
+  off by default). Needs a Gemini key and offline mode off. The button explains what is missing.
+- **States** (the orb and status line show them): Listening (the orb swells with your voice), Thinking
+  (a turning arc), Speaking (ripples), Interrupted (quick collapse), Muted (grey), Error (red).
+  Connecting also shows as Thinking.
+- **Controls:** mute (really closes the microphone), interrupt (also tap the orb or press Space), keyboard
+  (shows the text box; typed messages are answered aloud too) and end.
+- **Hands-free turns:** the microphone is streamed only while listening, never while Unstuck is thinking
+  or speaking (so it can't hear itself; the laptop has no echo cancellation). Gemini detects the end of
+  your turn. After Unstuck finishes, it listens again by itself.
+- **English only for now:** starting Voice mode switches the chat to English and puts your language
+  back when it ends.
+- **Rules still decide.** Gemini Live only *hears* (returns the words you said) and *speaks* (reads the
+  text it is given). Your words go into the normal assistant path: a "Voice message" bubble, the rules
+  diagnose, the fix card appears. The spoken answers are the same short summaries as before. Voice never
+  approves a fix.
+- **Privacy:** while it is open, your voice (only while listening) and the text to be spoken are streamed
+  to Google Gemini, English included. Nothing is stored; the audit log records `voice.mode` started/ended
+  with `local: false`, never the words. It ends when you press end, hide the popup or quit, and is never
+  used offline. The popup is kept open while it runs (pinned), then goes back.
+- **Failures:** a clear message on the orb ("Tap the orb to try again"): no key or access, microphone
+  blocked, connection dropped, or a reply that never finishes (60 s watchdog).
+
+How it works (code: `app/voice/live_session.py`, `playback.py`, `app/ui/voice_mode.py`,
+`components/voice_orb.py`, `components/voice_mode_panel.py`). Measured 2026-11-27 with synthetic speech
+(`gemini-3.8-live`, free tier):
+
+- Live models are only listed on the **v1beta** API; the SDK default (v1) lists none. Audio must be
+  streamed in small chunks as it is recorded, followed by silence; one big block is never answered.
+  This is why the older `gemini_live.py` (one clip, v1) could not work.
+- It transcribed the sentence exactly in 9/9 runs. The model also answers on its own, so it is told to
+  reply "OK" and that reply is never played. Our `SAY: <text>` was read back word for word (25/25 words),
+  first audio ~0.5 s after sending (`gemini-3.1-flash-live-preview` ~0.8 s, `gemini-2.5-flash-native-audio`
+  ~1.5 s). The model is set with `GEMINI_VOICE_MODEL` (default `gemini-3.8-live`, with `gemini-3.1-flash-live-preview`
+  as the fallback).
+- The server ends a turn only when the sentence would have finished playing. New input during a turn
+  is a barge-in: it sends `interrupted` and an end-of-turn for the old sentence within ~0.3 s. So after an
+  interruption the next sentence is sent at once (0.5 s to first audio, instead of waiting ~9 s) and the
+  extra end-of-turn is counted.
+- The player (`PcmPlayer`) plays the 24 kHz voice through winmm `waveOut` from memory; `stop()` clears
+  6 s of queued audio in 0.02 s. The microphone streams 100 ms chunks (`WinmmRecorder(on_chunk=...)`)
+  and keeps nothing.
+
+Not done yet: Sinhala and Tamil in Voice mode, tried with real room noise over a long session, and the
+session limit of Live (it reconnects only when you tap the orb).
 
 ## Gemini Live (optional, behind a feature flag)
 

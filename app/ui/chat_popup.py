@@ -23,10 +23,12 @@ from app import APP_NAME
 from app.ui.components.badges import DemoBadge
 from app.ui.components.common import button, label, logo_label
 from app.ui.components.toast import Toast
+from app.ui.components.voice_mode_panel import VoiceModePanel
 from app.ui.icons import icon
 from app.ui.pages.assistant_page import LANGUAGE_OPTIONS, AssistantPage
 from app.ui.services import UiServices
 from app.ui.styles.theme import PALETTE
+from app.ui.voice_mode import VoiceModeController
 
 SHADOW = 10  # transparent margin around the panel that holds its soft shadow
 RADIUS = 14
@@ -80,9 +82,16 @@ class ChatPopup(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         column.addWidget(self._build_header())
+        self.voice_panel = VoiceModePanel()  # hidden until Voice mode starts; the chat stays visible below it
+        column.addWidget(self.voice_panel)
         self.assistant = AssistantPage(services)  # created once; hiding the popup never destroys it
         self.assistant.set_compact(True)
         column.addWidget(self.assistant, 1)
+        self.voice_mode = VoiceModeController(services, self.assistant, self.voice_panel)
+        self.voice_mode.started.connect(self._voice_started)
+        self.voice_mode.ended.connect(self._voice_ended)
+        self.assistant.voice.set_mic_action(self._toggle_voice_mode)  # the text box's mic opens Voice mode
+        self._pinned_before_voice = False
 
         self.toast = Toast(self.panel)
         self._grip = _Grip(self.panel)
@@ -165,6 +174,20 @@ class ChatPopup(QWidget):
         speaking = self.assistant.speak_toggle.isChecked()
         self._speak_action.setChecked(speaking)
         self._speak_action.setIcon(icon("check", PALETTE.accent) if speaking else blank)
+
+    # ------------------------------------------------------------------ voice mode
+    def _toggle_voice_mode(self) -> None:
+        if self.voice_mode.active:
+            self.voice_mode.end()
+        else:
+            self.voice_mode.start()  # a refusal (switched off, offline) shows why in a toast
+
+    def _voice_started(self) -> None:
+        self._pinned_before_voice = self._pinned
+        self.set_pinned(True)  # clicking another window must not hide the popup (and end the conversation)
+
+    def _voice_ended(self) -> None:
+        self.set_pinned(self._pinned_before_voice)
 
     # ------------------------------------------------------------------ pinned
     @property
@@ -287,6 +310,7 @@ class ChatPopup(QWidget):
         self.shown_or_hidden.emit(True)
 
     def hideEvent(self, event) -> None:  # noqa: N802, ANN001
+        self.voice_mode.end()  # the microphone never stays open behind a hidden window
         super().hideEvent(event)
         self.shown_or_hidden.emit(False)
 

@@ -205,6 +205,14 @@ def _assistant(window):  # noqa: ANN001, ANN202
     return popup.assistant
 
 
+def _push_to_talk_assistant(window):  # noqa: ANN001, ANN202
+    """The popup's mic opens Voice mode; these tests cover the Whisper push-to-talk the page still has."""
+    page = _assistant(window)
+    page.voice.on_mic = None
+    page.voice._style_mic()  # noqa: SLF001
+    return page
+
+
 def _messages(page) -> list[MessageRow]:  # noqa: ANN001
     # Widgets added to a visible layout are shown on the next event-loop pass, and removed
     # ones are deleted later — flush both before inspecting the conversation.
@@ -407,7 +415,7 @@ def test_voice_input_english_is_a_spoken_conversation(qtbot, window, ctx: AppCon
                                                       fake_voice) -> None:
     _closable_teams(fake_backend)
     _sustain_cpu(ctx, fake_backend)
-    page = _assistant(window)
+    page = _push_to_talk_assistant(window)
     assert not ctx.settings.voice_speak_replies  # voice in gets voice out even with the toggle off
     _speak_into_mic(qtbot, page)
     card = _wait_diagnosis(qtbot, page)
@@ -447,7 +455,7 @@ def test_voice_in_sinhala_and_tamil_shows_a_voice_message_and_replies_as_text(
     import re
 
     _sustain_cpu(ctx, fake_backend)
-    page = _assistant(window)
+    page = _push_to_talk_assistant(window)
     page.language_combo.setCurrentIndex(page.language_combo.findData(lang))
     _speak_into_mic(qtbot, page)
     card = _wait_diagnosis(qtbot, page)
@@ -474,7 +482,7 @@ def test_unclear_speech_is_not_sent_and_the_assistant_asks_again(
 
     fake_voice["recognizer"].texts[lang] = text
     fake_voice["recognizer"].confidence = confidence
-    page = _assistant(window)
+    page = _push_to_talk_assistant(window)
     page.language_combo.setCurrentIndex(page.language_combo.findData(lang))
     _speak_into_mic(qtbot, page)
     [reply] = _messages(page)  # no user bubble: nothing was sent
@@ -494,7 +502,7 @@ def test_microphone_blocked_shows_help_and_typing_still_diagnoses_and_fixes(
     fake_backend.procs[0] = fake_backend.procs[0].__class__(
         pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
     _sustain_cpu(ctx, fake_backend)
-    page = _assistant(window)
+    page = _push_to_talk_assistant(window)
     qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
     assert page.voice_bar.state is VoiceState.ERROR
     assert "Windows is blocking microphone access" in page.voice_bar.status_label.text()
@@ -513,7 +521,7 @@ def test_missing_speech_engine_is_explained_and_text_works(qtbot, window, ctx: A
     from app.voice.models import VoiceState
 
     fake_voice["recognizer"].unavailable_reason = "the 'faster-whisper' package is not installed"
-    page = _assistant(window)
+    page = _push_to_talk_assistant(window)
     qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
     assert page.voice_bar.state is VoiceState.ERROR  # explained before anything is recorded
     assert not fake_voice["recorder"].recording

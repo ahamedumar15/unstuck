@@ -107,6 +107,8 @@ key can only be set in the environment or `.env`.
   chat as usual. If it didn't catch what you said, it asks you to repeat. "Fix it" shows the suggested
   fix again; only the APPROVE FIX button runs it. **Speak replies** also reads replies to typed messages.
   Install the optional packages first: `pip install -r requirements-voice.txt`.
+  **Voice mode** (the mic in the chat popup's text box, or `Ctrl+M`) is a hands-free conversation with an animated orb,
+  on Gemini Live (English, opt-in under Settings → Voice; it streams your voice to Google while open).
 - **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
   the one click that runs it (then it's verified before/after). **Details** shows the full dry run; **Ask Unstuck
   about this** opens the assistant. When nothing is wrong, it says so.

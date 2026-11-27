@@ -1,0 +1,110 @@
+"""The Voice Mode panel at the top of the chat popup: the orb, what Unstuck is doing, and the controls.
+
+Controls: mute, interrupt, show the keyboard (the text box), and end. The chat stays below, so fix cards
+and the APPROVE button are always in view. Status text is plain interface text, like the popup's tooltips.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout
+
+from app.ui.components.common import button, label
+from app.ui.components.voice_orb import OrbState, VoiceOrb
+from app.ui.icons import icon
+from app.ui.styles.theme import PALETTE
+
+STATUS = {
+    OrbState.IDLE: "Ready",
+    OrbState.LISTENING: "Listening…",
+    OrbState.PROCESSING: "Thinking…",
+    OrbState.SPEAKING: "Speaking",
+    OrbState.INTERRUPTED: "Interrupted",
+    OrbState.MUTED: "Muted",
+    OrbState.ERROR: "Voice mode stopped",
+}
+HINTS = {
+    OrbState.LISTENING: "Tell me what's wrong.",
+    OrbState.SPEAKING: "Tap the orb to interrupt.",
+    OrbState.MUTED: "Microphone is off.",
+}
+CONTROL_SIZE = 40
+
+
+class VoiceModePanel(QFrame):
+    orb_clicked = Signal()
+    mute_toggled = Signal(bool)
+    interrupt_clicked = Signal()
+    keyboard_toggled = Signal(bool)
+    end_clicked = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("VoicePanel")
+        self.setStyleSheet(f"QFrame#VoicePanel {{ background: {PALETTE.surface}; border: none; "
+                           f"border-bottom: 1px solid {PALETTE.border}; }}")
+        self.setAccessibleName("Voice mode")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 6, 12, 10)
+        column.setSpacing(2)
+
+        self.orb = VoiceOrb()
+        self.orb.setFixedHeight(130)
+        self.orb.clicked.connect(self.orb_clicked.emit)
+        column.addWidget(self.orb)
+        self.status_label = label("", "cardTitle")
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_label.setWordWrap(True)
+        column.addWidget(self.status_label)
+        self.hint_label = label("", "muted", wrap=True)
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column.addWidget(self.hint_label)
+
+        column.addSpacing(6)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addStretch(1)
+        self.mute_button = self._control("mic", "Mute microphone", checkable=True)
+        self.mute_button.toggled.connect(self._muted)
+        self.interrupt_button = self._control("stop", "Interrupt Unstuck")
+        self.interrupt_button.clicked.connect(self.interrupt_clicked.emit)
+        self.keyboard_button = self._control("keyboard", "Type instead", checkable=True)
+        self.keyboard_button.toggled.connect(self.keyboard_toggled.emit)
+        self.end_button = self._control("close", "End voice mode")
+        self.end_button.setProperty("variant", "danger")
+        self.end_button.clicked.connect(self.end_clicked.emit)
+        for b in (self.mute_button, self.interrupt_button, self.keyboard_button, self.end_button):
+            row.addWidget(b)
+        row.addStretch(1)
+        column.addLayout(row)
+        self.set_state(OrbState.PROCESSING, "Connecting…")
+
+    @staticmethod
+    def _control(icon_name: str, tip: str, *, checkable: bool = False) -> QPushButton:
+        b = button("", variant="icon", icon_name=icon_name, tooltip=tip)
+        b.setIconSize(QSize(20, 20))
+        b.setFixedSize(CONTROL_SIZE, CONTROL_SIZE)
+        b.setCheckable(checkable)
+        return b
+
+    # ------------------------------------------------------------------ state
+    def set_state(self, state: OrbState, status: str | None = None, hint: str | None = None) -> None:
+        self.orb.set_state(state)
+        self.status_label.setText(status or STATUS[state])
+        text = HINTS.get(state, "") if hint is None else hint
+        self.hint_label.setText(text)
+        self.hint_label.setVisible(bool(text))
+        self.interrupt_button.setEnabled(state is OrbState.SPEAKING)
+
+    def set_level(self, level: float) -> None:
+        self.orb.set_level(level)
+
+    def set_muted(self, muted: bool) -> None:
+        if self.mute_button.isChecked() != muted:
+            self.mute_button.setChecked(muted)
+
+    def _muted(self, muted: bool) -> None:
+        self.mute_button.setIcon(icon("mic_off" if muted else "mic", PALETTE.accent if muted else None))
+        self.mute_button.setToolTip("Unmute microphone" if muted else "Mute microphone")
+        self.mute_button.setAccessibleName("Unmute microphone" if muted else "Mute microphone")
+        self.mute_toggled.emit(muted)

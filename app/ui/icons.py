@@ -24,6 +24,7 @@ ICONS: dict[str, str] = {
     "offline": "ph.wifi-slash",
     "mic": "ph.microphone",
     "mic_off": "ph.microphone-slash",
+    "keyboard": "ph.keyboard",
     "speaker": "ph.speaker-high",
     "stop": "ph.stop-circle",
     "send": "ph.paper-plane-right",

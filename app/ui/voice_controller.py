@@ -47,6 +47,8 @@ class VoiceController(QObject):
         self._told_no_voice: set[str] = set()
         self.last_error: VoiceError | None = None
         self.last_spoken: SpeakResult | None = None
+        self.live_say: Callable[[str], bool] | None = None  # set while Voice mode is open: Gemini Live speaks
+        self.on_mic: Callable[[], None] | None = None  # the chat popup: the mic button / Ctrl+M open Voice mode
         self._meter = QTimer(self)
         self._meter.setInterval(100)
         self._meter.timeout.connect(self._tick)
@@ -68,13 +70,22 @@ class VoiceController(QObject):
         return self.bar.state
 
     # ------------------------------------------------------------------ input
+    def set_mic_action(self, action: Callable[[], None]) -> None:
+        """Make the mic button and Ctrl+M run ``action`` (Voice mode) instead of push-to-talk."""
+        self.on_mic = action
+        self._style_mic()
+
     def toggle(self) -> None:
-        if self.state is VoiceState.LISTENING:
+        if self.on_mic is not None:
+            self.on_mic()
+        elif self.state is VoiceState.LISTENING:
             self.stop_listening()
         elif self.state is not VoiceState.TRANSCRIBING:
             self.start_listening()
 
     def start_listening(self) -> None:
+        if self.live_say is not None:
+            return  # Voice mode owns the microphone
         self.stop_speaking()
         lang = self._language()
         support = self.voice.support(lang)
@@ -159,6 +170,10 @@ class VoiceController(QObject):
     def speak(self, text: str, lang: str, *, force: bool = False) -> None:
         """Read a reply aloud if enabled, or always (``force``) when the user spoke: voice in, voice out.
         Without a voice, the text on screen is the reply."""
+        if self.live_say is not None:  # Voice mode: every reply is spoken, by Gemini Live
+            if text.strip():
+                self.live_say(text)
+            return
         if not (force or self.services.ctx.settings.voice_speak_replies) or not text.strip():
             return
         if self.state in (VoiceState.LISTENING, VoiceState.TRANSCRIBING):
@@ -195,6 +210,10 @@ class VoiceController(QObject):
                                      "#ffffff" if recording else None))
         self.mic_button.setStyleSheet(f"background: {PALETTE.error}; border-radius: 8px;" if recording else "")
         lang = self._language()
+        if self.on_mic is not None:
+            self.mic_button.setToolTip("Voice mode (Ctrl+M)")
+            self.mic_button.setAccessibleName("Voice mode")
+            return
         self.mic_button.setToolTip(t("voice.stop", lang) if recording else "Speak instead of typing (Ctrl+M)")
         self.mic_button.setAccessibleName("Stop recording" if recording else "Voice input")
 

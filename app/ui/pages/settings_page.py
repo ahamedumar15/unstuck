@@ -142,7 +142,8 @@ class SettingsPage(Page):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
                        self.network_toggle, self.speak_replies_toggle, self.live_toggle,
-                       self.startup_toggle, self.background_toggle, self.alerts_toggle, self.gemini_stt_toggle):
+                       self.startup_toggle, self.background_toggle, self.alerts_toggle, self.gemini_stt_toggle,
+                       self.voice_mode_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -347,6 +348,15 @@ class SettingsPage(Page):
             "Sinhala & Tamil speech with Gemini (cloud)",
             "Send Sinhala and Tamil recordings to Google Gemini for transcription. The local engine can't "
             "recognise Sinhala. English stays on this laptop. Recordings are not kept.", self.gemini_stt_toggle))
+        card.body.addWidget(divider())
+        self.voice_mode_toggle = ToggleSwitch()
+        self.voice_mode_toggle.setAccessibleName("Voice mode with Gemini Live")
+        card.body.addWidget(setting_row(
+            "Voice mode, hands-free (Gemini Live, cloud)",
+            "A voice conversation in the chat: just talk and Unstuck answers out loud. While it is open, your "
+            "voice and Unstuck's replies are streamed to Google Gemini. English only for now. Nothing is "
+            "kept, and fixes still need your approval.", self.voice_mode_toggle))
+        card.body.addWidget(divider())
         self.live_toggle = ToggleSwitch()
         self.live_toggle.setAccessibleName("Gemini Live")
         card.body.addWidget(setting_row(
@@ -518,6 +528,7 @@ class SettingsPage(Page):
             "start_in_background": self.background_toggle.isChecked(),
             "critical_alerts_enabled": self.alerts_toggle.isChecked(),
             "gemini_stt_enabled": self.gemini_stt_toggle.isChecked(),
+            "gemini_voice_mode_enabled": self.voice_mode_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -531,7 +542,8 @@ class SettingsPage(Page):
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.voice_model_combo, self.speak_replies_toggle, self.live_toggle,
-                   self.launcher_combo, self.startup_toggle, self.background_toggle, self.alerts_toggle, self.gemini_stt_toggle)
+                   self.launcher_combo, self.startup_toggle, self.background_toggle, self.alerts_toggle, self.gemini_stt_toggle,
+                   self.voice_mode_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -557,6 +569,7 @@ class SettingsPage(Page):
         self.background_toggle.setChecked(s.start_in_background)
         self.alerts_toggle.setChecked(s.critical_alerts_enabled)
         self.gemini_stt_toggle.setChecked(s.gemini_stt_enabled)
+        self.voice_mode_toggle.setChecked(s.gemini_voice_mode_enabled)
         for w in widgets:
             w.blockSignals(False)
 
