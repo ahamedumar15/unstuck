@@ -25,8 +25,9 @@ def message(heard: str | None = None, audio: bytes | None = None, turn_complete:
 class FakeLive:
     """The bits of ``client.aio.live`` the session uses. ``push`` feeds messages from any thread."""
 
-    def __init__(self, fail_models: tuple[str, ...] = ()) -> None:
+    def __init__(self, fail_models: tuple[str, ...] = (), close_delay: float = 0.0) -> None:
         self.fail_models = fail_models
+        self.close_delay = close_delay  # how long the server takes to say goodbye when the session closes
         self.models_tried: list[str] = []
         self.configs: list = []
         self.sent: list[dict] = []
@@ -47,6 +48,8 @@ class FakeLive:
                 return fake
 
             async def __aexit__(self, *exc):  # noqa: ANN002, ANN204
+                if fake.close_delay:
+                    await asyncio.sleep(fake.close_delay)
                 return False
 
         return Ctx()
@@ -231,6 +234,21 @@ def test_the_server_closing_the_session_is_reported(live) -> None:  # noqa: ANN0
     live.fake.push(message(go_away=True))
     wait_for(lambda: live.closed)
     assert isinstance(live.closed[0], VoiceError) and live.closed[0].code == "live_disconnected"
+
+
+def test_closing_does_not_wait_for_a_slow_goodbye_from_the_server() -> None:
+    """Review S-a: ending Voice mode called close() on the UI thread, which waited up to 3 s for the websocket to
+    finish closing, so the window froze. Closing now returns at once and finishes in the background."""
+    settings = load_settings({"UNSTUCK_DATA_DIR": "x", "GEMINI_API_KEY": "k" * 39})
+    fake, closed = FakeLive(close_delay=2.0), []
+    session = LiveVoiceSession(lambda: settings, on_user_text=print, on_audio=print, on_closed=closed.append,
+                               client_factory=lambda key: fake)
+    session.start()
+    started = time.time()
+    session.close()
+    assert time.time() - started < 0.5
+    time.sleep(0.1)
+    assert closed == []  # still not reported as a failure
 
 
 def test_closing_ourselves_is_not_reported_as_a_failure(live) -> None:  # noqa: ANN001

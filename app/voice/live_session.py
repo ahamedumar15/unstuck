@@ -131,10 +131,10 @@ class LiveVoiceSession:
         self._post(self._cancel)
 
     def close(self) -> None:
+        """Stop the session. Does not wait: the server's goodbye can take seconds and this runs on the UI thread;
+        the session's own thread (a daemon) finishes closing in the background."""
         self._closing = True
         self._post(lambda: self._stop.set() if self._stop is not None else None)
-        if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(3.0)
 
     def _post(self, fn: Callable[[], Any]) -> None:
         loop = self._loop

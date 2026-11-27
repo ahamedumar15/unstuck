@@ -80,11 +80,9 @@ class PcmPlayer:
         self._flush_queue()
 
     def close(self) -> None:
+        """Stop for good. Does not wait for the worker (a daemon) to close the device: this runs on the UI thread."""
         self._closing.set()
         self._flush_queue()
-        if self._thread is not None:
-            self._thread.join(2.0)
-        self._thread = None
 
     @property
     def busy(self) -> bool:
