@@ -249,7 +249,15 @@ class AppContext:
                 autostart.set_enabled(new_settings.start_with_windows, self.run_key)
             except OSError as exc:
                 raise ConfigError(f"Could not change Windows startup: {exc}") from exc
-        self.repos.preferences.set_many(serialized)
+        try:
+            self.repos.preferences.set_many(serialized)
+        except Exception:
+            if "start_with_windows" in changed:  # the save failed: put Windows back as the saved setting says
+                try:
+                    autostart.set_enabled(self.settings.start_with_windows, self.run_key)
+                except OSError:
+                    logger.warning("Could not restore the Windows startup entry after a failed save", exc_info=True)
+            raise
         self.settings = new_settings
         self.audit.append(
             "settings.changed",

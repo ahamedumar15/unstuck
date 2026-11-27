@@ -49,6 +49,34 @@ def test_start_with_windows_writes_and_removes_the_run_value(ctx: AppContext, fa
     assert autostart.VALUE_NAME not in fake_run_key.values
 
 
+def test_a_failed_save_puts_the_windows_startup_entry_back(
+        ctx: AppContext, fake_run_key: FakeRunKey, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review #6: the Run entry is written before the setting is saved. If the save fails, it must not stay."""
+    def disk_full(values) -> None:  # noqa: ANN001
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(ctx.repos.preferences, "set_many", disk_full)
+    with pytest.raises(RuntimeError):
+        ctx.update_preferences({"start_with_windows": True})
+    assert autostart.VALUE_NAME not in fake_run_key.values  # Windows must not start Unstuck at sign-in
+    assert ctx.settings.start_with_windows is False  # and the setting still says so
+
+
+def test_a_failed_save_keeps_the_entry_when_turning_it_off_fails(
+        ctx: AppContext, fake_run_key: FakeRunKey, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx.update_preferences({"start_with_windows": True})
+    command = fake_run_key.values[autostart.VALUE_NAME]
+
+    def disk_full(values) -> None:  # noqa: ANN001
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(ctx.repos.preferences, "set_many", disk_full)
+    with pytest.raises(RuntimeError):
+        ctx.update_preferences({"start_with_windows": False})
+    assert fake_run_key.values.get(autostart.VALUE_NAME) == command  # still on: the saved setting is still on
+    assert ctx.settings.start_with_windows is True
+
+
 def test_a_refusal_by_windows_saves_nothing(ctx: AppContext, fake_run_key: FakeRunKey) -> None:
     fake_run_key.fail = PermissionError("access denied")
     with pytest.raises(ConfigError, match="Windows startup"):
