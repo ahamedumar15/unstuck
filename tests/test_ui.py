@@ -389,6 +389,20 @@ def test_diagnosis_in_selected_language(qtbot, window, ctx: AppContext, fake_bac
     assert re.search(script, offer.create_button.text()) and re.search(script, offer.text_label.text())
 
 
+def test_an_unanswered_ticket_offer_keeps_the_conversation_from_being_replaced(
+        qtbot, window, ctx: AppContext, fake_backend) -> None:  # noqa: F811
+    """Second review: only a diagnosis or a fix counted as work in progress, so opening the chat for an alert wiped an
+    offer to create an IT ticket that the user had not answered yet."""
+    _sustain_cpu(ctx, fake_backend)  # nothing safe to close: the answer is an offer to hand it to IT
+    page = _assistant(window)
+    page.send("slow")
+    _wait_diagnosis(qtbot, page)
+    [offer] = page.ticket_offers
+    assert offer.ticket is None and page.has_work_in_flight()  # waiting for the user's answer
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)  # answered
+    assert offer.ticket is not None and not page.has_work_in_flight()
+
+
 # --- voice (Phase 6): tests use fake engines; they never record or speak on this laptop ----------
 
 

@@ -469,8 +469,8 @@ class AssistantPage(Page):
 
     def has_work_in_flight(self) -> bool:
         """A diagnosis is running, a fix is being prepared, is waiting for APPROVE, or is running with its
-        verification: so this chat must not be replaced."""
-        if self.busy:
+        verification, or an offer to create a ticket is unanswered: so this chat must not be replaced."""
+        if self.busy or any(offer.ticket is None for offer in self.ticket_offers):
             return True
         return any(
             flow.card.state in (CardState.LOADING, CardState.PREVIEW, CardState.RUNNING)
