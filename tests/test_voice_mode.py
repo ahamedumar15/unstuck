@@ -331,6 +331,19 @@ def test_mute_really_closes_the_microphone_and_unmute_reopens_it(qtbot, vm) -> N
     assert vm.recorder is not first and vm.recorder.started and vm.state is OrbState.LISTENING
 
 
+def test_muting_and_unmuting_while_still_connecting_never_leaves_two_microphones_open(qtbot, window, vm) -> None:  # noqa: ANN001, F811
+    """Second review: unmuting before the session had connected opened a recorder, then connecting opened another and
+    forgot the first, which kept recording for up to 4 hours."""
+    made = window.shell.popup.made
+    vm.start()  # connecting: no events have run yet
+    vm.panel.mute_button.click()
+    vm.panel.mute_button.click()  # unmute
+    assert made.recorders == []  # not connected yet: nothing may record
+    qtbot.waitUntil(lambda: vm._ready, timeout=3000)  # noqa: SLF001
+    assert [r for r in made.recorders if r.started] == [vm.recorder]  # exactly one is recording
+    assert vm.state is OrbState.LISTENING
+
+
 def test_ending_closes_everything_and_restores_the_chat(qtbot, window, vm) -> None:  # noqa: ANN001, F811
     popup = window.shell.popup
     popup.assistant.set_language(Language.TAMIL)

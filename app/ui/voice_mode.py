@@ -211,6 +211,9 @@ class VoiceModeController(QObject):
             self._fail(exc if isinstance(exc, VoiceError) else VoiceError("live_unavailable", type(exc).__name__))
 
     def _open_microphone(self) -> None:
+        if self.recorder is not None:  # never two microphones: the old one would keep recording, unseen
+            self.recorder.cancel()
+            self.recorder = None
         try:
             self.recorder = self._recorder_factory(self._mic_chunk)
             self.recorder.start()
@@ -272,7 +275,7 @@ class VoiceModeController(QObject):
                 self.recorder.cancel()  # really off, not just ignored
                 self.recorder = None
             self._set(OrbState.MUTED)
-        elif self.session is not None and self.error is None:
+        elif self._ready and self.error is None:  # while still connecting, _connected() opens it
             self._open_microphone()
             self._set(OrbState.LISTENING)
 
