@@ -689,6 +689,32 @@ def test_changing_an_unrelated_setting_during_a_red_alert_does_not_prepare_it_ag
     assert len(page.diagnosis_cards) == 1  # and no second card
 
 
+def test_switching_alerts_off_and_on_does_not_show_a_card_that_was_already_shown(
+        qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
+    """Second review: showing a card forgot it had been shown, so switching alerts off and on while the problem was
+    still red prepared it again: a second card and a second session row."""
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    alerts.open_chat()  # the card is shown once
+    page = alerts.popup.assistant
+    assert len(page.diagnosis_cards) == 1
+    sessions = len(ctx.repos.sessions.recent_activity(50))
+    ctx.update_preferences({"critical_alerts_enabled": False})
+    ctx.update_preferences({"critical_alerts_enabled": True})  # the same problem is still red
+    qtbot.wait(400)  # a wrong re-preparation would finish in the background by now
+    assert not alerts._preparing and not alerts._prepared  # noqa: SLF001
+    assert len(ctx.repos.sessions.recent_activity(50)) == sessions
+    alerts.popup.hide()
+    alerts.open_chat()
+    assert len(page.diagnosis_cards) == 1
+    # a new episode (it cleared, then went red again) is a new problem and gets its own card
+    run(alerts, feed, snap(), 12)
+    assert alerts.launcher.alert_glow is AlertGlow.OFF
+    run(alerts, feed, MAXED, 12)
+    qtbot.waitUntil(lambda: len(page.diagnosis_cards) == 2, timeout=8000)  # the chat is open: shown at once
+
+
 def test_nothing_is_prepared_when_the_rules_see_nothing_to_act_on(qtbot, alerts, feed) -> None:
     # The reading says CPU is pegged but the mocked laptop is calm, so there is nothing honest to show.
     run(alerts, feed, MAXED, 12)

@@ -121,6 +121,7 @@ class AppShell(QObject):
         self.red = red or RedMonitor()
         self._prepared: dict[RedKind, PreparedAlert] = {}  # ready, not yet shown in the chat
         self._preparing: set[RedKind] = set()
+        self._shown: set[RedKind] = set()  # its card was already shown in the chat during this episode
         self._attempts: dict[RedKind, int] = {}  # tries to prepare a card in this episode
         self._retry_at: dict[RedKind, int] = {}  # the poll at which to try again
         self._polls = 0
@@ -309,6 +310,7 @@ class AppShell(QObject):
         self._sync_glow()
 
     def _forget(self, kind: RedKind) -> None:
+        self._shown.discard(kind)
         self._prepared.pop(kind, None)
         self._preparing.discard(kind)
         self._attempts.pop(kind, None)
@@ -329,7 +331,7 @@ class AppShell(QObject):
     def _prepare(self, problem: RedProblem) -> None:
         """Diagnose (offline rules) and dry-run the fix in the background so the chat can show it at once."""
         kind = problem.kind
-        if kind in self._preparing or kind in self._prepared:
+        if kind in self._preparing or kind in self._prepared or kind in self._shown:
             return
         self._preparing.add(kind)
         self._attempts[kind] = self._attempts.get(kind, 0) + 1
@@ -355,6 +357,7 @@ class AppShell(QObject):
             prepared = self._prepared.pop(problem.kind, None)
             if prepared is not None:
                 self.popup.assistant.present_prepared(prepared, fresh=fresh)
+                self._shown.add(problem.kind)
                 fresh = False  # later cards are added below the first
 
     def _tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
