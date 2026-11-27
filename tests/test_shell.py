@@ -559,6 +559,27 @@ def test_switching_alerts_off_stops_the_glow_and_on_prepares_for_a_problem_alrea
     prepared_for(alerts, qtbot, RedKind.CPU)
 
 
+def test_changing_an_unrelated_setting_during_a_red_alert_does_not_prepare_it_again(
+        qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
+    """Review #2: any settings change used to re-prepare every red problem: a second card and a second session."""
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    alerts.open_chat()  # the prepared card is shown once
+    page = alerts.popup.assistant
+    assert len(page.diagnosis_cards) == 1 and not alerts._prepared  # noqa: SLF001
+    sessions = len(ctx.repos.sessions.recent_activity(50))
+    for change in ({"voice_speak_replies": True}, {"language": "si"}, {"gemini_voice_mode_enabled": True},
+                   {"language": "en"}):
+        ctx.update_preferences(change)  # none of these is about alerts
+    qtbot.wait(400)  # a wrong re-preparation would finish in the background by now
+    assert not alerts._preparing and not alerts._prepared  # noqa: SLF001
+    assert len(ctx.repos.sessions.recent_activity(50)) == sessions  # no second session written
+    alerts.popup.hide()
+    alerts.open_chat()
+    assert len(page.diagnosis_cards) == 1  # and no second card
+
+
 def test_nothing_is_prepared_when_the_rules_see_nothing_to_act_on(qtbot, alerts, feed) -> None:
     # The reading says CPU is pegged but the mocked laptop is calm, so there is nothing honest to show.
     run(alerts, feed, MAXED, 12)

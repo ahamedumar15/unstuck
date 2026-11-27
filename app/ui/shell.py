@@ -362,13 +362,14 @@ class AppShell(QObject):
         if self._started and not self._quitting:
             self._apply_mode()
             self.popup.refresh()
-            if self._alerts_enabled():  # switched on while a problem is already red: prepare it now
-                for problem in self.red.active:
-                    self._attempts[problem.kind] = 0
-                    self._prepare(problem)
-            else:
-                self._prepared.clear()
-                self._retry_at.clear()
+            if "critical_alerts_enabled" in event.payload.get("changed", ()):  # only this setting affects alerts
+                if self._alerts_enabled():  # switched on while a problem is already red: prepare it now
+                    for problem in self.red.active:
+                        self._attempts[problem.kind] = 0
+                        self._prepare(problem)
+                else:
+                    self._prepared.clear()
+                    self._retry_at.clear()
             self._sync_glow()
 
     # ------------------------------------------------------------------ remembered UI state
