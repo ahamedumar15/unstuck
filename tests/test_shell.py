@@ -26,6 +26,7 @@ from tests.test_red_alert import Clock, snap
 from app.ui.shell import (
     CLOSE_HINT_KEY,
     FIRST_RUN_KEY,
+    HEALTH_POLL_MS,
     LAUNCHER_POSITIONS_KEY,
     POPUP_PINNED_KEY,
     POPUP_SIZE_KEY,
@@ -404,12 +405,15 @@ def alerts(make_shell, feed: Feed) -> AppShell:
     return s
 
 
+POLL_S = HEALTH_POLL_MS / 1000
+
+
 def run(s: AppShell, feed: Feed, snapshot, seconds: float) -> None:  # noqa: ANN001
-    """Poll like the 3 s timer does, with ``snapshot`` as the reading."""
+    """Poll like the timer does (every POLL_S seconds), with ``snapshot`` as the reading."""
     feed.snapshot = snapshot
-    for _ in range(round(seconds / 3)):
+    for _ in range(round(seconds / POLL_S)):
         s._update_health()  # noqa: SLF001
-        feed.clock.now += 3.0
+        feed.clock.now += POLL_S
 
 
 def busy_teams(ctx: AppContext, fake_backend) -> None:  # noqa: ANN001
@@ -442,6 +446,26 @@ def test_a_one_reading_spike_turns_the_dot_red_at_once_but_does_not_glow_or_prep
     assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._prepared and not alerts._preparing  # noqa: SLF001
     run(alerts, feed, snap(), 12)
     assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._preparing  # noqa: SLF001
+
+
+def test_the_glow_starts_within_four_seconds_even_if_the_problem_began_just_after_a_poll(
+        alerts: AppShell, feed: Feed) -> None:
+    """Review S-d: with polls every 3 s a problem that began just after one was first seen up to 3 s later and
+    then had to last 3 s more: about 6 s. Polling every second brings the worst case to about 4 s."""
+    feed.snapshot = snap()
+    alerts._update_health()  # noqa: SLF001 — a calm poll
+    calm_at = feed.clock.now
+    onset = calm_at + 0.1  # the CPU goes over its limit just after that poll
+    feed.snapshot = MAXED
+    for i in range(1, 15):
+        feed.clock.now = calm_at + i * POLL_S
+        alerts._update_health()  # noqa: SLF001
+        if alerts.launcher.alert_glow is not AlertGlow.OFF:
+            break
+    else:
+        pytest.fail("it never glowed")
+    seconds_after_onset = feed.clock.now - onset
+    assert 3.0 <= seconds_after_onset <= 4.0  # held for the 3 s it promises, and no more than a poll longer
 
 
 def test_it_glows_once_the_red_has_lasted_three_seconds(alerts: AppShell, feed: Feed) -> None:

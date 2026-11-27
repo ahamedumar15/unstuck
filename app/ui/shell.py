@@ -39,11 +39,14 @@ LAUNCHER_POSITIONS_KEY = "ui_launcher_positions"
 POPUP_SIZE_KEY = "ui_popup_size"
 POPUP_PINNED_KEY = "ui_popup_pinned"
 
-HEALTH_POLL_MS = 3000  # the health dot and the red-alert rule are polled (nothing publishes health)
+# The health dot and the red-alert rule are polled (nothing publishes health). A limit must stay red for 3 s
+# counted from the first poll that sees it, so polling every 3 s meant up to 6 s before the glow; the collectors
+# already sample CPU and memory every second, so one poll per second brings the worst case to about 4 s.
+HEALTH_POLL_MS = 1000
 REOPEN_GUARD_S = 0.3  # a click that just hid the popup (by blur) must not immediately reopen it
 # The diagnosis rules judge the last 30 s, so right after the 3 s trigger they may not see the problem yet. The
 # fix card is then retried every few polls while it lasts, and given up after about 45 s.
-RETRY_POLLS = 3
+RETRY_POLLS = 9  # polls between tries: about 9 s
 MAX_ATTEMPTS = 5
 
 
