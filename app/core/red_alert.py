@@ -18,7 +18,7 @@ from enum import StrEnum
 from app.core.assessment import CPU_HIGH, DISK_HIGH, MEMORY_HIGH
 from app.core.models import SystemSnapshot
 
-HOLD_S = 3.0  # a limit must stay crossed this long to count (two polls in a row), and stay clear this long to stop counting
+HOLD_S = 3.0  # a limit must stay crossed this long (counted from the first poll that sees it) to count, and stay clear this long to stop counting
 
 
 class RedKind(StrEnum):

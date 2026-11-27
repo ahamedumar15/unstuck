@@ -69,7 +69,7 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
   so tests never touch the registry; `update_preferences` writes it before saving).
 - `core/red_alert.py`: "has it stayed red?" (Qt-free, injectable clock). Uses the dot's own red limits from
   `core/assessment.py` (`CPU_HIGH` 90, `MEMORY_HIGH` 92, `DISK_HIGH` 95), so the dot and the alert always agree.
-  A limit must stay crossed for `HOLD_S` (3 s, i.e. two polls in a row) to count and stay clear for the same time
+  A limit must stay crossed for `HOLD_S` (3 s, counted from the first poll that sees it) to count and stay clear for the same time
   to stop counting (no flicker). Network trouble and growing memory only make the dot yellow, so they never
   count. Demo data uses the same limits (its CPU and low-disk scenarios cross them; its memory leak only
   reaches about 79% used, so that scenario gives a yellow dot but no glow).
