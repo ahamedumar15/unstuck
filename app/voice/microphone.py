@@ -124,9 +124,11 @@ def input_device_count() -> int:
 class WinmmRecorder:
     """Records from the default Windows microphone into memory."""
 
-    def __init__(self, max_seconds: float = MAX_SECONDS, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, max_seconds: float = MAX_SECONDS, clock: Callable[[], float] = time.monotonic,
+                 on_chunk: Callable[[bytes], None] | None = None) -> None:
         self.max_seconds = max_seconds
         self._clock = clock
+        self._on_chunk = on_chunk  # streaming (voice mode): chunks are handed on as they arrive, never kept
         self._chunks: list[bytes] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -184,6 +186,13 @@ class WinmmRecorder:
             self._thread.join(3.0)
         self._thread = None
 
+    def _keep(self, data: bytes) -> None:
+        if self._on_chunk is not None:
+            self._on_chunk(data)
+            return
+        with self._lock:
+            self._chunks.append(data)
+
     def _run(self) -> None:
         winmm = _winmm()
         fmt = WAVEFORMATEX(WAVE_FORMAT_PCM, 1, SAMPLE_RATE, SAMPLE_RATE * 2, 2, 16, 0)
@@ -215,8 +224,7 @@ class WinmmRecorder:
                     i = queue.popleft()
                     hdr = headers[i]
                     data = ctypes.string_at(buffers[i], hdr.dwBytesRecorded)
-                    with self._lock:
-                        self._chunks.append(data)
+                    self._keep(data)
                     self._level = AudioClip(pcm=data).peak
                     hdr.dwFlags &= ~WHDR_DONE
                     hdr.dwBytesRecorded = 0
@@ -228,8 +236,7 @@ class WinmmRecorder:
             for i in queue:
                 hdr = headers[i]
                 if hdr.dwFlags & WHDR_DONE and hdr.dwBytesRecorded:
-                    with self._lock:
-                        self._chunks.append(ctypes.string_at(buffers[i], hdr.dwBytesRecorded))
+                    self._keep(ctypes.string_at(buffers[i], hdr.dwBytesRecorded))
         except OSError as exc:
             self._error = VoiceError("mic_failed", "recording failed", detail=str(exc))
         finally:

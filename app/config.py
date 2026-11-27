@@ -83,6 +83,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "start_in_background",
         "critical_alerts_enabled",
         "gemini_stt_enabled",
+        "gemini_voice_mode_enabled",
     }
 )
 
@@ -147,6 +148,10 @@ class Settings(BaseModel):
     gemini_live_model: str = ""  # "" = the first Live model the key can use
     # Sinhala/Tamil speech transcribed by Gemini (the recording is sent to Google). Off by default.
     gemini_stt_enabled: bool = False
+    # Voice mode (hands-free, ChatGPT-style) runs on a Gemini Live session: the microphone is streamed to
+    # Google and the reply is spoken by Gemini. Off by default.
+    gemini_voice_mode_enabled: bool = False
+    gemini_voice_model: str = "gemini-3.8-live"
 
     # Desktop: floating launcher + tray. ``start_with_windows`` mirrors the HKCU Run value;
     # ``start_in_background`` skips the dashboard on start once the first run is done.
@@ -362,6 +367,8 @@ def load_settings(
             voice_speak_replies=_parse_bool("UNSTUCK_SPEAK_REPLIES", get("UNSTUCK_SPEAK_REPLIES"), False),
             gemini_live_enabled=_parse_bool("GEMINI_LIVE_ENABLED", get("GEMINI_LIVE_ENABLED"), False),
             gemini_stt_enabled=_parse_bool("GEMINI_STT_ENABLED", get("GEMINI_STT_ENABLED"), False),
+            gemini_voice_mode_enabled=_parse_bool("GEMINI_VOICE_MODE_ENABLED", get("GEMINI_VOICE_MODE_ENABLED"), False),
+            gemini_voice_model=get("GEMINI_VOICE_MODEL") or "gemini-3.8-live",
             gemini_live_model=get("GEMINI_LIVE_MODEL") or "",
         )
     except ValueError as exc:  # includes pydantic ValidationError and bad enum values
