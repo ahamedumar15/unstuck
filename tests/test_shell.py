@@ -621,6 +621,22 @@ def test_opening_the_chat_for_an_alert_keeps_a_fix_that_is_waiting_for_approval(
     assert fix in page.action_cards
 
 
+def test_an_alert_card_arriving_during_your_diagnosis_does_not_end_it(
+        qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
+    """Second review: adding the alert's card cleared "Measuring your laptop" and re-enabled Send while the user's own
+    diagnosis was still running, so a second one could be started on top of it."""
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    page = alerts.popup.assistant
+    page.send("My laptop is very slow")  # the diagnosis is running in the background
+    assert page.busy and page.thinking is not None
+    alerts.open_chat()  # the alert's card arrives now
+    assert page.busy and page.thinking is not None  # still measuring, and Send is still off
+    qtbot.waitUntil(lambda: not page.busy, timeout=8000)  # the user's diagnosis finishes
+    assert page.thinking is None and len(page.diagnosis_cards) == 2  # and both cards are there
+
+
 def test_a_conversation_with_nothing_waiting_is_replaced_by_the_alert(
         qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
     busy_teams(ctx, fake_backend)

@@ -493,11 +493,13 @@ class AssistantPage(Page):
 
             if (utc_now() - preview.created_at).total_seconds() > APPROVAL_TTL_S * 0.75:
                 preview = None
-        self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id, preview=preview)
+        self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id, preview=preview,
+                        finish_turn=False)  # the user's own diagnosis, if one is running, is still running
 
     def _diagnosed(self, problem: str, diagnosis: Diagnosis, *, session_id: str | None = None,
-                   preview: ActionPreview | None = None) -> None:
-        self._clear_thinking()
+                   preview: ActionPreview | None = None, finish_turn: bool = True) -> None:
+        if finish_turn:  # the diagnosis the user is waiting for has arrived
+            self._clear_thinking()
         ctx = self.services.ctx
         if session_id is None:  # a prepared diagnosis was recorded when it was made
             session_id = ctx.record_diagnosis(problem, diagnosis)
