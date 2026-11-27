@@ -216,8 +216,9 @@ class AssistantPage(Page):
         self.privacy_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body.addWidget(self.privacy_hint)
 
+        self.voice_turn = False  # the latest message was spoken: answer out loud (voice in, voice out)
         self.voice = VoiceController(services, self.voice_bar, self.mic_button, lambda: self.language.value,
-                                     self._send_spoken)
+                                     self._send_spoken, self._voice_unclear)
         QShortcut(QKeySequence("Ctrl+M"), self, activated=self.voice.toggle)
 
         self.thinking: ThinkingIndicator | None = None
@@ -331,6 +332,7 @@ class AssistantPage(Page):
             self.voice.shutdown()
         self.thinking = None
         self.busy = False
+        self.voice_turn = False
         self.welcome = self._build_welcome()
         self._append(self.welcome)
         self.input.clear()
@@ -380,6 +382,13 @@ class AssistantPage(Page):
     def _send_spoken(self, text: str, transcript: Transcript) -> None:
         self.send(text, transcript=transcript)
 
+    def _voice_unclear(self) -> None:
+        """The speech wasn't recognised clearly: nothing is sent; ask again, out loud."""
+        if self.welcome is not None:
+            self.welcome.hide()
+        self.voice_turn = True
+        self._reply("voice.unclear", self.language.value)
+
     def send(self, text: str, *, transcript: Transcript | None = None) -> None:
         text = text.strip()[:MAX_MESSAGE_CHARS]
         if not text or self.busy:
@@ -388,13 +397,13 @@ class AssistantPage(Page):
             self.welcome.hide()
         if transcript is None:
             self.input.clear()
+        self.voice_turn = transcript is not None
         self.tracker.message()
         lang = self.language.value
-        caption = t("voice.caption", "en", text=transcript.english_caption) if (
-            transcript is not None and transcript.english_caption and lang != "en") else None
-        # The user's own words (in their language) are what the conversation keeps.
-        self._append(MessageRow(Sender.USER, text, caption=caption, spoken=transcript is not None,
-                                compact=self.compact))
+        # A spoken message shows as "Voice message", not the recognised words. The words are still
+        # what gets diagnosed and kept in the local session history, like typed text.
+        shown = t("voice.message", lang) if transcript is not None else text
+        self._append(MessageRow(Sender.USER, shown, spoken=transcript is not None, compact=self.compact))
         self.services.ctx.audit.append(
             "assistant.message", "Problem described", actor=AuditActor.USER,
             details={"chars": len(text), "language": lang, "voice": transcript is not None},
@@ -424,7 +433,7 @@ class AssistantPage(Page):
         caption = t("voice.caption", "en", text=t(key, "en")) if lang != "en" else None
         row = MessageRow(Sender.ASSISTANT, text, caption=caption, compact=self.compact)
         self._append(row)
-        self.voice.speak(text, lang)
+        self.voice.speak(text, lang, force=self.voice_turn)
         return row
 
     def _fix_requested(self, lang: str) -> None:
@@ -508,7 +517,7 @@ class AssistantPage(Page):
                                     "started_at": self.tracker.started_at}
         self._show_fix(fix_slot, diagnosis, session_id, preview)
         self._append(reply)
-        self.voice.speak(spoken_reply(diagnosis), diagnosis.language)
+        self.voice.speak(spoken_reply(diagnosis), diagnosis.language, force=self.voice_turn)
 
         providers = ctx.engine.ai_provider_names()
         if providers and diagnosis.issue_category is not IssueCategory.INSUFFICIENT_DATA:

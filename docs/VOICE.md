@@ -14,14 +14,15 @@ Code: `app/voice/` (models, microphone, stt, tts, gemini_live, service, conversa
 | --- | --- | --- | --- | --- |
 | Windows speech recognition (SAPI / OneCore) | ✅ | ❌ | ❌ | Recognisers exist only for a few languages; this laptop has en-US only. |
 | Vosk (offline) | ✅ | ❌ | ❌ | The official model list has no Sinhala or Tamil model (checked 2026-11-25). |
-| **Whisper** (`faster-whisper`, local) | ✅ | ⚠️ experimental | ⚠️ experimental | Trained on both, but accuracy is low, especially with laptop-sized models. **Used by Unstuck.** |
+| **Whisper** (`faster-whisper`, local) | ✅ | ❌ base: 107% CER, no Sinhala script | ⚠️ experimental | Trained on both, but accuracy is low, especially with laptop-sized models. **Used by Unstuck.** |
+| **Gemini** `generateContent` (cloud, optional) | (not used) | ✅ 7% CER (SLR30, 8 clips) | not measured | Off by default; sends Sinhala/Tamil recordings to Google. See below. |
 | Gemini Live (cloud, optional) | depends on key | depends on key | depends on key | The test key had **no** Live-capable model (`bidiGenerateContent`) on 2026-11-25. |
 | Windows voices (speech output) | ✅ David, Zira, Mark | ❌ none exists | ⚠️ "Microsoft Valluvar" if the Tamil speech feature is added | Detected at runtime from the registry. |
 
 Consequences:
 
 - **English:** speech input (Whisper) and spoken replies (installed Windows voice).
-- **Sinhala and Tamil speech input** are labelled *experimental*. Every transcript is shown in an editable preview before it is sent. If the text doesn't come back in the expected script (for example Sinhala speech returned in Latin letters), it is flagged. Low engine confidence is flagged too.
+- **Sinhala and Tamil speech input** are labelled *experimental*. There is no review step, so if the text doesn't come back in the expected script (for example Sinhala speech returned in Latin letters), or engine confidence is low, the message is not sent and Unstuck asks the user to repeat or type.
 - **Sinhala spoken replies:** no free local Sinhala voice exists, so replies are text only and Unstuck says so once. It never pretends audio was produced.
 - **Tamil spoken replies:** these work only if a Tamil Windows voice is installed (Windows Settings → Time & language → Speech).
 
@@ -36,8 +37,11 @@ Consequences:
    - too short (under 0.4 s);
    - silent (the wrong microphone may be selected);
    - entirely zero (the microphone is blocked).
-3. The preview shows the recognised text, which you can edit, with an English caption for Sinhala/Tamil and any caveats. You then choose **Send**, **Retry** or **Discard**. The caption comes from Whisper's own speech-to-English translation; if you edit the text, the caption is removed because it no longer matches.
-4. Every error is explained, with **Retry**, **Type instead** and, for privacy blocks, **Open microphone settings**. The error cases are:
+3. **The transcript is sent straight away. There is no review step.** The chat shows a user bubble with a mic icon and the words **"Voice message"** (translated). The recognised words are not shown in the chat, and neither is a caption. The words are still what gets diagnosed, and they are kept in the local session history like typed text.
+4. **Doubtful speech is not sent.** Without a review step, a transcript that fails the checks below is dropped. Unstuck replies in the chat, and says aloud, "Sorry, I didn't catch that. Please try again, or type it." Nothing is measured or stored. The checks (`stt.is_unclear`) apply to local Whisper transcripts only:
+   - Sinhala/Tamil text where less than half the letters are in the language's script (for example, Sinhala returned in Latin letters);
+   - engine confidence below 0.45.
+5. Every other error is explained, with **Retry**, **Type instead** and, for privacy blocks, **Open microphone settings**. The error cases are:
    - permission blocked;
    - no microphone;
    - microphone busy;
@@ -51,11 +55,53 @@ code never writes files.
 
 ## Speech output
 
-"Speak replies" (assistant header or Settings) reads Unstuck's replies aloud. It reads exactly the
-text on screen: the acknowledgement, the diagnosis explanation and the fix prompts. It uses an
-installed Windows voice for the conversation language, through SAPI. This needs the optional
-`comtypes` package; without it, the app says so. Unstuck never talks over you: speech output is
-skipped while you are recording or reviewing a transcript, and it can be stopped at any time.
+**Voice in, voice out.** When the user's last message was spoken, Unstuck answers out loud even if
+"Speak replies" is off. Typed messages are answered aloud only when "Speak replies" (assistant
+header or Settings) is on. The mic never reopens by itself (push-to-talk).
+
+What is spoken:
+
+- short replies (the acknowledgement, small talk, "fix it" prompts, "didn't catch that"): the text on screen;
+- after a diagnosis: **a short summary** (`conversation.spoken_reply`), not the whole explanation.
+  Example: "The likely cause is Teams.exe keeping the processor busy. I suggest: Close Teams.exe.
+  Press Approve on screen if you want me to do it." It is built from the rule-based factor and the
+  registry action title, so names and numbers match the screen. When no safe fix exists it offers
+  the IT ticket; when nothing is wrong it reads the one-sentence "nothing found" explanation.
+
+The diagnosis card, the fix card and the APPROVE FIX / REJECT FIX buttons appear in the chat exactly
+as for typed messages. Voice never approves anything.
+
+It uses an installed Windows voice for the conversation language, through SAPI. This needs the
+optional `comtypes` package; without it, the app says so. Unstuck never talks over you: speech
+output is skipped while you are recording or while speech is being transcribed, and it can be
+stopped at any time.
+
+## Sinhala and Tamil speech with Gemini (optional, behind a feature flag)
+
+Whisper can't transcribe Sinhala on this hardware, so Sinhala/Tamil recordings can be sent to the
+regular Gemini API (`generateContent` with the clip as inline WAV audio). This is not the Live API.
+
+Measured on 2026-11-26 on the first 8 clips of OpenSLR SLR30 (Sinhala studio speech, CC BY-SA 4.0).
+CER ignores spaces and punctuation:
+
+| Engine | Mean CER | Sinhala script | Time per clip |
+| --- | --- | --- | --- |
+| Whisper base (local) | 107% (romanised or garbled) | 0% | 3–21 s |
+| Gemini `gemini-3.5-flash-lite` (free tier) | **7%** (2 of 8 exact) | 100% | 3–10 s |
+
+This is studio speech, so real-world accuracy will be lower. Tamil has not been measured yet.
+
+- **Off by default:** `GEMINI_STT_ENABLED=false`, or **Settings → Voice → Sinhala & Tamil speech with
+  Gemini**. It's never used in offline mode or without a key.
+- **Sinhala and Tamil only.** English is still transcribed on this laptop.
+- **Same safeguards as local speech:** the clip lives only in memory, and the WAV header is built in
+  memory (`gemini_stt.wav_bytes`). The script check is skipped: Gemini often writes
+  Sinhala speech as Singlish ("mage computer eka slow"), which is how people speak and which the
+  diagnosis understands ("slow", "hang", "internet"). It uses the same models, retry and fallback as the diagnosis explanations
+  (`GeminiProvider.transcribe_audio`).
+- **Falls back safely:** on quota, network or API errors, the same clip is transcribed locally.
+- **Privacy:** when the flag is on, Sinhala/Tamil recordings are sent to Google for transcription.
+  Unstuck keeps no copy, and the audit log records `local: false` but never the words.
 
 ## Gemini Live (optional, behind a feature flag)
 
@@ -71,12 +117,14 @@ skipped while you are recording or reviewing a transcript, and it can be stopped
 
 | Employee | Unstuck |
 | --- | --- |
-| "My laptop is very slow." (spoken or typed) | "I'll check your device performance." Then the evidence-based diagnosis, in the conversation language. |
-| Speaks in Sinhala or Tamil | The transcript keeps the original words, with an English caption. Replies are in Sinhala or Tamil, each with an English caption: the same rules rendered in English, never machine-translated, so the numbers are identical. |
+| "My laptop is very slow." (typed) | "I'll check your device performance." Then the evidence-based diagnosis, in the conversation language. |
+| "My laptop is very slow." (spoken) | A "Voice message" bubble, then the same text replies. Unstuck says "I'll check your device performance." and, after the diagnosis, a short spoken summary. |
+| Speaks in Sinhala or Tamil | A "Voice message" bubble in that language. Replies are in Sinhala or Tamil, each with an English caption: the same rules rendered in English, never machine-translated, so the numbers are identical. With no Windows voice for the language, replies are text only, and Unstuck says so once. |
+| Speech that isn't recognised clearly | Nothing is sent. "Sorry, I didn't catch that. Please try again, or type it." |
 | "Fix it" / "හදන්න" / "சரி செய்" | Brings the suggested fix's dry-run card back into view (with a fresh dry run if the old one is about to expire): "Press APPROVE FIX. Nothing runs until you do." It **never** approves. With no pending fix, it asks what's wrong. |
 
 Conversation history (diagnostic sessions) stores the user's original words, in the original
-language.
+language, including spoken ones. They stay on the laptop and are not shown in the chat.
 
 ## Setup
 

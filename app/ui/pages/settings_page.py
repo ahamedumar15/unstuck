@@ -142,7 +142,7 @@ class SettingsPage(Page):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
                        self.network_toggle, self.speak_replies_toggle, self.live_toggle,
-                       self.startup_toggle, self.background_toggle, self.alerts_toggle):
+                       self.startup_toggle, self.background_toggle, self.alerts_toggle, self.gemini_stt_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -341,6 +341,12 @@ class SettingsPage(Page):
         row.addWidget(mic_button)
         card.body.addLayout(row)
         card.body.addWidget(divider())
+        self.gemini_stt_toggle = ToggleSwitch()
+        self.gemini_stt_toggle.setAccessibleName("Sinhala and Tamil speech with Gemini")
+        card.body.addWidget(setting_row(
+            "Sinhala & Tamil speech with Gemini (cloud)",
+            "Send Sinhala and Tamil recordings to Google Gemini for transcription. The local engine can't "
+            "recognise Sinhala. English stays on this laptop. Recordings are not kept.", self.gemini_stt_toggle))
         self.live_toggle = ToggleSwitch()
         self.live_toggle.setAccessibleName("Gemini Live")
         card.body.addWidget(setting_row(
@@ -511,6 +517,7 @@ class SettingsPage(Page):
             "start_with_windows": self.startup_toggle.isChecked(),
             "start_in_background": self.background_toggle.isChecked(),
             "critical_alerts_enabled": self.alerts_toggle.isChecked(),
+            "gemini_stt_enabled": self.gemini_stt_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -524,7 +531,7 @@ class SettingsPage(Page):
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.voice_model_combo, self.speak_replies_toggle, self.live_toggle,
-                   self.launcher_combo, self.startup_toggle, self.background_toggle, self.alerts_toggle)
+                   self.launcher_combo, self.startup_toggle, self.background_toggle, self.alerts_toggle, self.gemini_stt_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -549,6 +556,7 @@ class SettingsPage(Page):
         self.startup_toggle.setChecked(s.start_with_windows)
         self.background_toggle.setChecked(s.start_in_background)
         self.alerts_toggle.setChecked(s.critical_alerts_enabled)
+        self.gemini_stt_toggle.setChecked(s.gemini_stt_enabled)
         for w in widgets:
             w.blockSignals(False)
 

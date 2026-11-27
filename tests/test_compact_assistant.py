@@ -209,17 +209,17 @@ def test_blocked_preview_fits(qtbot, narrow: AssistantPage, ctx: AppContext, fak
 
 
 def test_voice_bar_states_fit(narrow: AssistantPage) -> None:
-    from app.voice.models import Transcript
+    from app.i18n import t
+    from app.ui.components.chat import MessageRow, Sender
 
     bar = narrow.voice_bar
     bar.set_listening("ta")
     assert_fits(narrow, "listening")
     bar.set_transcribing("Whisper small (local, offline)")
     assert_fits(narrow, "transcribing")
-    transcript = Transcript(text="my laptop is very slow " * 4, language="ta", engine="Whisper small (local)",
-                            english_caption="my laptop is very slow " * 3, notes=["Low confidence. " * 4])
-    bar.set_preview(transcript)
-    assert_fits(narrow, "preview")
+    # A spoken message is sent straight away and shows as a "Voice message" bubble (no preview step).
+    narrow._append(MessageRow(Sender.USER, t("voice.message", "ta"), spoken=True, compact=True))
+    assert_fits(narrow, "voice message")
     bar.set_speaking("Microsoft Heera Desktop - English (India)", "ta")
     assert_fits(narrow, "speaking")
     bar.set_error("The microphone is blocked. " * 3, "ta", permission=True)

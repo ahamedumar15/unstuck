@@ -1,26 +1,25 @@
-"""Voice bar above the composer: listening, transcribing, transcript preview, speaking, error.
+"""Voice bar above the composer: listening, transcribing, speaking, error.
 
-Hidden when idle. Recognised speech is always shown as text (and can be corrected) before it is
-sent; Sinhala and Tamil transcripts show an English caption when one is available.
+Hidden when idle. Recognised speech is sent straight away as a "Voice message" (no review step);
+the words themselves are not shown in the chat.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 
 from app.i18n import t
 from app.ui.components.common import button, clear_layout, icon_label, label
 from app.ui.components.flow_layout import FlowLayout
 from app.ui.components.state_view import Spinner
 from app.ui.styles.theme import PALETTE, tint
-from app.voice.models import Transcript, VoiceState
+from app.voice.models import VoiceState
 
 
 class VoiceBar(QFrame):
-    stop_clicked = Signal()  # stop recording → transcribe
+    stop_clicked = Signal()  # stop recording → transcribe → send
     cancel_clicked = Signal()  # drop the recording
-    send_clicked = Signal(str)  # (possibly corrected) transcript text
     retry_clicked = Signal()
     discard_clicked = Signal()
     stop_speaking_clicked = Signal()
@@ -31,7 +30,6 @@ class VoiceBar(QFrame):
         self.state = VoiceState.IDLE
         self.compact = False  # narrow hosts (the chat popup) stack rows that would not fit side by side
         self.lang = "en"
-        self.transcript: Transcript | None = None
         self.setObjectName("VoiceBar")
         self._col = QVBoxLayout(self)
         self._col.setContentsMargins(12, 10, 12, 10)
@@ -41,11 +39,9 @@ class VoiceBar(QFrame):
         self._pulse.timeout.connect(self._blink)
         self._pulse_on = False
         self.status_label = label()
-        self.preview_edit: QPlainTextEdit | None = None
         self.level_bar: QProgressBar | None = None
         self.elapsed_label = None
         self.dot = None
-        self.notes: list[str] = []
         self.hide()
 
     # ------------------------------------------------------------------ states
@@ -54,14 +50,12 @@ class VoiceBar(QFrame):
         self.setStyleSheet(f"QFrame#VoiceBar {{ background: {tint(color, 0.08)}; border: 1px solid "
                            f"{tint(color, 0.35)}; border-radius: 10px; }}")
         clear_layout(self._col)
-        self.preview_edit = self.level_bar = self.elapsed_label = self.dot = None
-        self.notes = []
+        self.level_bar = self.elapsed_label = self.dot = None
         self.show()
 
     def set_idle(self) -> None:
         self._pulse.stop()
         self.state = VoiceState.IDLE
-        self.transcript = None
         clear_layout(self._col)
         self.hide()
 
@@ -136,41 +130,6 @@ class VoiceBar(QFrame):
         self.status_label = label(t("voice.transcribing", self.lang, engine=engine), "muted", wrap=True)
         row.addWidget(self.status_label, 1)
         self._col.addLayout(row)
-
-    def set_preview(self, transcript: Transcript) -> None:
-        self._frame(PALETTE.accent)
-        self.state = VoiceState.PREVIEW
-        self.transcript = transcript
-        lang = transcript.language
-        head = QHBoxLayout()
-        head.addWidget(icon_label("mic", PALETTE.accent, 14))
-        self.status_label = label(t("voice.heard", lang, language=t(f"voice.lang.{lang}", lang)), "section",
-                                  wrap=self.compact)
-        head.addWidget(self.status_label, 1)
-        head.addWidget(label(transcript.engine, "faint", wrap=self.compact))
-        self._col.addLayout(head)
-        self.preview_edit = QPlainTextEdit(transcript.text)
-        self.preview_edit.setAccessibleName("Recognised speech (you can correct it)")
-        self.preview_edit.setFixedHeight(56)
-        self._col.addWidget(self.preview_edit)
-        if transcript.english_caption:
-            self.caption_label = label(t("voice.caption", "en", text=transcript.english_caption), "muted", wrap=True)
-            self._col.addWidget(self.caption_label)
-        for note in transcript.notes:
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            row.addWidget(icon_label("warning", PALETTE.warning, 12), alignment=Qt.AlignmentFlag.AlignTop)
-            row.addWidget(label(note, "faint", wrap=True), 1)
-            self._col.addLayout(row)
-            self.notes.append(note)
-        discard = button(t("voice.discard", lang), variant="ghost")
-        discard.clicked.connect(self.discard_clicked.emit)
-        retry = button(t("voice.retry", lang), variant="ghost", icon_name="refresh")
-        retry.clicked.connect(self.retry_clicked.emit)
-        self.send_button = button(t("voice.send", lang), icon_name="send")
-        self.send_button.clicked.connect(lambda: self.send_clicked.emit(self.preview_edit.toPlainText().strip()))
-        self._col.addLayout(self._actions(discard, retry, self.send_button))
-        self.preview_edit.setFocus()
 
     def set_speaking(self, voice: str, lang: str) -> None:
         self._frame(PALETTE.violet)

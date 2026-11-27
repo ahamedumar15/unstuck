@@ -86,6 +86,58 @@ def test_empty_transcript_is_an_error() -> None:
     assert err.value.code == "empty"
 
 
+@pytest.mark.parametrize(("lang", "text", "confidence"), [
+    ("si", "mage laptop eka slow", 0.8),  # Sinhala speech returned in Latin letters
+    ("ta", "en laptop slow", 0.8),
+    ("en", "my laptop is slow", 0.2),  # low engine confidence
+])
+def test_doubtful_transcripts_are_not_sent(lang: str, text: str, confidence: float) -> None:
+    recognizer = FakeRecognizer()
+    recognizer.texts[lang], recognizer.confidence = text, confidence
+    service, _, audit = make_service(recognizer=recognizer)
+    clip = AudioClip(pcm=speech_pcm())
+    with pytest.raises(VoiceError) as err:
+        service.transcribe(clip, lang)
+    assert err.value.code == "unclear" and clip.pcm == b""  # still discarded
+    assert not audit.events  # nothing counted as a transcribed message
+
+
+def test_clear_transcripts_in_each_language_are_sent() -> None:
+    service, _, _ = make_service()
+    for lang in ("en", "si", "ta"):
+        assert service.transcribe(AudioClip(pcm=speech_pcm()), lang).text  # right script, confident
+
+
+# ---- short spoken reply ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("lang", ["en", "si", "ta"])
+def test_spoken_reply_is_a_short_summary_with_the_same_facts(lang: str) -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from app.voice.conversation import spoken_reply
+    from tests.diag_helpers import evidence, proc
+
+    hog = proc(10, "Teams.exe", cpu=90.0)
+    ev = evidence(cpu_avg=96, cpu_high=1.0, top_cpu=[hog], top_mem=[hog])
+    engine = DiagnosticEngine(lambda: ev, lambda: load_settings({"UNSTUCK_DATA_DIR": "x"}))
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    diagnosis = engine.diagnose("slow", lang)
+    said = spoken_reply(diagnosis)
+    assert diagnosis.likely_contributing_factor in said and "Teams.exe" in said
+    assert set(re.findall(r"\d+", said)) <= set(re.findall(r"\d+", diagnosis.explanation))  # no new numbers
+    if lang == "en":
+        assert said.startswith("The likely cause is ") and said.endswith("Press Approve on screen if you want me to do it.")
+
+
+def test_spoken_reply_when_nothing_is_wrong_is_the_short_explanation() -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from app.voice.conversation import spoken_reply
+    from tests.diag_helpers import evidence
+
+    engine = DiagnosticEngine(lambda: evidence(), lambda: load_settings({"UNSTUCK_DATA_DIR": "x"}))
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    diagnosis = engine.diagnose("slow", "en")
+    assert spoken_reply(diagnosis) == diagnosis.explanation
+
+
 # ---- honest language support ---------------------------------------------------------------------------
 def test_support_report_matches_what_is_installed() -> None:
     service, _, _ = make_service(synth=FakeSynth({"en": "Microsoft Zira"}))
@@ -344,3 +396,64 @@ def test_settings_validate_voice_options() -> None:
 ])
 def test_small_talk_gets_a_short_reply_and_problems_are_still_diagnosed(text: str, key: str | None) -> None:
     assert smalltalk_reply(text) == key
+
+
+# ---- Sinhala/Tamil transcription with Gemini (fake provider: nothing is sent anywhere) -------------------
+class FakeGeminiProvider:
+    def __init__(self, text: str = "මගේ ලැප්ටොප් එක හරිම slow", error: Exception | None = None) -> None:
+        self.text, self.error, self.calls, self.last_model = text, error, [], "gemini-3.5-flash-lite"
+
+    def transcribe_audio(self, wav: bytes, prompt: str) -> str:
+        self.calls.append((wav, prompt))
+        if self.error is not None:
+            raise self.error
+        return self.text
+
+
+def gemini_service(enabled: bool = True, offline: bool = False, provider: FakeGeminiProvider | None = None):  # noqa: ANN201
+    from app.voice.gemini_stt import GeminiRecognizer
+
+    settings = load_settings({"UNSTUCK_DATA_DIR": "x", "GEMINI_API_KEY": "k" * 39,
+                              "GEMINI_STT_ENABLED": str(enabled).lower(), "UNSTUCK_OFFLINE_MODE": str(offline).lower()})
+    provider = provider or FakeGeminiProvider()
+    service, recognizer, audit = make_service(settings, gemini=GeminiRecognizer(lambda: settings, lambda s: provider))
+    return service, recognizer, audit, provider
+
+
+def test_gemini_transcribes_sinhala_when_enabled_and_the_clip_is_discarded() -> None:
+    import wave
+    import io
+
+    service, recognizer, audit, provider = gemini_service()
+    clip = AudioClip(pcm=speech_pcm())
+    transcript = service.transcribe(clip, "si")
+    assert transcript.text == "මගේ ලැප්ටොප් එක හරිම slow" and not transcript.is_local
+    assert transcript.engine == "Gemini (gemini-3.5-flash-lite, cloud)" and recognizer.calls == []
+    [(wav, prompt)] = provider.calls
+    with wave.open(io.BytesIO(wav)) as w:  # a valid 16 kHz mono WAV, built in memory
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)
+    assert "Sinhala script" in prompt and clip.pcm == b""
+    assert audit.events[-1][1]["local"] is False and "මගේ" not in str(audit.events)  # the words are not logged
+    assert service.support("si").input is SupportLevel.SUPPORTED and service.input_engine_name("si") == "Gemini (cloud)"
+
+
+@pytest.mark.parametrize(("enabled", "offline", "lang"), [(False, False, "si"), (True, True, "si"), (True, False, "en")])
+def test_gemini_is_off_by_default_offline_and_for_english(enabled: bool, offline: bool, lang: str) -> None:
+    service, recognizer, _, provider = gemini_service(enabled=enabled, offline=offline)
+    service.transcribe(AudioClip(pcm=speech_pcm()), lang)
+    assert provider.calls == [] and recognizer.calls  # transcribed on this laptop
+    assert not load_settings({"UNSTUCK_DATA_DIR": "x"}).gemini_stt_enabled
+
+
+def test_gemini_failure_falls_back_to_local_transcription() -> None:
+    from app.ai.base import AIProviderError
+
+    service, recognizer, _, provider = gemini_service(provider=FakeGeminiProvider(error=AIProviderError("429 quota")))
+    transcript = service.transcribe(AudioClip(pcm=speech_pcm()), "si")
+    assert provider.calls and recognizer.calls and transcript.engine == recognizer.name
+
+
+def test_gemini_singlish_answer_is_accepted() -> None:
+    # Sri Lankans often speak Singlish; the diagnosis understands it, so it isn't "unclear".
+    service, _, _, _ = gemini_service(provider=FakeGeminiProvider(text="mage computer eka slow"))
+    assert service.transcribe(AudioClip(pcm=speech_pcm()), "si").text == "mage computer eka slow"

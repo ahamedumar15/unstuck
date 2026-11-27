@@ -4,8 +4,9 @@ Rules:
 - Voice is an extra way in and out. Typing, diagnosis and fixes never depend on it; every
   failure becomes a ``VoiceError`` with a message, and the text interface carries on.
 - Recordings stay in memory and are discarded right after transcription; nothing is saved.
-- Engine order: Gemini Live (only if its feature flag is on and its check passed), then
-  Whisper on this laptop. If Live fails or disconnects, the same clip is transcribed locally.
+- Engine order: Gemini Live (only if its feature flag is on and its check passed), then Gemini
+  for Sinhala/Tamil (only if ``gemini_stt_enabled``), then Whisper on this laptop. If a cloud
+  engine fails, the same clip is transcribed locally.
 - Speech output is only claimed when a voice for the language actually spoke.
 """
 
@@ -19,9 +20,10 @@ from app.config import Settings
 from app.core.models import AuditActor
 from app.i18n import t
 from app.voice.gemini_live import GeminiLiveRecognizer
+from app.voice.gemini_stt import GeminiRecognizer
 from app.voice.microphone import Recorder, WinmmRecorder
 from app.voice.models import AudioClip, LanguageSupport, SpeakResult, SupportLevel, Transcript, VoiceError
-from app.voice.stt import WhisperRecognizer
+from app.voice.stt import WhisperRecognizer, is_unclear
 from app.voice.tts import SapiSynthesizer, SpeechSynthesizer
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,7 @@ class VoiceService:
         recorder_factory: Callable[[], Recorder] = WinmmRecorder,
         whisper: WhisperRecognizer | None = None,
         live: GeminiLiveRecognizer | None = None,
+        gemini: GeminiRecognizer | None = None,
         tts: SpeechSynthesizer | None = None,
         audit=None,  # noqa: ANN001
     ) -> None:
@@ -47,6 +50,7 @@ class VoiceService:
         self._whisper_override = whisper
         self._whisper: WhisperRecognizer | None = whisper
         self.live = live or GeminiLiveRecognizer(settings)
+        self.gemini = gemini or GeminiRecognizer(settings)
         self.tts = tts or SapiSynthesizer()
         self._audit = audit
 
@@ -68,6 +72,8 @@ class VoiceService:
         whisper_level, whisper_note = self.whisper.support(lang)
         if live_level is not SupportLevel.UNAVAILABLE:
             engine, level = self.live.name, live_level
+        elif self.gemini.enabled(lang):
+            engine, level = self.gemini.name, SupportLevel.SUPPORTED
         elif whisper_level is not SupportLevel.UNAVAILABLE:
             engine, level = self.whisper.name, whisper_level
         else:
@@ -82,9 +88,11 @@ class VoiceService:
         return LanguageSupport(language=lang, input=level, input_engine=engine, input_note=note,
                                output=out_level, output_voice=voice, output_note=out_note)
 
-    def input_engine_name(self) -> str:
-        if self.live.support("en")[0] is not SupportLevel.UNAVAILABLE:
+    def input_engine_name(self, lang: str = "en") -> str:
+        if self.live.support(lang)[0] is not SupportLevel.UNAVAILABLE:
             return self.live.name
+        if self.gemini.enabled(lang):
+            return self.gemini.name
         return self.whisper.name
 
     # ------------------------------------------------------------------ input
@@ -104,6 +112,10 @@ class VoiceService:
             transcript = self._transcribe(clip, lang)
             if not transcript.text.strip():
                 raise VoiceError("empty", "no words were recognised")
+            # Only local Whisper garbles si/ta into the wrong script; Gemini may rightly answer in
+            # Singlish ("mage computer eka slow"), which the diagnosis understands.
+            if transcript.is_local and is_unclear(transcript.text, lang, transcript.confidence):
+                raise VoiceError("unclear", "the speech was not recognised clearly")
         finally:
             duration = clip.duration_s
             clip.discard()  # recordings are never kept
@@ -121,6 +133,11 @@ class VoiceService:
             except VoiceError as exc:
                 logger.info("Gemini Live not used: %s", exc.message)
                 fallback_note = t("voice.note.live_fallback", lang, reason=exc.message)
+        if self.gemini.enabled(lang):
+            try:
+                return self.gemini.transcribe(clip, lang)
+            except VoiceError as exc:  # quota, network, ...: transcribe the same clip locally instead
+                logger.info("Gemini transcription not used: %s", exc.detail or exc.message)
         level, reason = self.whisper.support(lang)
         if level is SupportLevel.UNAVAILABLE:
             raise VoiceError("stt_unavailable", reason, detail=reason)

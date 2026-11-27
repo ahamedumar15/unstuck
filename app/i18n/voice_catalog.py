@@ -46,6 +46,25 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     "voice.ack": {"en": "I'll check your device performance.",
                   "si": "මම ඔබගේ උපාංගයේ ක්‍රියාකාරිත්වය පරීක්ෂා කරන්නම්.",
                   "ta": "உங்கள் சாதனத்தின் செயல்திறனை நான் சரிபார்க்கிறேன்."},
+    # Short spoken answer after a diagnosis (the full explanation stays on screen).
+    "voice.say.fix": {
+        "en": "The likely cause is {factor}. I suggest: {action}. Press Approve on screen if you want me to do it.",
+        "si": "විය හැකි හේතුව: {factor}. මගේ යෝජනාව: {action}. මා එය කළ යුතු නම් තිරයේ අනුමත කරන්න ඔබන්න.",
+        "ta": "சாத்தியமான காரணம்: {factor}. என் பரிந்துரை: {action}. நான் அதைச் செய்ய வேண்டுமானால் திரையில் "
+              "அங்கீகரி என்பதை அழுத்தவும்."},
+    "voice.say.ticket": {
+        "en": "The likely cause is {factor}. There's no safe automatic fix, but I can prepare an IT ticket for you "
+              "on screen.",
+        "si": "විය හැකි හේතුව: {factor}. ආරක්ෂිත ස්වයංක්‍රීය විසඳුමක් නැත, නමුත් මට තිරයේ ඔබ වෙනුවෙන් IT "
+              "ටිකට්පතක් සකස් කළ හැක.",
+        "ta": "சாத்தியமான காரணம்: {factor}. பாதுகாப்பான தானியங்கி தீர்வு இல்லை, ஆனால் திரையில் உங்களுக்காக IT "
+              "டிக்கெட்டைத் தயாரிக்க முடியும்."},
+    # Voice messages are sent without review; a doubtful transcript is not sent at all.
+    "voice.unclear": {
+        "en": "Sorry, I didn't catch that. Please try again, or type it.",
+        "si": "සමාවන්න, මට එය හරියට ඇසුණේ නැත. කරුණාකර නැවත උත්සාහ කරන්න, නැතහොත් ටයිප් කරන්න.",
+        "ta": "மன்னிக்கவும், எனக்கு அது சரியாகப் புரியவில்லை. மீண்டும் முயற்சிக்கவும், அல்லது தட்டச்சு செய்யவும்."},
+    "voice.message": {"en": "Voice message", "si": "හඬ පණිවිඩය", "ta": "குரல் செய்தி"},
     "voice.fix_shown": {
         "en": "Here is the fix I suggest. Review what it will do, then press APPROVE FIX. Nothing runs until you do.",
         "si": "මම යෝජනා කරන විසඳුම මෙයයි. එය කරන දේ සමාලෝචනය කර, පසුව විසඳුම අනුමත කරන්න ඔබන්න. ඔබ එසේ කරන "
@@ -110,9 +129,7 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
                            "ta": "{engine} மூலம் உங்கள் பேச்சை உரையாக மாற்றுகிறது…"},
     "voice.speaking": {"en": "Speaking with {voice}…", "si": "{voice} මගින් කතා කරමින්…",
                        "ta": "{voice} மூலம் பேசுகிறது…"},
-    "voice.heard": {"en": "Heard ({language})", "si": "ඇසුණු දේ ({language})", "ta": "கேட்டது ({language})"},
     "voice.caption": {"en": "English: {text}", "si": "ඉංග්‍රීසි: {text}", "ta": "ஆங்கிலம்: {text}"},
-    "voice.send": {"en": "Send", "si": "යවන්න", "ta": "அனுப்பு"},
     "voice.retry": {"en": "Retry", "si": "නැවත උත්සාහ කරන්න", "ta": "மீண்டும் முயற்சி"},
     "voice.discard": {"en": "Discard", "si": "ඉවත් කරන්න", "ta": "நிராகரி"},
     "voice.stop": {"en": "Stop", "si": "නවත්වන්න", "ta": "நிறுத்து"},

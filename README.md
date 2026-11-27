@@ -18,8 +18,8 @@ can be added, and a rule-based engine always works offline.
 > manually measured baselines.
 >
 > **Phase 6 (multilingual voice).** Speak or type in English, Sinhala or Tamil: speech
-> is turned into text on this laptop (Whisper), shown for review with an English caption, and
-> replies can be read aloud with installed Windows voices. Sinhala and Tamil speech input is
+> is turned into text on this laptop (Whisper) and sent as a "Voice message", and Unstuck answers
+> out loud with a short summary through installed Windows voices. Sinhala and Tamil speech input is
 > experimental and there is no Sinhala voice, so those replies stay text (see docs/VOICE.md).
 > Voice is optional: install `requirements-voice.txt` to enable it.
 >
@@ -102,9 +102,11 @@ key can only be set in the environment or `.env`.
 - **Navigate** the dashboard with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons. **Ask Unstuck** (top of the sidebar) opens the chat.
 - **Diagnose my laptop** (Overview) opens the chat popup. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
-- **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop, check the text, then Send. "Fix it"
-  shows the suggested fix again; only the APPROVE FIX button runs it. Turn on **Speak replies** in the
-  assistant header. Install the optional packages first: `pip install -r requirements-voice.txt`.
+- **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop. Your message is sent straight away
+  and Unstuck answers out loud with a short summary; the fix card and APPROVE FIX button appear in the
+  chat as usual. If it didn't catch what you said, it asks you to repeat. "Fix it" shows the suggested
+  fix again; only the APPROVE FIX button runs it. **Speak replies** also reads replies to typed messages.
+  Install the optional packages first: `pip install -r requirements-voice.txt`.
 - **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
   the one click that runs it (then it's verified before/after). **Details** shows the full dry run; **Ask Unstuck
   about this** opens the assistant. When nothing is wrong, it says so.

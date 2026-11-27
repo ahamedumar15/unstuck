@@ -20,7 +20,6 @@ class VoiceState(StrEnum):
     IDLE = "idle"
     LISTENING = "listening"
     TRANSCRIBING = "transcribing"
-    PREVIEW = "preview"  # transcript shown, waiting for Send / Retry / Discard
     SPEAKING = "speaking"
     ERROR = "error"
 
