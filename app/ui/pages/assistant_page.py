@@ -377,7 +377,8 @@ class AssistantPage(Page):
         self.send(self.input.toPlainText())
 
     def voice_busy(self) -> None:
-        """Speech arrived while the last problem is still being checked: say so (in writing and aloud)."""
+        """A request (spoken, or a dashboard Ask) came while the last problem is still being checked: say so, in
+        writing and aloud, instead of dropping it silently."""
         if self.welcome is not None:
             self.welcome.hide()
         self._reply("voice.busy", self.language.value)

@@ -259,12 +259,17 @@ class ChatPopup(QWidget):
         return QPoint(x, y)
 
     def ask(self, text: str) -> None:
-        """Open the chat and send ``text`` as the user's message (it is diagnosed as usual)."""
+        """Open the chat and send ``text`` as the user's message (it is diagnosed as usual). While a diagnosis is
+        running the question is not sent, and the user is told so."""
         if self.isVisible():
             self.activateWindow()
         else:
             self._present()
-        if text and not self.assistant.busy:
+        if not text:
+            return
+        if self.assistant.busy:
+            self.assistant.voice_busy()
+        else:
             self.assistant.send(text)
 
     def refresh(self) -> None:

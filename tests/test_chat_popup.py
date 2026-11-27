@@ -235,9 +235,12 @@ def test_ask_opens_and_sends_once_unless_busy(qtbot, popup: ChatPopup, monkeypat
     popup.ask("Why is my laptop slow?")
     assert popup.isVisible() and sent == ["Why is my laptop slow?"]
     popup.assistant.busy = True
-    popup.ask("again")
-    popup.ask("")
-    assert sent == ["Why is my laptop slow?"]
+    before = len(_messages(popup.assistant))
+    popup.ask("")  # just opening the chat while busy says nothing
+    assert len(_messages(popup.assistant)) == before
+    popup.ask("again")  # second review: this used to vanish without a word
+    assert sent == ["Why is my laptop slow?"]  # it is not sent...
+    assert _messages(popup.assistant)[-1].text_label.text().startswith("I'm still checking")  # ...but the user is told
 
 
 def test_refresh_and_notify(qtbot, popup: ChatPopup, ctx: AppContext) -> None:
