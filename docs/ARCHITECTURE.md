@@ -17,7 +17,7 @@
 | `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
 | `app/tickets` | Ticket facts from recorded sessions, deterministic template, validated Gemini summary, export ([TICKETS.md](TICKETS.md)) | 7 |
 | `app/metrics` | Productivity timer (5); dashboard metrics from recorded events, weekly counter, baselines (7) | 5, 7 |
-| `app/voice` | Microphone (winmm), local Whisper STT, Windows voices, optional Gemini Live ([VOICE.md](VOICE.md)) | 6 |
+| `app/voice` | Microphone (winmm), Gemini Live session for Voice mode, speaker playback, Windows voices ([VOICE.md](VOICE.md)) | 6 |
 
 Dependencies point inward: `ui → core → database`. The core never imports Qt, so
 everything except widgets is testable headlessly.

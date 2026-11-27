@@ -17,11 +17,12 @@ can be added, and a rule-based engine always works offline.
 > reports metrics computed only from recorded events, with time saved estimated only against
 > manually measured baselines.
 >
-> **Phase 6 (multilingual voice).** Speak or type in English, Sinhala or Tamil: speech
-> is turned into text on this laptop (Whisper) and sent as a "Voice message", and Unstuck answers
-> out loud with a short summary through installed Windows voices. Sinhala and Tamil speech input is
-> experimental and there is no Sinhala voice, so those replies stay text (see docs/VOICE.md).
-> Voice is optional: install `requirements-voice.txt` to enable it.
+> **Phase 6 (multilingual voice).** Type, or talk in **Voice mode**, in English, Sinhala or Tamil:
+> a hands-free conversation on Gemini Live with an animated orb, in the language chosen in the chat
+> menu (opt-in under Settings, it streams your voice to Google while open). Unstuck answers out loud
+> with a short summary and the fix card stays in the chat. Replies to typed messages can be read aloud
+> with installed Windows voices ("Speak replies"; there is no Sinhala voice, so those stay text).
+> See docs/VOICE.md.
 >
 > **Phase 5 (verification engine).** Diagnoses end in a dry-run card; **APPROVE FIX**
 > runs only that action from a fixed allow-list (close an app gracefully, end a leaking process,
@@ -88,10 +89,9 @@ variables take precedence. See [.env.example](.env.example).
 | `UNSTUCK_VERIFY_WINDOW_S` | `30` | Seconds to measure after a fix before the verdict (15–120) |
 | `UNSTUCK_BASELINE_MINUTES` | *(not set)* | Your own measured time to resolve an issue without Unstuck (never guessed) |
 | `UNSTUCK_BASELINE_INTERACTIONS` | *(not set)* | Optional: steps that took without Unstuck |
-| `UNSTUCK_VOICE_MODEL` | `base` | Local speech recognition model: `tiny`, `base`, `small` |
-| `UNSTUCK_SPEAK_REPLIES` | `false` | Read replies aloud when a Windows voice exists for the language |
-| `GEMINI_LIVE_ENABLED` | `false` | Optional cloud transcription (checked before use; local fallback) |
-| `GEMINI_LIVE_MODEL` | *(empty)* | Pin a Gemini Live model (empty = first available to the key) |
+| `UNSTUCK_SPEAK_REPLIES` | `false` | Read replies to typed messages aloud when a Windows voice exists for the language |
+| `GEMINI_VOICE_MODE_ENABLED` | `false` | Allow Voice mode (streams your voice to Google Gemini while it is open) |
+| `GEMINI_VOICE_MODEL` | `gemini-3.8-live` | The Gemini Live model used by Voice mode |
 
 Changes made on the Settings page are saved locally and override these values. The API
 key can only be set in the environment or `.env`.
@@ -102,13 +102,12 @@ key can only be set in the environment or `.env`.
 - **Navigate** the dashboard with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons. **Ask Unstuck** (top of the sidebar) opens the chat.
 - **Diagnose my laptop** (Overview) opens the chat popup. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
-- **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop. Your message is sent straight away
-  and Unstuck answers out loud with a short summary; the fix card and APPROVE FIX button appear in the
-  chat as usual. If it didn't catch what you said, it asks you to repeat. "Fix it" shows the suggested
-  fix again; only the APPROVE FIX button runs it. **Speak replies** also reads replies to typed messages.
-  Install the optional packages first: `pip install -r requirements-voice.txt`.
-  **Voice mode** (the mic in the chat popup's text box, or `Ctrl+M`) is a hands-free conversation with an animated orb,
-  on Gemini Live (English, Sinhala or Tamil per the chat's language menu; opt-in under Settings → Voice; it streams your voice to Google while open).
+- **Voice:** press the microphone in the chat popup's text box (or `Ctrl+M`) to open **Voice mode**, a hands-free
+  conversation with an animated orb, on Gemini Live. Pick English, Sinhala or Tamil in the popup's ⋮ menu first.
+  The first time it asks "Turn on Voice mode?" (it streams your voice to Google while open; the setting is under
+  Settings → Voice). Just talk: Unstuck answers out loud with a short summary, and the fix card and APPROVE FIX
+  button appear in the chat as usual. "Fix it" shows the suggested fix again; only the APPROVE FIX button runs
+  it. **Speak replies** also reads replies to typed messages (`pip install -r requirements-voice.txt`).
 - **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
   the one click that runs it (then it's verified before/after). **Details** shows the full dry run; **Ask Unstuck
   about this** opens the assistant. When nothing is wrong, it says so.
