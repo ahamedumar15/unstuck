@@ -232,7 +232,10 @@ class VoiceModeController(QObject):
     # ------------------------------------------------------------------ the conversation
     def _user_spoke(self, text: str) -> None:
         text = text.strip()
-        if not self.active or not text or self.state is not OrbState.LISTENING or self.session is None:
+        if not self.active or not text or self.session is None:
+            return
+        if self.state is not OrbState.LISTENING or self.assistant.busy:
+            self.assistant.voice_busy()  # a late or overlapping utterance is answered, never dropped silently
             return
         self._turn_active, self._idle_ticks = True, 0
         self._set(OrbState.PROCESSING)

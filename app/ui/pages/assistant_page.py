@@ -382,6 +382,13 @@ class AssistantPage(Page):
     def _send_spoken(self, text: str, transcript: Transcript) -> None:
         self.send(text, transcript=transcript)
 
+    def voice_busy(self) -> None:
+        """Speech arrived while the last problem is still being checked: say so (in writing and aloud)."""
+        if self.welcome is not None:
+            self.welcome.hide()
+        self.voice_turn = True
+        self._reply("voice.busy", self.language.value)
+
     def _voice_unclear(self) -> None:
         """The speech wasn't recognised clearly: nothing is sent; ask again, out loud."""
         if self.welcome is not None:

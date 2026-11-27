@@ -229,6 +229,35 @@ def test_a_spoken_turn_is_a_voice_message_that_is_diagnosed_and_answered_aloud( 
     assert session.audio[-1] == b"next turn"
 
 
+@pytest.mark.parametrize(("language", "expected"), [
+    (Language.ENGLISH, "I'm still checking your last problem. Please try again in a moment."),
+    (Language.SINHALA, "මම ඔබගේ පෙර ගැටලුව තවමත් පරීක්ෂා කරමින් සිටිමි. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න."),
+    (Language.TAMIL, "உங்கள் முந்தைய பிரச்சனையை இன்னும் சரிபார்த்துக்கொண்டிருக்கிறேன். சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்."),
+])
+def test_speech_while_a_problem_is_being_checked_is_answered_not_dropped(  # noqa: ANN001
+        qtbot, window, ctx: AppContext, fake_backend, vm, language, expected) -> None:  # noqa: F811
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.set_language(language)
+    session = start(qtbot, vm)
+    session.hear("My laptop is very slow")
+    assert page.busy  # the diagnosis is running
+    session.hear("Hello? Are you there?")  # spoken over it
+    assert session.said[-1] == expected  # said aloud...
+    assert any(m.text_label.text() == expected for m in _messages(page))  # ...and written in the chat
+    _wait_diagnosis(qtbot, page)
+    assert len([m for m in _messages(page) if m.spoken]) == 1  # the overlapping words were not sent as a message
+
+
+def test_a_late_transcript_while_speaking_is_answered_too(qtbot, vm) -> None:  # noqa: ANN001
+    session = start(qtbot, vm)
+    session.say("Talking.")
+    vm._tick()  # noqa: SLF001
+    assert vm.state is OrbState.SPEAKING
+    session.hear("Excuse me")
+    assert session.said[-1].startswith("I'm still checking")
+
+
 def test_replies_to_typed_messages_are_spoken_too_in_voice_mode(qtbot, window, vm) -> None:  # noqa: ANN001, F811
     popup = window.shell.popup
     session = start(qtbot, vm)

@@ -64,6 +64,11 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "Sorry, I didn't catch that. Please try again, or type it.",
         "si": "සමාවන්න, මට එය හරියට ඇසුණේ නැත. කරුණාකර නැවත උත්සාහ කරන්න, නැතහොත් ටයිප් කරන්න.",
         "ta": "மன்னிக்கவும், எனக்கு அது சரியாகப் புரியவில்லை. மீண்டும் முயற்சிக்கவும், அல்லது தட்டச்சு செய்யவும்."},
+    # Spoken while Unstuck is still busy with the last problem: what the user said is never dropped silently.
+    "voice.busy": {
+        "en": "I'm still checking your last problem. Please try again in a moment.",
+        "si": "මම ඔබගේ පෙර ගැටලුව තවමත් පරීක්ෂා කරමින් සිටිමි. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න.",
+        "ta": "உங்கள் முந்தைய பிரச்சனையை இன்னும் சரிபார்த்துக்கொண்டிருக்கிறேன். சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்."},
     "voice.message": {"en": "Voice message", "si": "හඬ පණිවිඩය", "ta": "குரல் செய்தி"},
     "voice.fix_shown": {
         "en": "Here is the fix I suggest. Review what it will do, then press APPROVE FIX. Nothing runs until you do.",
