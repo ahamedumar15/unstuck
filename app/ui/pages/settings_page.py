@@ -354,7 +354,7 @@ class SettingsPage(Page):
         card.body.addWidget(setting_row(
             "Voice mode, hands-free (Gemini Live, cloud)",
             "A voice conversation in the chat: just talk and Unstuck answers out loud. While it is open, your "
-            "voice and Unstuck's replies are streamed to Google Gemini. English only for now. Nothing is "
+            "voice and Unstuck's replies are streamed to Google Gemini. In English, Sinhala or Tamil (the language chosen in the chat's menu). Nothing is "
             "kept, and fixes still need your approval.", self.voice_mode_toggle))
         card.body.addWidget(divider())
         self.live_toggle = ToggleSwitch()

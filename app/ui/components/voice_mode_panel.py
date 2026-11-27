@@ -77,6 +77,7 @@ class VoiceModePanel(QFrame):
             row.addWidget(b)
         row.addStretch(1)
         column.addLayout(row)
+        self.language_name = ""
         self.set_state(OrbState.PROCESSING, "Connecting…")
 
     @staticmethod
@@ -88,8 +89,16 @@ class VoiceModePanel(QFrame):
         return b
 
     # ------------------------------------------------------------------ state
+    def set_language(self, name: str) -> None:
+        """The language Voice mode listens and speaks in (chosen in the popup's menu), shown while listening."""
+        self.language_name = name
+        if self.orb.state is OrbState.LISTENING:
+            self.set_state(OrbState.LISTENING)
+
     def set_state(self, state: OrbState, status: str | None = None, hint: str | None = None) -> None:
         self.orb.set_state(state)
+        if status is None and state is OrbState.LISTENING and self.language_name:
+            status = f"Listening in {self.language_name}…"
         self.status_label.setText(status or STATUS[state])
         text = HINTS.get(state, "") if hint is None else hint
         self.hint_label.setText(text)

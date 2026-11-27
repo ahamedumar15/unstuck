@@ -11,8 +11,10 @@ from app.voice.models import VoiceError
 class FakeVoiceSession:
     """Same interface as ``LiveVoiceSession``. The test plays the user and the server with ``hear`` etc."""
 
-    def __init__(self, settings, *, on_user_text, on_audio, on_closed, start_error: VoiceError | None = None) -> None:  # noqa: ANN001
+    def __init__(self, settings, *, on_user_text, on_audio, on_closed, language: str = "en",  # noqa: ANN001
+                 start_error: VoiceError | None = None) -> None:
         self.on_user_text, self.on_audio, self.on_closed = on_user_text, on_audio, on_closed
+        self.language = language  # the language the controller opened this session for
         self.start_error = start_error
         self.model = "fake-live"
         self.audio: list[bytes] = []  # microphone chunks streamed to "Google"

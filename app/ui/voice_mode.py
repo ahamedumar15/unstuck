@@ -1,4 +1,4 @@
-"""Voice mode: a hands-free, ChatGPT-style conversation inside the chat popup (English only for now).
+"""Voice mode: a hands-free, ChatGPT-style conversation inside the chat popup, in the chat's language (English, Sinhala or Tamil).
 
 Flow: connect to a Gemini Live session, stream the microphone while *listening*, turn what Live heard
 into an ordinary chat message (so the rules diagnose it and the fix card appears below, exactly as when
@@ -25,7 +25,6 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from app.config import Language
 from app.core.models import AuditActor
 from app.ui.components.voice_mode_panel import VoiceModePanel
 from app.ui.components.voice_orb import OrbState
@@ -44,6 +43,9 @@ IDLE_TICKS = 2  # quiet ticks in a row before a turn counts as finished (bridges
 INTERRUPTED_S = 0.6  # how long "Interrupted" shows
 SPEAKING_WATCHDOG_S = 60.0  # one spoken answer never takes this long: the session has stalled
 MAX_SESSION_S = 4 * 3600
+
+
+LANGUAGE_NAMES = {"en": "English", "si": "Sinhala", "ta": "Tamil"}
 
 
 def _default_recorder(on_chunk: Callable[[bytes], None]) -> WinmmRecorder:
@@ -78,7 +80,8 @@ class VoiceModeController(QObject):
         self._interrupted_until = 0.0
         self._speaking_since = 0.0
         self._started_at = 0.0
-        self._language_before: Language | None = None
+        self._language = "en"  # the language this session was opened with (the chat's language at the time)
+        self._ready = False  # connected: replies can be spoken
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self._tick)
@@ -118,10 +121,6 @@ class VoiceModeController(QObject):
         self.assistant.voice.live_say = self.say  # replies are now spoken by Gemini Live
         self.assistant.mic_button.setVisible(False)
         self.assistant.composer_frame.setVisible(False)
-        if self.assistant.language is not Language.ENGLISH:
-            self._language_before = self.assistant.language
-            self.assistant.set_language(Language.ENGLISH)
-            self.services.notify("Voice mode speaks English only for now, so the chat switched to English.")
         self.panel.setVisible(True)
         self.panel.orb.setFocus()
         self._audit("Voice mode started (Gemini Live)", {"engine": "gemini-live", "local": False})
@@ -138,9 +137,6 @@ class VoiceModeController(QObject):
         self.assistant.voice.live_say = None
         self.assistant.mic_button.setVisible(True)
         self.assistant.composer_frame.setVisible(True)
-        if self._language_before is not None:
-            self.assistant.set_language(self._language_before)
-            self._language_before = None
         self.panel.setVisible(False)
         self.state = OrbState.IDLE
         self._audit("Voice mode ended", {"seconds": round(time.monotonic() - self._started_at)})
@@ -150,6 +146,7 @@ class VoiceModeController(QObject):
         """Close the microphone, the speaker and the session."""
         recorder, player, session = self.recorder, self.player, self.session
         self.recorder = self.player = self.session = None
+        self._ready = False
         if recorder is not None:
             recorder.cancel()
         if player is not None:
@@ -162,12 +159,14 @@ class VoiceModeController(QObject):
     def _open_session(self) -> None:
         self._release()
         self.error = None
+        self._language = self.assistant.language.value  # Voice mode speaks and listens in the chat's language
+        self.panel.set_language(LANGUAGE_NAMES[self._language])
         self._set(OrbState.PROCESSING, "Connecting…")
         self.player = self._player_factory()
         self.player.warm()
         session = self.session = self._session_factory(
             lambda: self.services.ctx.settings, on_user_text=self._heard.emit, on_audio=self.player.play,
-            on_closed=self._closed.emit)
+            on_closed=self._closed.emit, language=self._language)
         run_in_background(session.start, lambda _: self._connected(session), lambda exc: self._start_failed(exc, session),
                           receiver=self.panel)
 
@@ -175,6 +174,7 @@ class VoiceModeController(QObject):
         if not self.active or session is not self.session:
             session.close()
             return
+        self._ready = True
         if not self._muted:
             self._open_microphone()
         if self.error is None:
@@ -209,14 +209,14 @@ class VoiceModeController(QObject):
             return
         self._turn_active, self._idle_ticks = True, 0
         self._set(OrbState.PROCESSING)
-        transcript = Transcript(text=text, language="en", engine=f"Gemini Live ({self.session.model}, cloud)",
-                                is_local=False)
+        transcript = Transcript(text=text, language=self._language,
+                                engine=f"Gemini Live ({self.session.model}, cloud)", is_local=False)
         self.assistant.send(text, transcript=transcript)  # "Voice message" in the chat; diagnosed as usual
 
     def say(self, text: str) -> bool:
         """Speak a reply through Live (called by the assistant's voice controller). False if it can't."""
-        if not self.active or self.error is not None or self.session is None:
-            return False
+        if not self.active or self.error is not None or self.session is None or not self._ready:
+            return False  # not connected (yet): the reply stays on screen only
         self.session.say(text)
         return True
 
@@ -265,6 +265,9 @@ class VoiceModeController(QObject):
             return
         if self.player is not None and self.player.error is not None:
             self._fail(self.player.error)
+            return
+        if self.assistant.language.value != self._language:  # the language was changed in the menu: reconnect
+            self._open_session()
             return
         now = time.monotonic()
         speaking = self._speaking()

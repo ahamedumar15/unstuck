@@ -103,7 +103,7 @@ This is studio speech, so real-world accuracy will be lower. Tamil has not been 
 - **Privacy:** when the flag is on, Sinhala/Tamil recordings are sent to Google for transcription.
   Unstuck keeps no copy, and the audit log records `local: false` but never the words.
 
-## Voice mode: a hands-free conversation (Gemini Live, English only for now)
+## Voice mode: a hands-free conversation (Gemini Live; English, Sinhala, Tamil)
 
 A ChatGPT-style voice screen inside the chat popup. In the popup the **mic icon in the text box**
 (or `Ctrl+M`) opens it; there is no Whisper push-to-talk there any more (the older push-to-talk code
@@ -121,8 +121,10 @@ view. You just talk; Unstuck answers out loud; then it listens again.
 - **Hands-free turns:** the microphone is streamed only while listening, never while Unstuck is thinking
   or speaking (so it can't hear itself; the laptop has no echo cancellation). Gemini detects the end of
   your turn. After Unstuck finishes, it listens again by itself.
-- **English only for now:** starting Voice mode switches the chat to English and puts your language
-  back when it ends.
+- **Language:** Voice mode listens and speaks in the language chosen in the popup's menu (⋮ → Language:
+  English, Sinhala or Tamil), shown as "Listening in Sinhala…". The language is told to Gemini Live
+  (`language_codes`), which fixes most wrong-script guesses. Changing the language while Voice mode is open
+  reconnects it in the new language; replies (text and speech) follow the same language.
 - **Rules still decide.** Gemini Live only *hears* (returns the words you said) and *speaks* (reads the
   text it is given). Your words go into the normal assistant path: a "Voice message" bubble, the rules
   diagnose, the fix card appears. The spoken answers are the same short summaries as before. Voice never
@@ -154,8 +156,17 @@ How it works (code: `app/voice/live_session.py`, `playback.py`, `app/ui/voice_mo
   6 s of queued audio in 0.02 s. The microphone streams 100 ms chunks (`WinmmRecorder(on_chunk=...)`)
   and keeps nothing.
 
-Not done yet: Sinhala and Tamil in Voice mode, tried with real room noise over a long session, and the
-session limit of Live (it reconnects only when you tap the orb).
+Sinhala and Tamil (measured 2026-11-27 on public recordings: OpenSLR 30 Sinhala, OpenSLR 65 Tamil; Live
+`gemini-3.8-live`, in memory only):
+
+| | Hearing, language not told (10 clips) | Hearing, language told | Speaking our replies |
+| --- | --- | --- | --- |
+| Tamil | CER 5%, 100% Tamil script | CER 6% (8 clips) | exact (CER 1%) |
+| Sinhala | CER 24%, 84% Sinhala script | CER 11% (5 clips) | short replies exact; the long fix reply round-trips at CER 10 to 15% |
+| English | fine | fine | exact |
+
+Not done yet: real room noise over a long session, and the session limit of Live (it reconnects only when
+you tap the orb).
 
 ## Gemini Live (optional, behind a feature flag)
 

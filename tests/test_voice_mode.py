@@ -105,7 +105,50 @@ def test_starting_opens_the_panel_listens_and_keeps_the_chat_visible(qtbot, wind
     assert popup.assistant.isVisibleTo(popup) and not popup.assistant.composer_frame.isVisibleTo(popup.assistant)
     assert not popup.assistant.mic_button.isVisibleTo(popup.assistant)  # push-to-talk steps aside
     assert popup.made.player.warmed and popup.made.recorder.started and session.model == "fake-live"
-    assert popup.voice_panel.status_label.text() == "Listening…"
+    assert popup.voice_panel.status_label.text() == "Listening in English…"
+
+
+@pytest.mark.parametrize(("language", "code", "name"), [(Language.ENGLISH, "en", "English"),
+                                                         (Language.SINHALA, "si", "Sinhala"),
+                                                         (Language.TAMIL, "ta", "Tamil")])
+def test_voice_mode_listens_in_the_language_chosen_in_the_menu(qtbot, window, vm, language, code, name) -> None:  # noqa: ANN001, F811
+    window.shell.popup.assistant.set_language(language)
+    session = start(qtbot, vm)
+    assert session.language == code and window.shell.popup.voice_panel.status_label.text() == f"Listening in {name}…"
+
+
+def test_a_spoken_sinhala_turn_gets_a_sinhala_voice_message_and_reply(  # noqa: ANN001
+        qtbot, window, ctx: AppContext, fake_backend, vm) -> None:  # noqa: F811
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.set_language(Language.SINHALA)
+    session = start(qtbot, vm)
+    session.hear("මගේ පරිගණකය ගොඩක් slow")
+    _wait_diagnosis(qtbot, page)
+    user, ack = _messages(page)[0], _messages(page)[1]
+    assert user.spoken and user.text_label.text() == "හඬ පණිවිඩය"  # "Voice message", in Sinhala
+    assert session.said[0] == ack.text_label.text() == "මම ඔබගේ උපාංගයේ ක්‍රියාකාරිත්වය පරීක්ෂා කරන්නම්."
+    assert session.said[-1].startswith("විය හැකි හේතුව")  # the short spoken answer is in Sinhala too
+
+
+def test_changing_the_language_in_the_menu_reconnects_voice_mode(qtbot, window, vm) -> None:  # noqa: ANN001, F811
+    popup = window.shell.popup
+    first = start(qtbot, vm)
+    old_recorder = vm.recorder
+    assert first.language == "en"
+    popup.assistant.set_language(Language.SINHALA)
+    vm._tick()  # noqa: SLF001
+    assert first.closed and old_recorder.cancelled  # the old session and microphone are let go
+    qtbot.waitUntil(lambda: vm.state is OrbState.LISTENING and vm.session is not first, timeout=3000)
+    assert vm.session.language == "si" and len(popup.made.sessions) == 2
+    assert popup.voice_panel.status_label.text() == "Listening in Sinhala…"
+
+
+def test_a_reply_while_still_connecting_stays_on_screen_instead_of_being_lost(qtbot, vm) -> None:  # noqa: ANN001
+    vm.start()  # connecting, not connected yet
+    assert vm.say("Too early.") is False and vm.session is not None and not vm.session.said
+    qtbot.waitUntil(lambda: vm.state is OrbState.LISTENING, timeout=3000)
+    assert vm.say("Now it is connected.") is True and vm.session.said == ["Now it is connected."]
 
 
 def test_the_microphone_is_streamed_only_while_listening(qtbot, vm) -> None:  # noqa: ANN001
@@ -228,14 +271,14 @@ def test_ending_closes_everything_and_restores_the_chat(qtbot, window, vm) -> No
     popup.set_pinned(False)
     start(qtbot, vm)
     session, recorder, player = vm.session, vm.recorder, vm.player
-    assert popup.assistant.language is Language.ENGLISH  # English only for now
+    assert popup.assistant.language is Language.TAMIL  # Voice mode follows the chat's language, never changes it
     popup.voice_panel.end_button.click()
     assert not vm.active and session.closed and recorder.cancelled and player.closed
     assert not popup.voice_panel.isVisibleTo(popup)
     assert popup.assistant.composer_frame.isVisibleTo(popup.assistant) and popup.assistant.mic_button.isVisibleTo(
         popup.assistant)
     assert popup.assistant.voice.live_say is None
-    assert popup.assistant.language is Language.TAMIL and not popup.pinned  # both put back as they were
+    assert popup.assistant.language is Language.TAMIL and not popup.pinned  # the pin is put back as it was
 
 
 def test_hiding_the_popup_ends_voice_mode_so_the_microphone_never_stays_open(qtbot, window, vm) -> None:  # noqa: ANN001, F811
