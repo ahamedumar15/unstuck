@@ -16,6 +16,7 @@ from app.config import load_settings
 from app.voice import microphone, tts
 from app.voice.conversation import is_fix_request, smalltalk_reply
 from app.voice.models import AudioClip, SupportLevel, VoiceError
+from app.voice.playback import PcmPlayer
 from app.voice.service import VoiceService, error_message
 from tests.fakes import FakeSynth, speech_pcm
 
@@ -141,6 +142,20 @@ def test_recordings_are_never_written_to_disk() -> None:
     for path in [*(ROOT / "app" / "voice").glob("*.py"), ROOT / "app" / "ui" / "voice_controller.py",
                  ROOT / "app" / "ui" / "voice_mode.py", ROOT / "app" / "ui" / "components" / "voice_bar.py"]:
         assert not pattern.search(path.read_text(encoding="utf-8")), path.name
+
+
+def test_a_closed_speaker_is_never_restarted_by_late_audio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review: after Voice mode ended, a late chunk of the current sentence called play(), which reopened the
+    speaker on a new thread that nothing closed. The worker is a stub here: no speaker is opened."""
+    monkeypatch.setattr(PcmPlayer, "_run", lambda self: self._closing.wait(2))  # runs until closed, like the real one
+    player = PcmPlayer()
+    player.warm()
+    worker = player._thread  # noqa: SLF001
+    player.close()
+    worker.join(2)  # the worker has ended
+    player.play(b"\x01\x02" * 100)  # the late chunk
+    player.warm()
+    assert player._thread is worker and not player.busy  # noqa: SLF001 — no new worker, nothing queued
 
 
 def test_audio_clip_measures_and_discards() -> None:

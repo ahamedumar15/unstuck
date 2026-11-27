@@ -56,18 +56,21 @@ class PcmPlayer:
         self._level = 0.0
         self._drop = threading.Event()  # stop(): drop the queue and reset the device
         self._closing = threading.Event()
+        self._closed = False  # close() was called: late audio must not reopen the speaker
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------------ public (any thread)
     def warm(self) -> None:
         """Open the speaker ahead of time (the first open takes about half a second)."""
+        if self._closed:
+            return
         if self._thread is None or not self._thread.is_alive():
             self._closing.clear()
             self._thread = threading.Thread(target=self._run, name="unstuck-speaker", daemon=True)
             self._thread.start()
 
     def play(self, pcm: bytes) -> None:
-        if not pcm or self.error is not None:
+        if not pcm or self.error is not None or self._closed:
             return
         self.warm()
         with self._lock:
@@ -81,6 +84,7 @@ class PcmPlayer:
 
     def close(self) -> None:
         """Stop for good. Does not wait for the worker (a daemon) to close the device: this runs on the UI thread."""
+        self._closed = True
         self._closing.set()
         self._flush_queue()
 
