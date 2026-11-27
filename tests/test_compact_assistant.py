@@ -213,17 +213,11 @@ def test_voice_bar_states_fit(narrow: AssistantPage) -> None:
     from app.ui.components.chat import MessageRow, Sender
 
     bar = narrow.voice_bar
-    bar.set_listening("ta")
-    assert_fits(narrow, "listening")
-    bar.set_transcribing("Whisper small (local, offline)")
-    assert_fits(narrow, "transcribing")
     # A spoken message is sent straight away and shows as a "Voice message" bubble (no preview step).
     narrow._append(MessageRow(Sender.USER, t("voice.message", "ta"), spoken=True, compact=True))
     assert_fits(narrow, "voice message")
     bar.set_speaking("Microsoft Heera Desktop - English (India)", "ta")
     assert_fits(narrow, "speaking")
-    bar.set_error("The microphone is blocked. " * 3, "ta", permission=True)
-    assert_fits(narrow, "error")
     bar.set_idle()
 
 

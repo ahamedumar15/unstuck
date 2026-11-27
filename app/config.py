@@ -74,15 +74,11 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "verification_window_s",
         "manual_baseline_minutes",
         "manual_baseline_interactions",
-        "voice_stt_model",
         "voice_speak_replies",
-        "gemini_live_enabled",
-        "gemini_live_model",
         "launcher_mode",
         "start_with_windows",
         "start_in_background",
         "critical_alerts_enabled",
-        "gemini_stt_enabled",
         "gemini_voice_mode_enabled",
     }
 )
@@ -139,15 +135,8 @@ class Settings(BaseModel):
     manual_baseline_minutes: float | None = None
     manual_baseline_interactions: int | None = None
 
-    # Voice. Speech recognition runs locally (Whisper); "tiny" | "base" | "small" (bigger = more
-    # accurate, slower, larger one-time download). Replies are spoken only when a voice exists.
-    voice_stt_model: str = "base"
+    # Voice. "Speak replies" reads replies aloud with an installed Windows voice (only when one exists).
     voice_speak_replies: bool = False
-    # Optional cloud speech recognition (feature flag, off by default; checked before use).
-    gemini_live_enabled: bool = False
-    gemini_live_model: str = ""  # "" = the first Live model the key can use
-    # Sinhala/Tamil speech transcribed by Gemini (the recording is sent to Google). Off by default.
-    gemini_stt_enabled: bool = False
     # Voice mode (hands-free, ChatGPT-style) runs on a Gemini Live session: the microphone is streamed to
     # Google and the reply is spoken by Gemini. Off by default.
     gemini_voice_mode_enabled: bool = False
@@ -211,14 +200,6 @@ class Settings(BaseModel):
     def _valid_port(cls, value: int) -> int:
         if not 1 <= value <= 65535:
             raise ValueError("test port must be between 1 and 65535")
-        return value
-
-    @field_validator("voice_stt_model")
-    @classmethod
-    def _valid_voice_model(cls, value: str) -> str:
-        value = value.strip().lower()
-        if value not in ("tiny", "base", "small"):
-            raise ValueError("voice model must be tiny, base or small")
         return value
 
     @field_validator("verification_window_s")
@@ -363,13 +344,9 @@ def load_settings(
                                                           get("UNSTUCK_BASELINE_MINUTES")),
             manual_baseline_interactions=(_parse_int("UNSTUCK_BASELINE_INTERACTIONS",
                                                      get("UNSTUCK_BASELINE_INTERACTIONS"), 0) or None),
-            voice_stt_model=get("UNSTUCK_VOICE_MODEL") or "base",
             voice_speak_replies=_parse_bool("UNSTUCK_SPEAK_REPLIES", get("UNSTUCK_SPEAK_REPLIES"), False),
-            gemini_live_enabled=_parse_bool("GEMINI_LIVE_ENABLED", get("GEMINI_LIVE_ENABLED"), False),
-            gemini_stt_enabled=_parse_bool("GEMINI_STT_ENABLED", get("GEMINI_STT_ENABLED"), False),
             gemini_voice_mode_enabled=_parse_bool("GEMINI_VOICE_MODE_ENABLED", get("GEMINI_VOICE_MODE_ENABLED"), False),
             gemini_voice_model=get("GEMINI_VOICE_MODEL") or "gemini-3.8-live",
-            gemini_live_model=get("GEMINI_LIVE_MODEL") or "",
         )
     except ValueError as exc:  # includes pydantic ValidationError and bad enum values
         details = _format_errors(exc) if isinstance(exc, ValidationError) else str(exc)

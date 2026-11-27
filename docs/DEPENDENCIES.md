@@ -18,18 +18,18 @@ Every package listed is free and open source.
 
 ## Optional: voice (`requirements-voice.txt`, Phase 6)
 
-Not required: without these packages, voice input and spoken replies explain that they are
-unavailable, and everything else works. Microphone capture needs no package (Windows `winmm`).
+Not required: without this package, spoken replies explain that they are unavailable, and everything
+else works. Microphone capture and Voice mode need no package (Windows `winmm` and the Gemini API).
 
 | Package | Version | Licence | Why |
 | --- | --- | --- | --- |
-| faster-whisper | 1.2.1 | MIT | Whisper speech-to-text on the CPU, locally. The only free local engine with any Sinhala/Tamil support (experimental quality); see [VOICE.md](VOICE.md). Pulls in ctranslate2 (MIT), onnxruntime (MIT), tokenizers (Apache-2.0), huggingface-hub (Apache-2.0), av (BSD). |
 | comtypes | 1.5.0 | MIT | Drives Windows SAPI so installed Windows voices can read replies aloud |
 
-These have Python 3.14 Windows wheels, but they have not been installed together in this project
-yet: installing them was not permitted in the session that built Phase 6.
+`comtypes` has a Python 3.14 Windows wheel.
 
 Rejected: Vosk (no Sinhala or Tamil models); openai-whisper (pulls in PyTorch, ~2 GB);
+faster-whisper (removed 2026-11-27: Whisper base could not transcribe Sinhala, 107% character error rate;
+voice input is now Voice mode on Gemini Live);
 QtMultimedia/QtTextToSpeech (PySide6 Addons, hundreds of MB); sounddevice (not needed with winmm).
 
 Planned for later phases (not installed yet): PyInstaller for packaging.

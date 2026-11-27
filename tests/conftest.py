@@ -15,7 +15,7 @@ from app.core.logging_config import shutdown_logging
 from app.core.orchestrator import AppContext, bootstrap
 from app.database.db import Database
 from app.monitoring.manager import MonitoringManager
-from tests.fakes import FakeActionOps, FakeBackend, FakeRecognizer, FakeRecorder, FakeSynth
+from tests.fakes import FakeActionOps, FakeBackend, FakeSynth
 from tests.fakes_autostart import FakeRunKey
 
 
@@ -56,8 +56,8 @@ def fake_action_ops(tmp_path: Path) -> FakeActionOps:
 
 @pytest.fixture
 def fake_voice() -> dict:
-    """Voice engines for app-level tests: tests never record from or speak on the real laptop."""
-    return {"recorder": FakeRecorder(), "recognizer": FakeRecognizer(), "synth": FakeSynth()}
+    """Voice engines for app-level tests: tests never speak on the real laptop."""
+    return {"synth": FakeSynth()}
 
 
 @pytest.fixture
@@ -75,9 +75,7 @@ def ctx(settings: Settings, fake_backend: FakeBackend, fake_action_ops: FakeActi
     context = bootstrap(settings, console_logging=False, monitoring=manager, run_key=fake_run_key)
     from app.voice.service import VoiceService
 
-    context._voice = VoiceService(  # noqa: SLF001
-        lambda: context.settings, recorder_factory=lambda: fake_voice["recorder"], whisper=fake_voice["recognizer"],
-        tts=fake_voice["synth"], audit=context.repos.audit)
+    context._voice = VoiceService(tts=fake_voice["synth"], audit=context.repos.audit)  # noqa: SLF001
     yield context
     context.verification.cancel()  # stop observations started by UI tests (they wait ~30 s)
     context.monitoring.stop()

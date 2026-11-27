@@ -2,9 +2,9 @@
 
 models.py        audio clips (memory only), transcripts, support levels, errors
 microphone.py    Windows microphone capture (winmm) and privacy-switch check
-stt.py           Whisper on this laptop (faster-whisper); script and confidence checks
-tts.py           installed Windows voices (registry) spoken through SAPI (comtypes)
-gemini_live.py   optional cloud transcription behind a feature flag
-service.py       engine choice, fallbacks, never-stored recordings
+tts.py           installed Windows voices (registry) spoken through SAPI (comtypes): "Speak replies"
+playback.py      plays the Gemini Live voice (raw PCM, in memory) through the speaker
+live_session.py  one Gemini Live conversation: hears the user, speaks the text it is given (Voice mode)
+service.py       spoken replies with Windows voices; never-stored audio
 conversation.py  "fix it" requests and spoken replies
 """

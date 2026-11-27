@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 from collections.abc import Callable
 from typing import Any
 
 from app.config import Settings
-from app.voice.gemini_live import friendly_error
 from app.voice.models import VoiceError
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,25 @@ LANGUAGE_CODES = {"en": "en-US", "si": "si-LK", "ta": "ta-IN"}
 SYSTEM = ("You are the voice of a laptop helper called Unstuck. Never invent facts. A message that starts "
           "with SAY: must be read aloud exactly as written, in a calm, friendly voice, with nothing added "
           "and without saying 'SAY'. Anything else the user says gets the one-word reply: OK.")
+
+
+def _status_code(exc: Exception) -> int | None:
+    code = getattr(exc, "code", None)
+    if isinstance(code, int):
+        return code
+    match = re.match(r"\s*(\d{3})\b", str(exc))
+    return int(match.group(1)) if match else None
+
+
+def friendly_error(exc: Exception) -> str:
+    code = _status_code(exc)
+    return {
+        400: "Gemini Live rejected the request",
+        401: "the API key was rejected",
+        403: "this key has no access to Gemini Live",
+        404: "the Live model is not available to this key",
+        429: "the free-tier quota for Gemini Live is used up or not offered for this key",
+    }.get(code or 0, f"Gemini Live failed ({type(exc).__name__})")
 
 
 class LiveVoiceSession:

@@ -138,9 +138,9 @@ class AppContext:
 
     @property
     def voice(self) -> VoiceService:
-        """Optional speech input/output. Nothing else depends on it."""
+        """Optional spoken replies (Windows voices). Nothing else depends on it."""
         if self._voice is None:
-            self._voice = VoiceService(lambda: self.settings, audit=self.repos.audit)
+            self._voice = VoiceService(audit=self.repos.audit)
         return self._voice
 
     @property

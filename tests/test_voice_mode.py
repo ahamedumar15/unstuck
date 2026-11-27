@@ -131,7 +131,7 @@ def test_the_text_boxs_mic_and_ctrl_m_open_voice_mode_not_whisper(qtbot, window,
     assert not hasattr(popup, "voice_button")  # no separate header button any more
     popup.assistant.voice.toggle()  # what Ctrl+M triggers
     qtbot.waitUntil(lambda: vm.state is OrbState.LISTENING, timeout=3000)
-    assert vm.active and not fake_voice["recorder"].recording  # the Whisper push-to-talk never started
+    assert vm.active  # and there is no other voice input to start
 
 
 def test_starting_opens_the_panel_listens_and_keeps_the_chat_visible(qtbot, window, vm) -> None:  # noqa: ANN001, F811

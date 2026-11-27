@@ -124,7 +124,6 @@ class VoiceModeController(QObject):
         self._started_at = time.monotonic()
         self.panel.set_muted(False)
         self.panel.keyboard_button.setChecked(False)
-        self.assistant.voice.cancel()  # a push-to-talk recording in progress is dropped
         self.assistant.voice.live_say = self.say  # replies are now spoken by Gemini Live
         self.assistant.mic_button.setVisible(False)
         self.assistant.composer_frame.setVisible(False)
