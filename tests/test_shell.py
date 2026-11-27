@@ -540,6 +540,38 @@ def test_asking_a_question_does_not_swallow_the_prepared_card(qtbot, alerts, fee
     assert RedKind.CPU not in alerts._prepared and alerts.popup.assistant.diagnosis_cards  # noqa: SLF001
 
 
+def test_opening_the_chat_for_an_alert_keeps_a_fix_that_is_waiting_for_approval(
+        qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
+    """Review #3: a fix card waiting for APPROVE was not counted as work in progress, so the chat was wiped."""
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    page = alerts.popup.assistant
+    page.send("My laptop is very slow")  # an ordinary conversation whose fix is waiting for the button
+    qtbot.waitUntil(lambda: bool(page.diagnosis_cards) and not page.busy, timeout=8000)
+    qtbot.waitUntil(lambda: bool(page.action_cards) and all(c.state is CardState.PREVIEW for c in page.action_cards),
+                    timeout=8000)
+    [fix] = page.action_cards
+    assert page.has_work_in_flight()  # a waiting fix counts
+    alerts.open_chat()  # the alert's prepared card arrives now
+    messages = texts(page)
+    assert "My laptop is very slow" in messages  # the conversation was not replaced
+    assert len(page.diagnosis_cards) == 2 and fix.state is CardState.PREVIEW  # the old card is still there, waiting
+    assert fix in page.action_cards
+
+
+def test_a_conversation_with_nothing_waiting_is_replaced_by_the_alert(
+        qtbot, alerts, feed, ctx: AppContext, fake_backend) -> None:
+    busy_teams(ctx, fake_backend)
+    run(alerts, feed, MAXED, 12)
+    prepared_for(alerts, qtbot, RedKind.CPU)
+    page = alerts.popup.assistant
+    page.send("hello")  # small talk: nothing running, nothing waiting
+    assert not page.has_work_in_flight()
+    alerts.open_chat()
+    assert "hello" not in texts(page) and len(page.diagnosis_cards) == 1  # a fresh conversation, as designed
+
+
 def test_alerts_off_in_settings_keep_the_red_dot_but_no_glow_and_no_preparing(alerts, feed, ctx: AppContext) -> None:
     ctx.update_preferences({"critical_alerts_enabled": False})
     run(alerts, feed, MAXED, 12)

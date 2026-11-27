@@ -467,11 +467,13 @@ class AssistantPage(Page):
         self._append(MessageRow(Sender.ASSISTANT, DIAGNOSIS_FAILED_REPLY, compact=self.compact))
 
     def has_work_in_flight(self) -> bool:
-        """A diagnosis, an approved fix or its verification is still running (so don't replace this chat)."""
+        """A diagnosis is running, a fix is being prepared, is waiting for APPROVE, or is running with its
+        verification: so this chat must not be replaced."""
         if self.busy:
             return True
         return any(
-            flow.card.state is CardState.RUNNING or (flow.verification_panel is not None and flow.verification is None)
+            flow.card.state in (CardState.LOADING, CardState.PREVIEW, CardState.RUNNING)
+            or (flow.verification_panel is not None and flow.verification is None)
             for flows in self.action_flows.values() for flow in flows)
 
     def present_prepared(self, prepared: PreparedAlert, *, fresh: bool = True) -> None:
