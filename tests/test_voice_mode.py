@@ -53,16 +53,53 @@ def start(qtbot, vm) -> object:  # noqa: ANN001
 
 
 # ---------------------------------------------------------------- availability
-def test_the_button_explains_why_voice_mode_cannot_start(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+def test_the_mic_explains_why_voice_mode_cannot_start_offline_or_without_a_key(qtbot, window) -> None:  # noqa: F811
     popup = window.shell.popup
     window.shell.open_chat()
     install(popup)
     popup.assistant.mic_button.click()  # test contexts are offline, with no key
-    assert not popup.voice_mode.active
+    assert not popup.voice_mode.active and not popup.voice_panel.isVisibleTo(popup)
     assert "API key and offline mode" in popup.toast.text()
+
+
+def _ask_with_voice_mode_off(qtbot, window, ctx):  # noqa: ANN001, ANN202
     allow_voice_mode(ctx, enabled=False)
+    popup = window.shell.popup
+    window.shell.open_chat()
+    popup.made = install(popup)  # type: ignore[attr-defined]
     popup.assistant.mic_button.click()
-    assert not popup.voice_mode.active and "Settings → Voice" in popup.toast.text()
+    return popup
+
+
+def test_the_mic_asks_before_turning_voice_mode_on(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    popup = _ask_with_voice_mode_off(qtbot, window, ctx)
+    panel = popup.voice_panel
+    assert not popup.voice_mode.active and panel.isVisibleTo(popup) and panel.consent.isVisibleTo(panel)
+    assert panel.status_label.text() == "Turn on Voice mode?" and "Google Gemini" in panel.hint_label.text()
+    assert not panel.controls.isVisibleTo(panel)  # nothing to mute yet: just the question
+    assert not ctx.settings.gemini_voice_mode_enabled and not popup.made.sessions  # nothing is sent until it is accepted
+
+
+def test_accepting_turns_the_setting_on_and_starts_listening(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    popup = _ask_with_voice_mode_off(qtbot, window, ctx)
+    popup.voice_panel.consent_yes.click()
+    qtbot.waitUntil(lambda: popup.voice_mode.state is OrbState.LISTENING, timeout=3000)
+    assert ctx.settings.gemini_voice_mode_enabled and ctx.repos.preferences.get_all()["gemini_voice_mode_enabled"]
+    assert popup.voice_mode.active and not popup.voice_panel.consent.isVisibleTo(popup.voice_panel)
+    assert popup.voice_panel.controls.isVisibleTo(popup.voice_panel)
+
+
+def test_declining_changes_nothing(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    popup = _ask_with_voice_mode_off(qtbot, window, ctx)
+    popup.voice_panel.consent_no.click()
+    assert not popup.voice_panel.isVisibleTo(popup) and not popup.voice_mode.active
+    assert not ctx.settings.gemini_voice_mode_enabled and not popup.made.sessions
+
+
+def test_hiding_the_popup_closes_an_unanswered_question(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    popup = _ask_with_voice_mode_off(qtbot, window, ctx)
+    popup.hide()
+    assert not popup.voice_panel.isVisibleTo(popup) and not popup.voice_panel.consent.isVisibleTo(popup.voice_panel)
 
 
 def test_voice_mode_is_off_by_default_and_a_user_setting() -> None:

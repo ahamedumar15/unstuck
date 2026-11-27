@@ -25,6 +25,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from app.core.errors import ConfigError
 from app.core.models import AuditActor
 from app.ui.components.voice_mode_panel import VoiceModePanel
 from app.ui.components.voice_orb import OrbState
@@ -92,6 +93,8 @@ class VoiceModeController(QObject):
         panel.interrupt_clicked.connect(self.interrupt)
         panel.keyboard_toggled.connect(self._keyboard)
         panel.end_clicked.connect(self.end)
+        panel.consent_accepted.connect(self._consent_accepted)
+        panel.consent_declined.connect(self._cancel_consent)
         panel.hide()
 
     # ------------------------------------------------------------------ availability
@@ -106,6 +109,10 @@ class VoiceModeController(QObject):
     # ------------------------------------------------------------------ start / end
     def start(self) -> None:
         if self.active:
+            return
+        settings = self.services.ctx.settings
+        if settings.gemini_available and not settings.gemini_voice_mode_enabled:
+            self._ask_consent()  # one click turns it on; the choice stays the user's
             return
         if (reason := self.unavailable_reason()) is not None:
             self.services.notify(reason)
@@ -128,7 +135,27 @@ class VoiceModeController(QObject):
         self.started.emit()
         self._open_session()
 
+    def _ask_consent(self) -> None:
+        self.panel.show_consent()
+        self.panel.setVisible(True)
+
+    def _cancel_consent(self) -> None:
+        if not self.active:  # the panel is only the question
+            self.panel.hide_consent()
+            self.panel.setVisible(False)
+
+    def _consent_accepted(self) -> None:
+        self.panel.hide_consent()
+        self.panel.setVisible(False)
+        try:
+            self.services.ctx.update_preferences({"gemini_voice_mode_enabled": True})
+        except ConfigError as exc:
+            self.services.notify(f"Could not turn on Voice mode: {exc}")
+            return
+        self.start()
+
     def end(self) -> None:
+        self._cancel_consent()  # also closes the question if it is open (the popup was hidden, say)
         if not self.active:
             return
         self.active = False

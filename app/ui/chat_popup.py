@@ -287,7 +287,7 @@ class ChatPopup(QWidget):
 
     def event(self, event: QEvent) -> bool:
         if event.type() is QEvent.Type.WindowDeactivate and not self._pinned:
-            QTimer.singleShot(0, self._hide_if_focus_left)
+            QTimer.singleShot(0, self, self._hide_if_focus_left)  # tied to the popup: dropped if it is destroyed first
         return super().event(event)
 
     def _hide_if_focus_left(self) -> None:

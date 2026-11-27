@@ -7,7 +7,7 @@ and the APPROVE button are always in view. Status text is plain interface text, 
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from app.ui.components.common import button, label
 from app.ui.components.voice_orb import OrbState, VoiceOrb
@@ -37,6 +37,8 @@ class VoiceModePanel(QFrame):
     interrupt_clicked = Signal()
     keyboard_toggled = Signal(bool)
     end_clicked = Signal()
+    consent_accepted = Signal()
+    consent_declined = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -61,7 +63,9 @@ class VoiceModePanel(QFrame):
         column.addWidget(self.hint_label)
 
         column.addSpacing(6)
-        row = QHBoxLayout()
+        self.controls = QWidget()
+        row = QHBoxLayout(self.controls)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
         row.addStretch(1)
         self.mute_button = self._control("mic", "Mute microphone", checkable=True)
@@ -76,7 +80,22 @@ class VoiceModePanel(QFrame):
         for b in (self.mute_button, self.interrupt_button, self.keyboard_button, self.end_button):
             row.addWidget(b)
         row.addStretch(1)
-        column.addLayout(row)
+        column.addWidget(self.controls)
+        # Voice mode is off in Settings: the mic asks first, here in the panel (no pop-up window to steal focus).
+        self.consent = QWidget()
+        ask = QHBoxLayout(self.consent)
+        ask.setContentsMargins(0, 0, 0, 0)
+        ask.setSpacing(10)
+        ask.addStretch(1)
+        self.consent_yes = button("Turn on", icon_name="mic")
+        self.consent_yes.clicked.connect(self.consent_accepted.emit)
+        self.consent_no = button("Not now", variant="ghost")
+        self.consent_no.clicked.connect(self.consent_declined.emit)
+        ask.addWidget(self.consent_yes)
+        ask.addWidget(self.consent_no)
+        ask.addStretch(1)
+        column.addWidget(self.consent)
+        self.consent.hide()
         self.language_name = ""
         self.set_state(OrbState.PROCESSING, "Connecting…")
 
@@ -104,6 +123,16 @@ class VoiceModePanel(QFrame):
         self.hint_label.setText(text)
         self.hint_label.setVisible(bool(text))
         self.interrupt_button.setEnabled(state is OrbState.SPEAKING)
+
+    def show_consent(self) -> None:
+        self.controls.hide()
+        self.consent.show()
+        self.set_state(OrbState.IDLE, "Turn on Voice mode?",
+                       "It sends your voice to Google Gemini while it is open. Nothing is kept.")
+
+    def hide_consent(self) -> None:
+        self.consent.hide()
+        self.controls.show()
 
     def set_level(self, level: float) -> None:
         self.orb.set_level(level)
