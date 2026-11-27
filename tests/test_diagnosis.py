@@ -69,6 +69,29 @@ def test_memory_growth_detected_even_without_high_total() -> None:
     assert any(e.key == "ev.memory_growth" and "300 MB to 900 MB" in e.text for e in f.evidence)
 
 
+def test_a_much_bigger_process_beats_a_small_steady_grower() -> None:
+    """leaky.py ramps to 4.3 GB in under a minute, before it has growth history; msedgewebview2 has 10 minutes
+    of slow growth. The big one holds far more memory, so it is the cause (the grower stays in the evidence)."""
+    growth = MemoryGrowth(pid=77, name="msedgewebview2.exe", start_mb=113, current_mb=925, rate_mb_per_min=80,
+                          observed_seconds=600, samples=200)
+    leaky = proc(42, "python.exe", mb=4322).model_copy(update={"detail": "leaky.py"})
+    ev = evidence(mem_pct=93, growth=[growth], top_mem=[leaky, proc(77, "msedgewebview2.exe", mb=925)])
+    f = memory_rule(ev, ctx())
+    assert f.contributing_factor == "python.exe (leaky.py) using a large share of memory"
+    assert f.recommended_action_id == "close_app" and f.action_params == {"pid": 42, "name": "python.exe"}
+    assert any(e.key == "ev.memory_growth" for e in f.evidence)  # still reported as a finding
+
+
+def test_a_growing_process_still_wins_when_sizes_are_comparable() -> None:
+    growth = MemoryGrowth(pid=77, name="leaky.exe", start_mb=300, current_mb=2400, rate_mb_per_min=200,
+                          observed_seconds=600, samples=200)
+    ev = evidence(mem_pct=93, growth=[growth], top_mem=[proc(42, "chrome.exe", mb=3000),
+                                                          proc(77, "leaky.exe", mb=2400)])
+    f = memory_rule(ev, ctx())
+    assert f.contributing_factor == "leaky.exe using steadily more memory"
+    assert f.recommended_action_id == "end_leaking_process" and f.action_params["pid"] == 77
+
+
 def test_memory_never_suggests_closing_protected_processes() -> None:
     ev = evidence(mem_pct=96, top_mem=[proc(800, "svchost.exe", mb=6000)])
     f = memory_rule(ev, ctx())
