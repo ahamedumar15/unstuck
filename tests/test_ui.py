@@ -31,13 +31,19 @@ pytestmark = pytest.mark.gui
 
 @pytest.fixture
 def window(qtbot, ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> Iterator:
-    from app.ui.main_window import MainWindow
+    from app.ui.shell import AppShell
     ctx.start_monitoring()
     ctx.engine.min_sampling_s = 0  # mocked monitoring has no time history to wait for
     ctx.engine.evidence_wait_s = 0  # mocked live data (FakeBackend), collected synchronously
-    win = MainWindow(ctx)
+    # The dashboard is built by the shell (the assistant lives in its popup). start() is not called:
+    # tests never show the launcher or tray, and never stop the real event loop.
+    shell = AppShell(ctx, quit_app=lambda: None, tray_available=False)
+    win = shell.dashboard
+    win.shell = shell  # type: ignore[attr-defined]
     win.live_timer.stop()  # tests drive updates explicitly
     qtbot.addWidget(win)
+    qtbot.addWidget(shell.popup)
+    qtbot.addWidget(shell.launcher)
     win.resize(1280, 820)
     win.show()
     qtbot.waitExposed(win)
@@ -53,7 +59,8 @@ def _visible_demo_badges(win) -> list[DemoBadge]:  # noqa: ANN001
 
 
 def test_all_pages_render_and_sidebar_navigates(qtbot, window) -> None:
-    assert len(NAV_ITEMS) == 7
+    assert len(NAV_ITEMS) == 6  # the assistant is the chat popup, not a page
+    assert PageKey.ASSISTANT not in window.pages
     for key, _, _ in NAV_ITEMS:
         qtbot.mouseClick(window.sidebar.buttons[key], Qt.MouseButton.LeftButton)
         assert window.stack.currentWidget() is window.pages[key]
@@ -67,8 +74,10 @@ def test_footer_settings_shortcut_and_keyboard_shortcuts(qtbot, window) -> None:
     qtbot.mouseClick(window.sidebar.settings_button, Qt.MouseButton.LeftButton)
     assert window.current is PageKey.SETTINGS
     shortcuts = {s.key().toString(): s for s in window.findChildren(QShortcut)}
-    shortcuts["Ctrl+3"].activated.emit()
+    shortcuts["Ctrl+2"].activated.emit()
     assert window.current is PageKey.HEALTH
+    shortcuts["Ctrl+6"].activated.emit()
+    assert window.current is PageKey.SETTINGS
 
 
 def test_footer_shows_device_and_status(window) -> None:
@@ -99,7 +108,7 @@ def test_resize_collapses_sidebar_and_reflows(qtbot, window) -> None:
 def test_no_horizontal_overflow_at_minimum_size(qtbot, window, ctx: AppContext, demo: bool) -> None:
     ctx.update_preferences({"demo_mode": demo})
     window.resize(window.minimumSize())
-    for key in PageKey:
+    for key in window.pages:
         window.navigate(key, animate=False)
         QApplication.processEvents()
         page = window.pages[key]
@@ -173,7 +182,8 @@ def test_demo_mode_switches_to_labelled_simulation(qtbot, window, ctx: AppContex
 
 def test_diagnose_button_opens_assistant(qtbot, window) -> None:
     qtbot.mouseClick(window.pages[PageKey.OVERVIEW].diagnose_button, Qt.MouseButton.LeftButton)
-    assert window.current is PageKey.ASSISTANT
+    assert window.shell.popup.isVisible()  # the chat popup, not a dashboard page
+    assert window.current is PageKey.OVERVIEW
 
 
 def test_overview_shows_real_activity(window, ctx: AppContext) -> None:
@@ -189,8 +199,10 @@ def test_overview_shows_real_activity(window, ctx: AppContext) -> None:
 
 
 def _assistant(window):  # noqa: ANN001, ANN202
-    window.navigate(PageKey.ASSISTANT, animate=False)
-    return window.pages[PageKey.ASSISTANT]
+    popup = window.shell.popup
+    popup.set_pinned(True)  # offscreen focus changes would otherwise hide an unpinned popup
+    window.shell.open_chat()
+    return popup.assistant
 
 
 def _messages(page) -> list[MessageRow]:  # noqa: ANN001
@@ -377,116 +389,54 @@ def test_diagnosis_in_selected_language(qtbot, window, ctx: AppContext, fake_bac
     assert re.search(script, offer.create_button.text()) and re.search(script, offer.text_label.text())
 
 
+def test_an_unanswered_ticket_offer_keeps_the_conversation_from_being_replaced(
+        qtbot, window, ctx: AppContext, fake_backend) -> None:  # noqa: F811
+    """Second review: only a diagnosis or a fix counted as work in progress, so opening the chat for an alert wiped an
+    offer to create an IT ticket that the user had not answered yet."""
+    _sustain_cpu(ctx, fake_backend)  # nothing safe to close: the answer is an offer to hand it to IT
+    page = _assistant(window)
+    page.send("slow")
+    _wait_diagnosis(qtbot, page)
+    [offer] = page.ticket_offers
+    assert offer.ticket is None and page.has_work_in_flight()  # waiting for the user's answer
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)  # answered
+    assert offer.ticket is not None and not page.has_work_in_flight()
+
+
+def test_a_forced_end_fix_that_is_waiting_counts_as_work_in_progress(
+        qtbot, window, ctx: AppContext, fake_backend) -> None:  # noqa: F811
+    """Third review: the forced-end fix is a child card of the first fix and was not looked at, so opening the chat for
+    an alert wiped it while it waited for APPROVE (or ran)."""
+    from app.actions.models import ActionStatus, ExecutionResult
+
+    _closable_teams(fake_backend)
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    fix.set_result(ExecutionResult(action_id="close_app", status=ActionStatus.NEEDS_USER, simulated=True,
+                                   message="Teams did not close in time.", follow_up="force_end"))
+    assert not page.has_work_in_flight()  # the graceful fix is over; nothing else is waiting
+    qtbot.mouseClick(fix.follow_button, Qt.MouseButton.LeftButton)  # "Review force end": a separate fix to approve
+    [flow] = next(iter(page.action_flows.values()))
+    [child] = flow.children
+    qtbot.waitUntil(lambda: child.card.state is CardState.PREVIEW, timeout=5000)
+    assert page.has_work_in_flight()  # the forced-end fix waits for its own approval
+    child.card.reject_clicked.emit()  # the user says no
+    assert not page.has_work_in_flight()
+
+
 # --- voice (Phase 6): tests use fake engines; they never record or speak on this laptop ----------
 
 
-def _record_and_preview(qtbot, page) -> None:  # noqa: ANN001
-    from app.voice.models import VoiceState
-
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
-    assert page.voice_bar.state is VoiceState.LISTENING
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)  # stop
-    qtbot.waitUntil(lambda: page.voice_bar.state in (VoiceState.PREVIEW, VoiceState.ERROR), timeout=5000)
-
-
-def test_voice_input_english_end_to_end(qtbot, window, ctx: AppContext, fake_backend, fake_voice) -> None:
-    from app.voice.models import VoiceState
-
+def test_typed_messages_are_not_spoken_unless_speak_replies_is_on(qtbot, window, ctx: AppContext, fake_backend,
+                                                                   fake_voice) -> None:
     _sustain_cpu(ctx, fake_backend)
     page = _assistant(window)
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
-    assert page.voice_bar.state is VoiceState.LISTENING and page.mic_button.accessibleName() == "Stop recording"
-    assert page.voice_bar.isVisibleTo(page)  # recording indicator
-    _record_and_preview_stop = page.mic_button
-    qtbot.mouseClick(_record_and_preview_stop, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: page.voice_bar.state is VoiceState.PREVIEW, timeout=5000)
-    assert page.voice_bar.preview_edit.toPlainText() == "My laptop is very slow"  # transcription preview
-    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
-    card = _wait_diagnosis(qtbot, page)
-    user, ack = _messages(page)[0], _messages(page)[1]
-    assert user.text_label.text() == "My laptop is very slow" and user.spoken and user.caption_label is None
-    assert ack.text_label.text() == "I'll check your device performance."
-    assert card.diagnosis.issue_category is IssueCategory.HIGH_CPU
-    assert not page.voice_bar.isVisibleTo(page)
-    events = {e.event_type: e for e in ctx.audit.list_recent(20)}
-    assert events["voice.transcribed"].details["chars"] == len("My laptop is very slow")
-    assert "My laptop" not in str(events["voice.transcribed"].details)  # the words are not logged
-
-
-def test_corrected_transcript_is_sent_without_a_stale_caption(qtbot, window, ctx: AppContext, fake_voice) -> None:
-    page = _assistant(window)
-    page.language_combo.setCurrentIndex(page.language_combo.findData("ta"))
-    _record_and_preview(qtbot, page)
-    page.voice_bar.preview_edit.setPlainText("என் கணினி மெதுவாக உள்ளது")
-    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
-    user = _messages(page)[0]
-    assert user.text_label.text() == "என் கணினி மெதுவாக உள்ளது" and user.caption_label is None
-
-
-@pytest.mark.parametrize(("lang", "script"), [("si", r"[඀-෿]"), ("ta", r"[஀-௿]")])
-def test_voice_in_sinhala_and_tamil_keeps_original_words_with_english_captions(
-        qtbot, window, ctx: AppContext, fake_backend, fake_voice, lang: str, script: str) -> None:
-    import re
-
-    _sustain_cpu(ctx, fake_backend)
-    page = _assistant(window)
-    page.language_combo.setCurrentIndex(page.language_combo.findData(lang))
-    _record_and_preview(qtbot, page)
-    assert page.voice_bar.caption_label.text() == "English: My laptop is very slow"
-    assert page.voice_bar.notes and re.search(script, page.voice_bar.notes[0])  # the experimental caveat
-    qtbot.mouseClick(page.voice_bar.send_button, Qt.MouseButton.LeftButton)
-    card = _wait_diagnosis(qtbot, page)
-    user, ack = _messages(page)[0], _messages(page)[1]
-    assert user.text_label.text() == fake_voice["recognizer"].texts[lang]  # original language preserved
-    assert user.caption_label.text() == "English: My laptop is very slow"
-    assert re.search(script, ack.text_label.text()) and ack.caption_label.text().startswith("English: I'll check")
-    assert re.search(script, card.explanation_label.text())  # the reply is in the user's language
-    assert card.caption_label is not None and card.caption_label.text().startswith("English: ")
-    [activity] = ctx.repos.sessions.recent_activity()
-    assert activity.title == fake_voice["recognizer"].texts[lang]  # history keeps the original words
-
-
-def test_microphone_blocked_shows_help_and_typing_still_diagnoses_and_fixes(
-        qtbot, window, ctx: AppContext, fake_backend, fake_voice) -> None:
-    from app.voice.models import VoiceError, VoiceState
-
-    fake_voice["recorder"].start_error = VoiceError("mic_permission", "blocked")
-    fake_backend.procs[0] = fake_backend.procs[0].__class__(
-        pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
-    _sustain_cpu(ctx, fake_backend)
-    page = _assistant(window)
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
-    assert page.voice_bar.state is VoiceState.ERROR
-    assert "Windows is blocking microphone access" in page.voice_bar.status_label.text()
-    buttons = [b.text() for b in page.voice_bar.findChildren(type(page.mic_button))]
-    assert "Open microphone settings" in buttons and "Type instead" in buttons
-    page.send("My laptop is very slow")  # typing is unaffected
-    _wait_diagnosis(qtbot, page)
-    [fix] = _wait_action_preview(qtbot, page)
-    qtbot.mouseClick(fix.approve_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: fix.state is CardState.DONE, timeout=5000)
-    assert fix.result.status.value == "succeeded"
-
-
-def test_missing_speech_engine_is_explained_and_text_works(qtbot, window, ctx: AppContext, fake_backend,
-                                                           fake_voice) -> None:
-    from app.voice.models import VoiceState
-
-    fake_voice["recognizer"].unavailable_reason = "the 'faster-whisper' package is not installed"
-    page = _assistant(window)
-    qtbot.mouseClick(page.mic_button, Qt.MouseButton.LeftButton)
-    assert page.voice_bar.state is VoiceState.ERROR  # explained before anything is recorded
-    assert not fake_voice["recorder"].recording
-    assert "faster-whisper" in page.voice_bar.status_label.text()
-    assert "Please type" in page.voice_bar.status_label.text()
-    fake_voice["recognizer"].unavailable_reason = ""  # e.g. the user installed it
-    qtbot.mouseClick(page.voice_bar.retry_button, Qt.MouseButton.LeftButton)  # retry records again
-    assert page.voice_bar.state is VoiceState.LISTENING
-    page.voice.cancel()
-    assert fake_voice["recorder"].cancelled and page.voice_bar.state is VoiceState.IDLE
-    _sustain_cpu(ctx, fake_backend)
     page.send("My laptop is very slow")
     _wait_diagnosis(qtbot, page)
+    assert fake_voice["synth"].spoken == [] and not _messages(page)[0].spoken
 
 
 def _closable_teams(fake_backend) -> None:  # noqa: ANN001
@@ -523,14 +473,15 @@ def test_speak_replies_uses_a_voice_only_when_one_exists(qtbot, window, ctx: App
     page.reset_conversation()
     page.language_combo.setCurrentIndex(page.language_combo.findData("si"))  # no Sinhala voice installed
     page.send("Fix it")
-    assert window.toast.isVisible() and "No Sinhala voice is installed" in window.toast.text()
+    toast = window.shell.popup.toast  # the chat is open, so its own toast shows the notice
+    assert toast.isVisible() and "No Sinhala voice is installed" in toast.text()
     assert all(lang == "en" for lang, _ in fake_voice["synth"].spoken)  # never pretended to speak Sinhala
     assert page.voice.last_spoken is not None and not page.voice.last_spoken.spoken
 
 
 def test_language_selector_persists_and_localizes(qtbot, window, ctx: AppContext) -> None:
     from app.config import Language
-    from app.ui.pages.assistant_page import PLACEHOLDERS
+    from app.ui.pages.assistant_page import PLACEHOLDERS_COMPACT as PLACEHOLDERS  # the popup is compact
 
     page = _assistant(window)
     page.language_combo.setCurrentIndex(page.language_combo.findData(Language.SINHALA))
@@ -1004,14 +955,12 @@ def test_overview_minutes_saved_is_never_invented(window, ctx: AppContext) -> No
 def test_settings_voice_card_reports_support_honestly(qtbot, window, ctx: AppContext, fake_voice) -> None:
     page = _settings(window)
     rows = page.voice_support_rows
-    assert rows["en"][0].input.value == "supported" and rows["en"][2] == "Voice: Microsoft Zira"
-    assert rows["si"][0].input.value == "experimental" and rows["si"][2] == "Replies: text only"
-    assert rows["ta"][2] == "Replies: text only"
-    assert not page.live_check_button.isEnabled()  # Live is off by default (and the test is offline)
-    page.voice_model_combo.setCurrentIndex(page.voice_model_combo.findData("small"))
+    assert rows["en"][0].output.value == "supported" and rows["en"][1] == "Voice: Microsoft Zira"
+    assert rows["si"][0].output.value == "unavailable" and rows["si"][1] == "Replies: text only"
+    assert rows["ta"][1] == "Replies: text only"
     page.speak_replies_toggle.setChecked(True)
     qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
-    assert ctx.settings.voice_stt_model == "small" and ctx.settings.voice_speak_replies
+    assert ctx.settings.voice_speak_replies
 
 
 # --- IT tickets and productivity (Phase 7) ------------------------------------------------------

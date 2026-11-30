@@ -11,18 +11,14 @@ import math
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 SAMPLE_RATE = 16_000  # what speech recognisers expect: 16 kHz, mono, 16-bit
 
 
 class VoiceState(StrEnum):
     IDLE = "idle"
-    LISTENING = "listening"
-    TRANSCRIBING = "transcribing"
-    PREVIEW = "preview"  # transcript shown, waiting for Send / Retry / Discard
-    SPEAKING = "speaking"
-    ERROR = "error"
+    SPEAKING = "speaking"  # a reply is being read aloud with a Windows voice ("Speak replies")
 
 
 class SupportLevel(StrEnum):
@@ -72,25 +68,19 @@ class AudioClip:
 class Transcript(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    text: str  # what was recognised, in the original language (kept as-is in the conversation)
+    text: str  # what was heard, in the original language (kept as-is in the conversation history)
     language: str  # en | si | ta
-    english_caption: str | None = None  # for Sinhala/Tamil speech
-    engine: str  # e.g. "whisper-base (local)", "gemini-live"
+    engine: str  # e.g. "Gemini Live (gemini-3.8-live, cloud)"
     is_local: bool = True
     duration_s: float = 0.0
-    confidence: float | None = None  # 0..1, engine-reported
-    notes: list[str] = Field(default_factory=list)  # honest caveats shown under the preview
 
 
 class LanguageSupport(BaseModel):
-    """What actually works for one language on this laptop, right now."""
+    """Whether replies can be read aloud in one language with an installed Windows voice, right now."""
 
     model_config = ConfigDict(frozen=True)
 
     language: str
-    input: SupportLevel
-    input_engine: str | None = None
-    input_note: str = ""
     output: SupportLevel = SupportLevel.UNAVAILABLE
     output_voice: str | None = None
     output_note: str = ""
@@ -109,7 +99,7 @@ class VoiceError(Exception):
 
     def __init__(self, code: str, message: str, *, detail: str = "") -> None:
         super().__init__(message)
-        self.code = code  # mic_permission | no_microphone | mic_busy | mic_failed | too_short | silence |
-        #                   stt_unavailable | stt_failed | live_unavailable | live_disconnected | cancelled
+        self.code = code  # mic_permission | no_microphone | mic_busy | mic_failed | speaker_failed |
+        #                   live_unavailable | live_disconnected
         self.message = message
         self.detail = detail

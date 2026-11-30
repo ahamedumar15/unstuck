@@ -46,6 +46,25 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     "voice.ack": {"en": "I'll check your device performance.",
                   "si": "මම ඔබගේ උපාංගයේ ක්‍රියාකාරිත්වය පරීක්ෂා කරන්නම්.",
                   "ta": "உங்கள் சாதனத்தின் செயல்திறனை நான் சரிபார்க்கிறேன்."},
+    # Short spoken answer after a diagnosis (the full explanation stays on screen).
+    "voice.say.fix": {
+        "en": "The likely cause is {factor}. I suggest: {action}. Press Approve on screen if you want me to do it.",
+        "si": "විය හැකි හේතුව: {factor}. මගේ යෝජනාව: {action}. මා එය කළ යුතු නම් තිරයේ අනුමත කරන්න ඔබන්න.",
+        "ta": "சாத்தியமான காரணம்: {factor}. என் பரிந்துரை: {action}. நான் அதைச் செய்ய வேண்டுமானால் திரையில் "
+              "அங்கீகரி என்பதை அழுத்தவும்."},
+    "voice.say.ticket": {
+        "en": "The likely cause is {factor}. There's no safe automatic fix, but I can prepare an IT ticket for you "
+              "on screen.",
+        "si": "විය හැකි හේතුව: {factor}. ආරක්ෂිත ස්වයංක්‍රීය විසඳුමක් නැත, නමුත් මට තිරයේ ඔබ වෙනුවෙන් IT "
+              "ටිකට්පතක් සකස් කළ හැක.",
+        "ta": "சாத்தியமான காரணம்: {factor}. பாதுகாப்பான தானியங்கி தீர்வு இல்லை, ஆனால் திரையில் உங்களுக்காக IT "
+              "டிக்கெட்டைத் தயாரிக்க முடியும்."},
+    # Spoken while Unstuck is still busy with the last problem: what the user said is never dropped silently.
+    "voice.busy": {
+        "en": "I'm still checking your last problem. Please try again in a moment.",
+        "si": "මම ඔබගේ පෙර ගැටලුව තවමත් පරීක්ෂා කරමින් සිටිමි. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න.",
+        "ta": "உங்கள் முந்தைய பிரச்சனையை இன்னும் சரிபார்த்துக்கொண்டிருக்கிறேன். சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்."},
+    "voice.message": {"en": "Voice message", "si": "හඬ පණිවිඩය", "ta": "குரல் செய்தி"},
     "voice.fix_shown": {
         "en": "Here is the fix I suggest. Review what it will do, then press APPROVE FIX. Nothing runs until you do.",
         "si": "මම යෝජනා කරන විසඳුම මෙයයි. එය කරන දේ සමාලෝචනය කර, පසුව විසඳුම අනුමත කරන්න ඔබන්න. ඔබ එසේ කරන "
@@ -103,43 +122,10 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "ta": "அந்த தீர்வு ஏற்கனவே கையாளப்பட்டது. பிரச்சினை இன்னும் இருந்தால் மீண்டும் விவரிக்கவும்."},
 
     # ---------------------------------------------------------------- states and preview
-    "voice.listening": {"en": "Listening… speak now", "si": "සවන් දෙමින්… දැන් කතා කරන්න",
-                        "ta": "கேட்கிறது… இப்போது பேசுங்கள்"},
-    "voice.transcribing": {"en": "Turning your speech into text with {engine}…",
-                           "si": "{engine} මගින් ඔබගේ කථනය පෙළට හරවමින්…",
-                           "ta": "{engine} மூலம் உங்கள் பேச்சை உரையாக மாற்றுகிறது…"},
     "voice.speaking": {"en": "Speaking with {voice}…", "si": "{voice} මගින් කතා කරමින්…",
                        "ta": "{voice} மூலம் பேசுகிறது…"},
-    "voice.heard": {"en": "Heard ({language})", "si": "ඇසුණු දේ ({language})", "ta": "கேட்டது ({language})"},
     "voice.caption": {"en": "English: {text}", "si": "ඉංග්‍රීසි: {text}", "ta": "ஆங்கிலம்: {text}"},
-    "voice.send": {"en": "Send", "si": "යවන්න", "ta": "அனுப்பு"},
-    "voice.retry": {"en": "Retry", "si": "නැවත උත්සාහ කරන්න", "ta": "மீண்டும் முயற்சி"},
-    "voice.discard": {"en": "Discard", "si": "ඉවත් කරන්න", "ta": "நிராகரி"},
     "voice.stop": {"en": "Stop", "si": "නවත්වන්න", "ta": "நிறுத்து"},
-    "voice.type_instead": {"en": "Type instead", "si": "ඒ වෙනුවට ටයිප් කරන්න", "ta": "பதிலாக தட்டச்சு செய்"},
-
-    # ---------------------------------------------------------------- notes on a transcript
-    "voice.note.experimental": {
-        "en": "{language} speech recognition is experimental on this laptop: check the text before sending.",
-        "si": "මෙම ලැප්ටොප් එකේ {language} කථන හඳුනාගැනීම පර්යේෂණාත්මකයි: යැවීමට පෙර පෙළ පරීක්ෂා කරන්න.",
-        "ta": "இந்த லேப்டாப்பில் {language} பேச்சு அறிதல் சோதனை நிலையில் உள்ளது: அனுப்பும் முன் உரையைச் சரிபார்க்கவும்."},
-    "voice.note.wrong_script": {
-        "en": "The recogniser did not return {language} script, so the text may be wrong. Retry or type.",
-        "si": "හඳුනාගැනීම {language} අක්ෂර ලබා නොදුන් බැවින් පෙළ වැරදි විය හැක. නැවත උත්සාහ කරන්න හෝ ටයිප් කරන්න.",
-        "ta": "அறிதல் {language} எழுத்துகளைத் தரவில்லை, எனவே உரை தவறாக இருக்கலாம். மீண்டும் முயற்சிக்கவும் அல்லது "
-              "தட்டச்சு செய்யவும்."},
-    "voice.note.low_confidence": {
-        "en": "The recogniser was not confident about this. Check the text.",
-        "si": "හඳුනාගැනීමට මේ ගැන විශ්වාසයක් නොතිබුණි. පෙළ පරීක්ෂා කරන්න.",
-        "ta": "அறிதலுக்கு இதில் நம்பிக்கை இல்லை. உரையைச் சரிபார்க்கவும்."},
-    "voice.note.live_fallback": {
-        "en": "Gemini Live was not available ({reason}); transcribed on this laptop instead.",
-        "si": "Gemini Live ලබා ගත නොහැකි විය ({reason}); ඒ වෙනුවට මෙම ලැප්ටොප් එකේ පෙළට හැරවිණි.",
-        "ta": "Gemini Live கிடைக்கவில்லை ({reason}); பதிலாக இந்த லேப்டாப்பில் உரையாக மாற்றப்பட்டது."},
-    "voice.note.no_caption": {
-        "en": "No English caption: this recogniser can't translate.",
-        "si": "ඉංග්‍රීසි උපසිරැසියක් නැත: මෙම හඳුනාගැනීමට පරිවර්තනය කළ නොහැක.",
-        "ta": "ஆங்கில வசனம் இல்லை: இந்த அறிதலால் மொழிபெயர்க்க முடியாது."},
 
     # ---------------------------------------------------------------- errors (typing always works)
     "voice.err.mic_permission": {
@@ -162,29 +148,6 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The microphone could not be used ({detail}). You can type your message.",
         "si": "මයික්‍රොෆෝනය භාවිත කළ නොහැකි විය ({detail}). ඔබට පණිවිඩය ටයිප් කළ හැක.",
         "ta": "மைக்ரோஃபோனைப் பயன்படுத்த முடியவில்லை ({detail}). உங்கள் செய்தியைத் தட்டச்சு செய்யலாம்."},
-    "voice.err.too_short": {
-        "en": "That was too short to understand. Speak a little longer and retry.",
-        "si": "එය තේරුම් ගැනීමට ඉතා කෙටි විය. තව ටිකක් කතා කර නැවත උත්සාහ කරන්න.",
-        "ta": "புரிந்துகொள்ள அது மிகவும் குறுகியது. இன்னும் கொஞ்சம் பேசி மீண்டும் முயற்சிக்கவும்."},
-    "voice.err.silence": {
-        "en": "No speech was heard. Check that the right microphone is selected in Windows, then retry.",
-        "si": "කථනයක් ඇසුණේ නැත. Windows තුළ නිවැරදි මයික්‍රොෆෝනය තෝරා ඇත්දැයි පරීක්ෂා කර නැවත උත්සාහ කරන්න.",
-        "ta": "பேச்சு எதுவும் கேட்கவில்லை. Windows இல் சரியான மைக்ரோஃபோன் தேர்ந்தெடுக்கப்பட்டுள்ளதா எனச் சரிபார்த்து "
-              "மீண்டும் முயற்சிக்கவும்."},
-    "voice.err.stt_unavailable": {
-        "en": "Speech recognition isn't set up on this laptop ({detail}). Please type; everything else works the same.",
-        "si": "මෙම ලැප්ටොප් එකේ කථන හඳුනාගැනීම සකසා නැත ({detail}). කරුණාකර ටයිප් කරන්න; අනෙක් සියල්ල එලෙසම "
-              "ක්‍රියා කරයි.",
-        "ta": "இந்த லேப்டாப்பில் பேச்சு அறிதல் அமைக்கப்படவில்லை ({detail}). தயவுசெய்து தட்டச்சு செய்யவும்; மற்ற "
-              "அனைத்தும் அப்படியே செயல்படும்."},
-    "voice.err.stt_failed": {
-        "en": "Speech recognition failed ({detail}). Retry, or type your message.",
-        "si": "කථන හඳුනාගැනීම අසාර්ථක විය ({detail}). නැවත උත්සාහ කරන්න, නැතහොත් ටයිප් කරන්න.",
-        "ta": "பேச்சு அறிதல் தோல்வியடைந்தது ({detail}). மீண்டும் முயற்சிக்கவும், அல்லது தட்டச்சு செய்யவும்."},
-    "voice.err.empty": {
-        "en": "No words were recognised. Retry, or type your message.",
-        "si": "වචන කිසිවක් හඳුනා නොගැනිණි. නැවත උත්සාහ කරන්න, නැතහොත් ටයිප් කරන්න.",
-        "ta": "எந்த வார்த்தையும் அறியப்படவில்லை. மீண்டும் முயற்சிக்கவும், அல்லது தட்டச்சு செய்யவும்."},
 
     # ---------------------------------------------------------------- speech output
     "voice.no_voice": {

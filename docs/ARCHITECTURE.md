@@ -7,7 +7,7 @@
 | `app/config.py` | Typed settings from env / `.env`; secrets as `SecretStr` | 0 |
 | `app/core` | Bootstrap (`orchestrator`), event bus, shared models, logging, errors, health checks | 0 |
 | `app/database` | SQLite, versioned migrations, repositories | 0 |
-| `app/ui` | PySide6 window, six pages, reusable components, theme, icons | 1 |
+| `app/ui` | PySide6 shell (dashboard, chat popup, floating launcher, tray), six pages, reusable components, theme, icons | 1 |
 | `app/demo` | Labelled sample history, the scripted demo assistant, and the scenario simulator | 1–2 |
 | `app/monitoring` | Backends, collectors, store, background service, evidence snapshots ([MONITORING.md](MONITORING.md)) | 2 |
 | `app/diagnosis` | Intent, rules, documented confidence, engine ([DIAGNOSIS.md](DIAGNOSIS.md)) | 3 |
@@ -17,7 +17,7 @@
 | `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
 | `app/tickets` | Ticket facts from recorded sessions, deterministic template, validated Gemini summary, export ([TICKETS.md](TICKETS.md)) | 7 |
 | `app/metrics` | Productivity timer (5); dashboard metrics from recorded events, weekly counter, baselines (7) | 5, 7 |
-| `app/voice` | Microphone (winmm), local Whisper STT, Windows voices, optional Gemini Live ([VOICE.md](VOICE.md)) | 6 |
+| `app/voice` | Microphone (winmm), Gemini Live session for Voice mode, speaker playback, Windows voices ([VOICE.md](VOICE.md)) | 6 |
 
 Dependencies point inward: `ui → core → database`. The core never imports Qt, so
 everything except widgets is testable headlessly.
@@ -44,6 +44,35 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
 
 ## UI structure (Phase 1)
 
+- `ui/shell.py`: `AppShell` owns the dashboard, the chat popup (`ui/chat_popup.py`, holds the single
+  compact `AssistantPage`), the floating launcher (`ui/launcher.py`) and the tray icon, and ends the app
+  (`quit()` → `ctx.shutdown()`). While a launcher or tray exists, closing the dashboard only hides it
+  (`MainWindow.hide_on_close`); with `launcher_mode = off` closing it quits. A 3 s poll (nothing publishes
+  device health as an event) sets the launcher's dot and feeds `core/red_alert.py`: the dot follows
+  `assess_snapshot()` at once (yellow, red, from one reading, like the Overview). A problem that **stays over
+  its red limit for 3 s** (CPU >= 90%, memory >= 92% used, any drive >= 95% full: the dot's own limits) also makes
+  the launcher glow (`AlertGlow`: pulsing until the chat is opened, then steady until it clears) and
+  `ui/prepared_alert.py` prepares, off the UI thread, a diagnosis from the offline rules (no AI request), records
+  the session and dry-runs the fix. The rules judge the last 30 s, so right after the trigger they may not see the
+  problem yet: the card is retried every 3 polls while the problem lasts, up to 5 tries (about 45 s). Opening the
+  chat (icon, tray, "Open chat", "Ask Unstuck") presents it through `AssistantPage.present_prepared`: Unstuck's own
+  message, the diagnosis and the fix card with its dry run already done (a fresh conversation, unless one is running
+  or the chat is already open, in which case the card is added below). A prepared card is dropped if the problem
+  clears first and is shown only if the rules' diagnosis matches its own problem. Nothing is executed or approved
+  here; approval is still the card's button. The `critical_alerts_enabled` setting turns the glow and the
+  preparation off (the dot stays instant). Launcher position, popup size and
+  pin state are UI state stored beside the preferences (`ui_*` keys): no audit row, no `SETTINGS_CHANGED`.
+  `ui/single_instance.py` hands a second launch to the running copy over a local socket.
+  `MainWindow` has no Assistant page: `navigate(PageKey.ASSISTANT)`, `ask_assistant()` and the sidebar
+  "Ask Unstuck" button emit `assistant_requested`, which the shell routes to the popup.
+- `core/autostart.py`: "Start with Windows" (one `HKCU\...\Run` value, written through an injectable `RunKey`
+  so tests never touch the registry; `update_preferences` writes it before saving).
+- `core/red_alert.py`: "has it stayed red?" (Qt-free, injectable clock). Uses the dot's own red limits from
+  `core/assessment.py` (`CPU_HIGH` 90, `MEMORY_HIGH` 92, `DISK_HIGH` 95), so the dot and the alert always agree.
+  A limit must stay crossed for `HOLD_S` (3 s, counted from the first poll that sees it) to count and stay clear for the same time
+  to stop counting (no flicker). Network trouble and growing memory only make the dot yellow, so they never
+  count. Demo data uses the same limits (its CPU and low-disk scenarios cross them; its memory leak only
+  reaches about 79% used, so that scenario gives a yellow dot but no glow).
 - `ui/main_window.py`: sidebar + `QStackedWidget`, fade transitions, `Ctrl+1…6`
   shortcuts, toast notifications. The sidebar collapses to icons below 1100 px.
 - `ui/services.py`: `UiServices` (navigate, notify, set demo mode) is handed to every page.

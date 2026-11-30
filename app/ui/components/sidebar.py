@@ -19,7 +19,6 @@ from app.ui.styles.theme import PALETTE, tint
 
 NAV_ITEMS: list[tuple[PageKey, str, str]] = [
     (PageKey.OVERVIEW, "Overview", "overview"),
-    (PageKey.ASSISTANT, "AI Assistant", "assistant"),
     (PageKey.HEALTH, "Device Health", "health"),
     (PageKey.HISTORY, "Fix History", "history"),
     (PageKey.TICKETS, "IT Tickets", "tickets"),
@@ -27,6 +26,7 @@ NAV_ITEMS: list[tuple[PageKey, str, str]] = [
     (PageKey.SETTINGS, "Settings", "settings"),
 ]
 
+ASK_TEXT = "Ask Unstuck"
 WIDE_WIDTH = 232
 COMPACT_WIDTH = 72
 
@@ -57,6 +57,7 @@ class ConnectivityMonitor:
 
 class Sidebar(QFrame):
     navigated = Signal(object)  # PageKey
+    ask_clicked = Signal()  # "Ask Unstuck": opens the chat popup (not a page, so not a nav item)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -85,7 +86,19 @@ class Sidebar(QFrame):
         brand_text.addWidget(self.tagline_label)
         brand_row.addLayout(brand_text, 1)
         col.addLayout(brand_row)
-        col.addSpacing(22)
+        col.addSpacing(16)
+
+        # Not part of the nav list or its exclusive group: it opens the chat popup, it is never "current".
+        self.ask_button = QPushButton(ASK_TEXT)
+        self.ask_button.setObjectName("AskButton")
+        self.ask_button.setIcon(icon("assistant", "#ffffff"))
+        self.ask_button.setIconSize(QSize(18, 18))
+        self.ask_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ask_button.setToolTip(ASK_TEXT)
+        self.ask_button.setAccessibleName(ASK_TEXT)
+        self.ask_button.clicked.connect(self.ask_clicked.emit)
+        col.addWidget(self.ask_button)
+        col.addSpacing(14)
 
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -176,6 +189,7 @@ class Sidebar(QFrame):
             return
         self.compact = compact
         self.setFixedWidth(COMPACT_WIDTH if compact else WIDE_WIDTH)
+        self.ask_button.setText("" if compact else ASK_TEXT)  # icon-only keeps its tooltip and accessible name
         for key, btn in self.buttons.items():
             btn.setText("" if compact else self._labels[key])
             btn.setStyleSheet("text-align: center; padding: 9px 0;" if compact else "")

@@ -145,8 +145,8 @@ class ProcessCollector:
             try:
                 found = reader(missing)
             except Exception:  # optional detail: never fail process collection over it
-                found = {}
-            for pid in missing:
+                found = None  # e.g. the helper timed out under memory pressure: ask again next time, don't cache
+            for pid in missing if found is not None else []:
                 self._detail_cache[pid] = (wanted[pid], found.get(pid))
         self._detail_cache = {pid: v for pid, v in self._detail_cache.items() if pid in wanted}
         self.details = {pid: d for pid, (_, d) in self._detail_cache.items() if d}

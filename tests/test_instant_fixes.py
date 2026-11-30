@@ -65,13 +65,18 @@ def test_no_monitoring_means_not_measured() -> None:
 
 @pytest.fixture
 def window(qtbot, ctx):  # noqa: ANN001, ANN201
-    from app.ui.main_window import MainWindow
+    from app.ui.shell import AppShell
 
     ctx.start_monitoring()
     ctx.engine.min_sampling_s = ctx.engine.evidence_wait_s = 0
-    win = MainWindow(ctx)
+    shell = AppShell(ctx, quit_app=lambda: None, tray_available=False)  # the assistant lives in its popup
+    shell.popup.set_pinned(True)  # offscreen focus changes would otherwise hide an unpinned popup
+    win = shell.dashboard
+    win.shell = shell  # type: ignore[attr-defined]
     win.live_timer.stop()
     qtbot.addWidget(win)
+    qtbot.addWidget(shell.popup)
+    qtbot.addWidget(shell.launcher)
     win.resize(1280, 900)
     win.show()
     qtbot.waitExposed(win)
@@ -126,14 +131,12 @@ def test_one_click_approves_the_previewed_fix_and_verifies_it(qtbot, window, ctx
 
 @pytest.mark.gui
 def test_ask_unstuck_opens_the_assistant_with_the_problem(qtbot, window, ctx, fake_backend) -> None:
-    from app.ui.services import PageKey
-
     _busy_teams(ctx, fake_backend)
     card = _scan(qtbot, window)
     ask = next(b for b in card.findChildren(type(card.check_button)) if b.text() == "Ask Unstuck about this")
     qtbot.mouseClick(ask, Qt.MouseButton.LeftButton)
-    assistant = window.pages[PageKey.ASSISTANT]
-    assert window.current is PageKey.ASSISTANT
+    assistant = window.shell.popup.assistant
+    assert window.shell.popup.isVisible()
     qtbot.waitUntil(lambda: bool(assistant.diagnosis_cards), timeout=5000)
     assert assistant.diagnosis_cards[0].diagnosis.issue_category.value == "high_cpu"
 

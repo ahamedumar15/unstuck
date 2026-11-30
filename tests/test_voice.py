@@ -1,6 +1,7 @@
-"""Voice layer: honest language support, safe fallbacks, no stored recordings, optional Gemini Live.
+"""Voice layer: honest speech-output support, spoken replies, no stored audio, error texts.
 
-All engines here are fakes or pure functions: tests never record from or speak on this laptop.
+All engines here are fakes or pure functions: tests never record from or speak on this laptop. Voice mode is
+covered by test_voice_mode.py and test_live_session.py.
 """
 
 from __future__ import annotations
@@ -8,18 +9,16 @@ from __future__ import annotations
 import re
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from app.config import load_settings
 from app.voice import microphone, tts
 from app.voice.conversation import is_fix_request, smalltalk_reply
-from app.voice.gemini_live import GeminiLiveRecognizer, friendly_error
 from app.voice.models import AudioClip, SupportLevel, VoiceError
+from app.voice.playback import PcmPlayer
 from app.voice.service import VoiceService, error_message
-from app.voice.stt import WhisperRecognizer, review_notes, script_share
-from tests.fakes import FakeRecognizer, FakeRecorder, FakeSynth, speech_pcm
+from tests.fakes import FakeSynth, speech_pcm
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,73 +31,53 @@ class Audit:
         self.events.append((event, kw.get("details", {})))
 
 
-def make_service(settings=None, **kw):  # noqa: ANN001, ANN003, ANN201
-    settings = settings or load_settings({"UNSTUCK_DATA_DIR": "x", "UNSTUCK_OFFLINE_MODE": "true"})
+def make_service(**kw):  # noqa: ANN003, ANN201
     audit = Audit()
-    recognizer = kw.pop("recognizer", FakeRecognizer())
-    service = VoiceService(lambda: settings, recorder_factory=lambda: FakeRecorder(), whisper=recognizer,
-                           tts=kw.pop("synth", FakeSynth()), audit=audit, **kw)
-    return service, recognizer, audit
+    return VoiceService(tts=kw.pop("synth", FakeSynth()), audit=audit), audit
 
 
-# ---- transcription rules ---------------------------------------------------------------------------
-def test_transcript_is_returned_and_the_recording_discarded() -> None:
-    service, recognizer, audit = make_service()
-    clip = AudioClip(pcm=speech_pcm())
-    transcript = service.transcribe(clip, "en")
-    assert transcript.text == "My laptop is very slow" and transcript.is_local
-    assert clip.pcm == b""  # the audio is dropped right after transcription
-    event, details = audit.events[-1]
-    assert event == "voice.transcribed" and details["chars"] == 22 and "My laptop" not in str(details)
+# ---- short spoken reply ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("lang", ["en", "si", "ta"])
+def test_spoken_reply_is_a_short_summary_with_the_same_facts(lang: str) -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from app.voice.conversation import spoken_reply
+    from tests.diag_helpers import evidence, proc
+
+    hog = proc(10, "Teams.exe", cpu=90.0)
+    ev = evidence(cpu_avg=96, cpu_high=1.0, top_cpu=[hog], top_mem=[hog])
+    engine = DiagnosticEngine(lambda: ev, lambda: load_settings({"UNSTUCK_DATA_DIR": "x"}))
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    diagnosis = engine.diagnose("slow", lang)
+    said = spoken_reply(diagnosis)
+    assert diagnosis.likely_contributing_factor in said and "Teams.exe" in said
+    assert set(re.findall(r"\d+", said)) <= set(re.findall(r"\d+", diagnosis.explanation))  # no new numbers
+    if lang == "en":
+        assert said.startswith("The likely cause is ") and said.endswith("Press Approve on screen if you want me to do it.")
 
 
-@pytest.mark.parametrize(("pcm", "code"), [
-    (speech_pcm(0.2), "too_short"),
-    (bytes(32000), "mic_permission"),  # all zeros: Windows' sign that the mic is blocked for apps
-    (speech_pcm(1.5, amplitude=0.005), "silence"),
-])
-def test_unusable_recordings_are_explained_and_still_discarded(pcm: bytes, code: str) -> None:
-    service, recognizer, _ = make_service()
-    clip = AudioClip(pcm=pcm)
-    with pytest.raises(VoiceError) as err:
-        service.transcribe(clip, "en")
-    assert err.value.code == code and clip.pcm == b"" and recognizer.calls == []
-    assert error_message(err.value, "en")  # a readable explanation exists for every code
+def test_spoken_reply_when_nothing_is_wrong_is_the_short_explanation() -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from app.voice.conversation import spoken_reply
+    from tests.diag_helpers import evidence
 
-
-def test_no_speech_engine_means_a_clear_error_not_a_crash() -> None:
-    recognizer = FakeRecognizer()
-    recognizer.unavailable_reason = "the 'faster-whisper' package is not installed"
-    service, _, _ = make_service(recognizer=recognizer)
-    with pytest.raises(VoiceError) as err:
-        service.transcribe(AudioClip(pcm=speech_pcm()), "si")
-    assert err.value.code == "stt_unavailable"
-    assert "faster-whisper" in error_message(err.value, "en")
-    assert re.search(r"[඀-෿]", error_message(err.value, "si"))  # localized
-
-
-def test_empty_transcript_is_an_error() -> None:
-    recognizer = FakeRecognizer()
-    recognizer.texts["en"] = "  "
-    service, _, _ = make_service(recognizer=recognizer)
-    with pytest.raises(VoiceError) as err:
-        service.transcribe(AudioClip(pcm=speech_pcm()), "en")
-    assert err.value.code == "empty"
+    engine = DiagnosticEngine(lambda: evidence(), lambda: load_settings({"UNSTUCK_DATA_DIR": "x"}))
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    diagnosis = engine.diagnose("slow", "en")
+    assert spoken_reply(diagnosis) == diagnosis.explanation
 
 
 # ---- honest language support ---------------------------------------------------------------------------
 def test_support_report_matches_what_is_installed() -> None:
-    service, _, _ = make_service(synth=FakeSynth({"en": "Microsoft Zira"}))
+    service, _ = make_service(synth=FakeSynth({"en": "Microsoft Zira"}))
     en, si, ta = (service.support(lang) for lang in ("en", "si", "ta"))
-    assert en.input is SupportLevel.SUPPORTED and en.output is SupportLevel.SUPPORTED and en.output_voice
-    assert si.input is SupportLevel.EXPERIMENTAL and "experimental" in si.input_note
+    assert en.output is SupportLevel.SUPPORTED and en.output_voice == "Microsoft Zira" and not en.output_note
     assert si.output is SupportLevel.UNAVAILABLE and "No Sinhala voice is installed" in si.output_note
     assert ta.output is SupportLevel.UNAVAILABLE and "No Tamil voice" in ta.output_note
 
 
 def test_speaking_without_a_voice_never_claims_audio() -> None:
     synth = FakeSynth({"en": "Microsoft Zira"})
-    service, _, audit = make_service(synth=synth)
+    service, audit = make_service(synth=synth)
     assert service.speak("hello", "en").spoken
     result = service.speak("ආයුබෝවන්", "si")
     assert not result.spoken and result.reason == "no_voice" and synth.spoken == [("en", "hello")]
@@ -132,34 +111,6 @@ def test_installed_voices_on_this_laptop_are_reported_not_assumed() -> None:
         assert voice.name and set(voice.languages) <= {"en", "si", "ta"}
 
 
-def test_whisper_support_depends_on_the_package_and_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(WhisperRecognizer, "package_problem", staticmethod(lambda: "the 'faster-whisper' package "
-                                                                                   "is not installed"))
-    whisper = WhisperRecognizer("base", tmp_path)
-    assert whisper.support("en")[0] is SupportLevel.UNAVAILABLE
-    monkeypatch.setattr(WhisperRecognizer, "package_problem", staticmethod(lambda: None))
-    assert whisper.support("en")[0] is SupportLevel.SUPPORTED
-    assert whisper.support("si")[0] is SupportLevel.EXPERIMENTAL and whisper.support("ta")[0] is SupportLevel.EXPERIMENTAL
-    offline = WhisperRecognizer("base", tmp_path, allow_download=lambda: False)
-    level, reason = offline.support("en")
-    assert level is SupportLevel.UNAVAILABLE and "not downloaded" in reason
-    (tmp_path / "models--Systran--faster-whisper-base" / "snapshots" / "abc").mkdir(parents=True)
-    (tmp_path / "models--Systran--faster-whisper-base" / "snapshots" / "abc" / "model.bin").write_bytes(b"x")
-    assert offline.model_installed() and offline.support("en")[0] is SupportLevel.SUPPORTED
-
-
-def test_transcripts_in_the_wrong_script_are_flagged() -> None:
-    assert script_share("என் லேப்டாப் மெதுவாக", "ta") == 1.0
-    assert script_share("en laptop methuvaga", "ta") == 0.0
-    assert script_share("anything", "en") is None
-    ok = review_notes("මගේ ලැප්ටොප් එක", "si", 0.8)
-    assert len(ok) == 1  # only the "experimental" caveat
-    wrong = review_notes("mage laptop eka", "si", 0.8)
-    assert len(wrong) == 2 and re.search(r"[඀-෿]", wrong[1])
-    assert review_notes("my laptop", "en", 0.2) == ["The recogniser was not confident about this. Check the text."]
-    assert review_notes("my laptop", "en", 0.9) == []
-
-
 # ---- "fix it" never approves ------------------------------------------------------------------------------
 @pytest.mark.parametrize(("text", "expected"), [
     ("Fix it", True), ("please fix it", True), ("Go ahead", True), ("fix this", True),
@@ -169,112 +120,6 @@ def test_transcripts_in_the_wrong_script_are_flagged() -> None:
 ])
 def test_fix_requests_are_recognised_in_three_languages(text: str, expected: bool) -> None:
     assert is_fix_request(text) is expected
-
-
-# ---- Gemini Live: optional, checked, falls back ---------------------------------------------------------------
-class LiveSession:
-    def __init__(self, messages: list, error: Exception | None = None) -> None:
-        self.messages, self.error, self.sent = messages, error, []
-
-    async def __aenter__(self):  # noqa: ANN204
-        return self
-
-    async def __aexit__(self, *exc):  # noqa: ANN002, ANN204
-        return False
-
-    async def send_realtime_input(self, **kw):  # noqa: ANN003, ANN201
-        self.sent.append(kw)
-
-    async def receive(self):  # noqa: ANN201
-        for m in self.messages:
-            yield m
-        if self.error is not None:
-            raise self.error
-
-
-def live_client(models: list[tuple[str, list[str]]], session: LiveSession | None = None, list_error=None):  # noqa: ANN001, ANN201
-    calls = {"connect": 0}
-
-    def list_models():  # noqa: ANN202
-        if list_error is not None:
-            raise list_error
-        return [SimpleNamespace(name=f"models/{n}", supported_actions=a) for n, a in models]
-
-    def connect(model, config):  # noqa: ANN001, ANN202
-        calls["connect"] += 1
-        return session
-
-    client = SimpleNamespace(models=SimpleNamespace(list=list_models),
-                             aio=SimpleNamespace(live=SimpleNamespace(connect=connect)))
-    return client, calls
-
-
-def transcription(text: str, done: bool = False):  # noqa: ANN201
-    return SimpleNamespace(go_away=None, server_content=SimpleNamespace(
-        input_transcription=SimpleNamespace(text=text), turn_complete=done, generation_complete=False))
-
-
-def live_settings(enabled: bool = True, **extra):  # noqa: ANN003, ANN201
-    env = {"UNSTUCK_DATA_DIR": "x", "GEMINI_API_KEY": "k" * 39, "GEMINI_LIVE_ENABLED": str(enabled).lower(), **extra}
-    return load_settings(env)
-
-
-def test_live_is_off_by_default_and_never_contacted() -> None:
-    settings = load_settings({"UNSTUCK_DATA_DIR": "x", "GEMINI_API_KEY": "k" * 39})
-    assert not settings.gemini_live_enabled
-    contacted = []
-    live = GeminiLiveRecognizer(lambda: settings, client_factory=lambda key: contacted.append(key))
-    service, recognizer, _ = make_service(settings, live=live)
-    assert not live.check().available and contacted == []
-    assert service.transcribe(AudioClip(pcm=speech_pcm()), "en").engine == recognizer.name
-
-
-def test_live_check_reports_keys_without_live_models() -> None:
-    settings = live_settings()
-    client, _ = live_client([("gemini-3.8-flash", ["generateContent"])])
-    live = GeminiLiveRecognizer(lambda: settings, client_factory=lambda key: client)
-    status = live.check()
-    assert not status.available and "no Gemini Live model" in status.reason
-    assert live.support("en") == (SupportLevel.UNAVAILABLE, status.reason)
-
-
-@pytest.mark.parametrize(("code", "text"), [(401, "key was rejected"), (429, "free-tier quota"), (404, "not available")])
-def test_live_api_errors_are_explained(code: int, text: str) -> None:
-    error = Exception(f"{code} something")
-    client, _ = live_client([], list_error=error)
-    live = GeminiLiveRecognizer(lambda: live_settings(), client_factory=lambda key: client)
-    assert text in live.check().reason and text in friendly_error(error)
-
-
-def test_live_transcribes_when_available() -> None:
-    session = LiveSession([transcription("My laptop "), transcription("is slow", done=True)])
-    client, calls = live_client([("gemini-live-x", ["bidiGenerateContent"])], session)
-    live = GeminiLiveRecognizer(lambda: live_settings(), client_factory=lambda key: client)
-    assert live.check().model == "gemini-live-x"
-    service, recognizer, _ = make_service(live_settings(), live=live)
-    transcript = service.transcribe(AudioClip(pcm=speech_pcm()), "en")
-    assert transcript.text == "My laptop is slow" and not transcript.is_local and recognizer.calls == []
-    assert session.sent[0]["audio"].mime_type == "audio/pcm;rate=16000" and session.sent[1] == {"audio_stream_end": True}
-
-
-def test_live_disconnection_falls_back_to_local_transcription() -> None:
-    class ConnectionClosedError(Exception):
-        pass
-
-    session = LiveSession([transcription("My lap")], error=ConnectionClosedError("connection closed"))
-    client, _ = live_client([("gemini-live-x", ["bidiGenerateContent"])], session)
-    live = GeminiLiveRecognizer(lambda: live_settings(), client_factory=lambda key: client)
-    live.check()
-    service, recognizer, _ = make_service(live_settings(), live=live)
-    transcript = service.transcribe(AudioClip(pcm=speech_pcm()), "en")
-    assert transcript.is_local and recognizer.calls  # the same clip was transcribed on this laptop
-    assert "Gemini Live was not available (the Gemini Live session disconnected)" in transcript.notes[0]
-
-
-def test_live_is_never_used_in_offline_mode() -> None:
-    settings = live_settings(UNSTUCK_OFFLINE_MODE="true")
-    live = GeminiLiveRecognizer(lambda: settings, client_factory=lambda key: pytest.fail("contacted Google"))
-    assert not live.enabled() and not live.check().available
 
 
 # ---- microphone --------------------------------------------------------------------------------------------
@@ -295,8 +140,22 @@ def test_recordings_are_never_written_to_disk() -> None:
     pattern = re.compile(r"open\([^)]*['\"][wa]b?['\"]|write_bytes|write_text|wave\.open|soundfile|\.tofile\(|"
                          r"NamedTemporaryFile|mkstemp")
     for path in [*(ROOT / "app" / "voice").glob("*.py"), ROOT / "app" / "ui" / "voice_controller.py",
-                 ROOT / "app" / "ui" / "components" / "voice_bar.py"]:
+                 ROOT / "app" / "ui" / "voice_mode.py", ROOT / "app" / "ui" / "components" / "voice_bar.py"]:
         assert not pattern.search(path.read_text(encoding="utf-8")), path.name
+
+
+def test_a_closed_speaker_is_never_restarted_by_late_audio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review: after Voice mode ended, a late chunk of the current sentence called play(), which reopened the
+    speaker on a new thread that nothing closed. The worker is a stub here: no speaker is opened."""
+    monkeypatch.setattr(PcmPlayer, "_run", lambda self: self._closing.wait(2))  # runs until closed, like the real one
+    player = PcmPlayer()
+    player.warm()
+    worker = player._thread  # noqa: SLF001
+    player.close()
+    worker.join(2)  # the worker has ended
+    player.play(b"\x01\x02" * 100)  # the late chunk
+    player.warm()
+    assert player._thread is worker and not player.busy  # noqa: SLF001 — no new worker, nothing queued
 
 
 def test_audio_clip_measures_and_discards() -> None:
@@ -323,14 +182,24 @@ def test_localized_diagnosis_carries_an_exact_english_caption(lang: str) -> None
     assert local.explanation != english.explanation
 
 
-def test_settings_validate_voice_options() -> None:
-    from app.core.errors import ConfigError
-
+def test_settings_voice_options() -> None:
     s = load_settings({"UNSTUCK_DATA_DIR": "x"})
-    assert s.voice_stt_model == "base" and not s.voice_speak_replies and not s.gemini_live_enabled
-    assert load_settings({"UNSTUCK_VOICE_MODEL": "SMALL"}).voice_stt_model == "small"
-    with pytest.raises(ConfigError):
-        load_settings({"UNSTUCK_VOICE_MODEL": "large-v3"})
+    assert not s.voice_speak_replies and not s.gemini_voice_mode_enabled and s.gemini_voice_model == "gemini-3.8-live"
+    on = load_settings({"UNSTUCK_DATA_DIR": "x", "UNSTUCK_SPEAK_REPLIES": "true", "GEMINI_VOICE_MODE_ENABLED": "true"})
+    assert on.voice_speak_replies and on.gemini_voice_mode_enabled
+    # Whisper and the old cloud transcription settings are gone. Old .env files and saved preferences still load.
+    old_env = {"UNSTUCK_DATA_DIR": "x", "UNSTUCK_VOICE_MODEL": "small", "GEMINI_LIVE_ENABLED": "true",
+               "GEMINI_STT_ENABLED": "true"}
+    assert load_settings(old_env) == s
+    assert s.with_preferences({"voice_stt_model": "small", "gemini_live_enabled": True,
+                               "gemini_stt_enabled": True}) == s
+
+
+def test_voice_errors_are_explained_in_the_users_language() -> None:
+    blocked = VoiceError("mic_permission", "blocked")
+    assert "microphone" in error_message(blocked, "en").lower()
+    assert error_message(blocked, "si") != error_message(blocked, "en")  # translated, not the English fallback
+    assert error_message(VoiceError("live_disconnected", "the connection ended"), "en") == "the connection ended"
 
 
 @pytest.mark.parametrize(("text", "key"), [

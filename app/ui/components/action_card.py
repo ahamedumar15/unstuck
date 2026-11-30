@@ -14,6 +14,7 @@ from app.core.models import RiskLevel
 from app.i18n import t
 from app.ui.components.badges import DemoBadge, Pill
 from app.ui.components.common import button, clear_layout, icon_label, label
+from app.ui.components.flow_layout import FlowLayout, flow_group
 from app.ui.components.state_view import Spinner
 from app.ui.styles.theme import PALETTE, tint
 
@@ -59,7 +60,7 @@ class ActionCard(QFrame):
             "border-radius: 10px; }"
         )
         self._col = QVBoxLayout(self)
-        self._col.setContentsMargins(14, 12, 14, 14)
+        self._col.setContentsMargins(*((12, 10, 12, 12) if compact else (14, 12, 14, 14)))
         self._col.setSpacing(8)
         self.approve_button = button(t("ui.approve", lang), icon_name="approve")
         self.reject_button = button(t("ui.reject", lang), variant="ghost", icon_name="reject")
@@ -84,14 +85,17 @@ class ActionCard(QFrame):
     def set_preview(self, preview: ActionPreview) -> None:
         self._reset()
         self.state, self.preview, lang = CardState.PREVIEW, preview, preview.language
-        head = QHBoxLayout()
+        # The head and button rows wrap when the card is narrow (the chat popup); wide cards are unchanged.
+        head = FlowLayout()
         head.addWidget(icon_label("wrench", PALETTE.accent, 15))
-        head.addWidget(label(t("ui.dry_run", lang), "faint"), 1)
-        head.addWidget(Pill(t("ui.risk", lang, risk=t(f"risk.{preview.risk.value}", lang)), RISK_COLOR[preview.risk]))
-        head.addWidget(Pill(t("ui.reversible" if preview.reversible else "ui.irreversible", lang),
-                            PALETTE.accent if preview.reversible else PALETTE.warning))
+        head.addWidget(label(t("ui.dry_run", lang), "faint", wrap=True))
+        head.add_stretch()
+        pills = [Pill(t("ui.risk", lang, risk=t(f"risk.{preview.risk.value}", lang)), RISK_COLOR[preview.risk]),
+                 Pill(t("ui.reversible" if preview.reversible else "ui.irreversible", lang),
+                      PALETTE.accent if preview.reversible else PALETTE.warning)]
         if preview.simulated:
-            head.addWidget(DemoBadge())
+            pills.append(DemoBadge())
+        head.addWidget(flow_group(*pills))
         self._col.addLayout(head)
         self.title_label = label(preview.title, "cardTitle", wrap=True)
         self._col.addWidget(self.title_label)
@@ -122,24 +126,23 @@ class ActionCard(QFrame):
                               f"{tint(PALETTE.error, 0.35)}; border-radius: 8px; }}")
             col = QVBoxLayout(box)
             col.setContentsMargins(10, 8, 10, 8)
-            col.addWidget(label(t("ui.cannot_run", lang), "cardTitle"))
+            col.addWidget(label(t("ui.cannot_run", lang), "cardTitle", wrap=True))
             for reason in preview.blocked_reasons:
                 col.addWidget(label(reason, wrap=True))
             self.blocked_box = box
             self._col.addWidget(box)
 
-        actions = QHBoxLayout()
+        actions = FlowLayout(align=Qt.AlignmentFlag.AlignRight)
         if self.compact:
             self.details_button = button(t("ui.details", lang), variant="ghost", icon_name="list")
             self.details_button.setCheckable(True)
             self.details_button.toggled.connect(self._toggle_details)
             actions.addWidget(self.details_button)
-            actions.addStretch(1)
         else:
-            expiry = label(t("ui.expires", lang, seconds=int(APPROVAL_TTL_S)), "faint")
-            actions.addWidget(expiry, 1)
-        actions.addWidget(self.reject_button)
-        actions.addWidget(self.approve_button)
+            actions.addWidget(label(t("ui.expires", lang, seconds=int(APPROVAL_TTL_S)), "faint", wrap=True))
+        actions.add_stretch()
+        # Reject and Approve stay together while they fit, then stack with Approve last.
+        actions.addWidget(flow_group(self.reject_button, self.approve_button, align=Qt.AlignmentFlag.AlignRight))
         self.approve_button.setEnabled(preview.can_approve)
         self.reject_button.setEnabled(True)
         self._col.addLayout(actions)
@@ -159,13 +162,11 @@ class ActionCard(QFrame):
         title = self.preview.title if self.preview else result.action_id
         self._reset()
         icon_name, color = STATUS_STYLE[result.status]
-        head = QHBoxLayout()
+        head = FlowLayout()
         head.addWidget(icon_label(icon_name, color, 16))
-        head.addWidget(label(title, "cardTitle", wrap=True), 1)
+        head.add_fill(label(title, "cardTitle", wrap=True), 110)
         self.status_pill = Pill(result.status.value.replace("_", " "), color)
-        head.addWidget(self.status_pill)
-        if result.simulated:
-            head.addWidget(DemoBadge())
+        head.addWidget(flow_group(self.status_pill, *([DemoBadge()] if result.simulated else [])))
         self._col.addLayout(head)
         self.result_label = label(result.message, wrap=True)
         self._col.addWidget(self.result_label)
@@ -173,8 +174,8 @@ class ActionCard(QFrame):
             self._col.addWidget(label(error, "faint", wrap=True))
         if result.recovery and result.status in (ActionStatus.SUCCEEDED, ActionStatus.PARTIAL):
             self._section(t("ui.recovery", lang), [result.recovery], "refresh", PALETTE.text_muted)
-        row = QHBoxLayout()
-        row.addStretch(1)
+        row = FlowLayout(align=Qt.AlignmentFlag.AlignRight)
+        row.add_stretch()
         self.follow_button = None
         if result.follow_up == "force_end":
             self.follow_button = button(t("ui.review_force", lang), variant="danger", icon_name="warning")
@@ -223,7 +224,7 @@ class ActionCard(QFrame):
         if not items:
             return
         col = target if target is not None else self._col
-        col.addWidget(label(title.upper(), "section"))
+        col.addWidget(label(title.upper(), "section", wrap=True))
         for text in items:
             row = QHBoxLayout()
             row.setSpacing(6)

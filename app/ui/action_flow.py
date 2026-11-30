@@ -44,6 +44,7 @@ class ActionFlow:
         on_result: Callable[[ExecutionResult], None] | None = None,
         on_verified: Callable[[VerificationResult, ProductivityReport | None], None] | None = None,
         compact: bool = False,
+        preview: ActionPreview | None = None,
     ) -> None:
         self.services = services
         self.slot = slot
@@ -65,7 +66,10 @@ class ActionFlow:
         self.verification: VerificationResult | None = None
         self.decision: str | None = None  # approved | rejected (for the ticket's approval history)
         self.decided_at = None
-        self.refresh_preview()
+        if preview is not None:
+            self.card.set_preview(preview)  # a dry run prepared in the background: the card is ready at once
+        else:
+            self.refresh_preview()
 
     @property
     def _executor(self):  # noqa: ANN202

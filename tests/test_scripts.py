@@ -44,6 +44,19 @@ def test_collector_labels_interpreters_only(fake_backend: FakeBackend) -> None:
     assert collector.details == {20: "leaky.py"}
 
 
+def test_a_failed_script_lookup_is_retried_not_remembered_as_no_script(fake_backend: FakeBackend) -> None:
+    """Under memory pressure (leaky.py itself) the helper can time out. That must not leave the script
+    unnamed ("python.exe") for the rest of its life: the next reading asks again."""
+    fake_backend.procs = [raw_proc(20, "python.exe", rss_mb=2900)]
+    fake_backend.scripts = {20: "leaky.py"}
+    real = fake_backend.process_scripts
+    fake_backend.process_scripts = lambda pids: (_ for _ in ()).throw(TimeoutError("process sampler did not answer"))
+    collector = ProcessCollector(fake_backend, lambda: 8)
+    assert collector.collect().by_memory[0].label == "python.exe"  # this reading can't know yet
+    fake_backend.process_scripts = real
+    assert collector.collect().by_memory[0].label == "python.exe (leaky.py)"
+
+
 def test_diagnosis_names_the_script_but_the_fix_targets_the_real_process() -> None:
     from app.config import load_settings
     from app.diagnosis.engine import DiagnosticEngine

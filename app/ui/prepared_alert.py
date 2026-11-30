@@ -1,0 +1,89 @@
+"""A diagnosis and fix card prepared in the background when a problem has stayed in the red.
+
+Unstuck diagnoses with its own offline rules (no AI request is made: the Gemini wording is added only
+when the chat is opened), records the session and dry-runs the recommended fix, so the chat can show it
+at once. Nothing is executed and nothing is approved here.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import QObject
+
+from app.actions.models import ActionPreview
+from app.actions.registry import is_eligible
+from app.core.orchestrator import AppContext
+from app.core.red_alert import RedKind, RedProblem
+from app.diagnosis.schema import Diagnosis
+from app.ui.components.instant_fixes import ASK_TEXT
+from app.ui.workers import run_in_background
+
+logger = logging.getLogger(__name__)
+
+# What each red problem asks the diagnosis (the same sentences the Overview's instant fixes use).
+ASK_CATEGORY = {RedKind.MEMORY: "high_memory", RedKind.DISK: "low_disk", RedKind.CPU: "high_cpu"}
+
+
+@dataclass(slots=True)
+class PreparedAlert:
+    problem: RedProblem
+    diagnosis: Diagnosis
+    session_id: str | None
+    preview: ActionPreview | None  # None: no runnable fix to dry-run (the chat shows its normal ticket offer)
+
+    @property
+    def problem_text(self) -> str:
+        return f"{self.problem.title}. {self.problem.message}"
+
+    @property
+    def intro(self) -> str:
+        return f"I noticed a serious problem: {self.problem_text}"
+
+
+def _runnable(diagnosis: Diagnosis) -> bool:
+    action_id = diagnosis.recommended_action_id
+    return bool(action_id and action_id != "create_it_ticket"
+                and is_eligible(action_id, diagnosis.issue_category, diagnosis.action_params))
+
+
+def prepare(ctx: AppContext, problem: RedProblem, done: Callable[[PreparedAlert | None], None],
+            *, receiver: QObject) -> None:
+    """Diagnose, record and dry-run off the UI thread, then call ``done`` (``None`` if nothing was found)."""
+    lang = ctx.settings.language.value
+    question = ASK_TEXT[ASK_CATEGORY[problem.kind]]
+
+    def diagnosed(diagnosis: Diagnosis) -> None:
+        if diagnosis.issue_category.value != ASK_CATEGORY[problem.kind]:
+            # The rules answer with their single most urgent finding. If that is a different problem (or nothing),
+            # this one gets no card of its own: the glow still shows and the chat stays as usual.
+            done(None)
+            return
+        prepared = PreparedAlert(problem, diagnosis, None, None)
+        prepared.session_id = ctx.record_diagnosis(prepared.problem_text, diagnosis)
+        if not _runnable(diagnosis):
+            done(prepared)
+            return
+        def dry_run() -> ActionPreview:
+            return ctx.actions.preview(
+                diagnosis.recommended_action_id, dict(diagnosis.action_params),
+                why=diagnosis.likely_contributing_factor, session_id=prepared.session_id, lang=diagnosis.language,
+                simulated=diagnosis.is_simulated, category=diagnosis.issue_category.value)
+
+        def previewed(preview: ActionPreview) -> None:
+            prepared.preview = preview
+            done(prepared)
+
+        def preview_failed(exc: Exception) -> None:
+            logger.warning("Could not pre-run the dry run: %s", exc)
+            done(prepared)  # without a preview: the chat's card does its own dry run
+
+        run_in_background(dry_run, previewed, preview_failed, receiver=receiver)
+
+    def diagnosis_failed(exc: Exception) -> None:
+        logger.warning("Could not prepare the alert diagnosis: %s", exc)
+        done(None)
+
+    run_in_background(lambda: ctx.engine.diagnose(question, lang), diagnosed, diagnosis_failed, receiver=receiver)

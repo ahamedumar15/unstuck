@@ -17,11 +17,12 @@ can be added, and a rule-based engine always works offline.
 > reports metrics computed only from recorded events, with time saved estimated only against
 > manually measured baselines.
 >
-> **Phase 6 (multilingual voice).** Speak or type in English, Sinhala or Tamil: speech
-> is turned into text on this laptop (Whisper), shown for review with an English caption, and
-> replies can be read aloud with installed Windows voices. Sinhala and Tamil speech input is
-> experimental and there is no Sinhala voice, so those replies stay text (see docs/VOICE.md).
-> Voice is optional: install `requirements-voice.txt` to enable it.
+> **Phase 6 (multilingual voice).** Type, or talk in **Voice mode**, in English, Sinhala or Tamil:
+> a hands-free conversation on Gemini Live with an animated orb, in the language chosen in the chat
+> menu (opt-in under Settings, it streams your voice to Google while open). Unstuck answers out loud
+> with a short summary and the fix card stays in the chat. Replies to typed messages can be read aloud
+> with installed Windows voices ("Speak replies"; there is no Sinhala voice, so those stay text).
+> See docs/VOICE.md.
 >
 > **Phase 5 (verification engine).** Diagnoses end in a dry-run card; **APPROVE FIX**
 > runs only that action from a fixed allow-list (close an app gracefully, end a leaking process,
@@ -55,6 +56,7 @@ Or run everything in one step: `powershell -ExecutionPolicy Bypass -File scripts
 
 ```powershell
 .\.venv\Scripts\python.exe run.py            # desktop app
+.\.venv\Scripts\python.exe run.py --background  # only the floating icon and tray, no dashboard
 .\.venv\Scripts\python.exe run.py --check    # headless health check (exit 0 = healthy)
 .\.venv\Scripts\python.exe -m pytest         # tests
 ```
@@ -87,22 +89,25 @@ variables take precedence. See [.env.example](.env.example).
 | `UNSTUCK_VERIFY_WINDOW_S` | `30` | Seconds to measure after a fix before the verdict (15–120) |
 | `UNSTUCK_BASELINE_MINUTES` | *(not set)* | Your own measured time to resolve an issue without Unstuck (never guessed) |
 | `UNSTUCK_BASELINE_INTERACTIONS` | *(not set)* | Optional: steps that took without Unstuck |
-| `UNSTUCK_VOICE_MODEL` | `base` | Local speech recognition model: `tiny`, `base`, `small` |
-| `UNSTUCK_SPEAK_REPLIES` | `false` | Read replies aloud when a Windows voice exists for the language |
-| `GEMINI_LIVE_ENABLED` | `false` | Optional cloud transcription (checked before use; local fallback) |
-| `GEMINI_LIVE_MODEL` | *(empty)* | Pin a Gemini Live model (empty = first available to the key) |
+| `UNSTUCK_SPEAK_REPLIES` | `false` | Read replies to typed messages aloud when a Windows voice exists for the language |
+| `GEMINI_VOICE_MODE_ENABLED` | `false` | Allow Voice mode (streams your voice to Google Gemini while it is open) |
+| `GEMINI_VOICE_MODEL` | `gemini-3.8-live` | The Gemini Live model used by Voice mode |
 
 Changes made on the Settings page are saved locally and override these values. The API
 key can only be set in the environment or `.env`.
 
 ## Using the app
 
-- **Navigate** with the sidebar or `Ctrl+1` … `Ctrl+7`. Below 1100 px the sidebar collapses to icons.
-- **Diagnose my laptop** (Overview) opens the assistant. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
+- **Floating icon and tray.** Unstuck keeps a small round "AI" icon on your desktop (drag it to any screen edge; it remembers where) and a tray icon. Click either to open the chat popup from any app. Right-click for Open chat, Open dashboard, Settings and **Quit Unstuck**. Closing the dashboard only hides it; the app keeps running until you quit from that menu. The health dot reacts at once, from a single reading: amber from 70% CPU, 80% memory or an 85% full drive, red from 90%, 92% or 95% (so a short spike can flash it). When CPU stays at 90% or more, memory at 92% or more used, or any drive 95% or more full **for 3 seconds**, the icon also **glows red** (pulsing gently until you open the chat, then steady until the problem clears) and Unstuck quietly prepares a diagnosis and a fix card in the background using its offline rules (it retries for up to about 45 seconds if the rules don't see the problem yet). **Click the icon and the chat opens as a fresh conversation with that card already there**, ready to Approve or Reject (nothing is fixed without your approval; the Gemini wording is added when you open it). **Settings → Desktop** sets floating icon + tray, tray only, or off (then closing the dashboard quits), turns the red glow and the prepared fix on or off, and optionally starts Unstuck with Windows. Run with `--background` to start with only the icon and tray. A second launch just opens the running copy's chat.
+- **Navigate** the dashboard with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons. **Ask Unstuck** (top of the sidebar) opens the chat.
+- **Diagnose my laptop** (Overview) opens the chat popup. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
-- **Voice:** press the microphone (or `Ctrl+M`), speak, press Stop, check the text, then Send. "Fix it"
-  shows the suggested fix again; only the APPROVE FIX button runs it. Turn on **Speak replies** in the
-  assistant header. Install the optional packages first: `pip install -r requirements-voice.txt`.
+- **Voice:** press the microphone in the chat popup's text box (or `Ctrl+M`) to open **Voice mode**, a hands-free
+  conversation with an animated orb, on Gemini Live. Pick English, Sinhala or Tamil in the popup's ⋮ menu first.
+  The first time it asks "Turn on Voice mode?" (it streams your voice to Google while open; the setting is under
+  Settings → Voice). Just talk: Unstuck answers out loud with a short summary, and the fix card and APPROVE FIX
+  button appear in the chat as usual. "Fix it" shows the suggested fix again; only the APPROVE FIX button runs
+  it. **Speak replies** also reads replies to typed messages (`pip install -r requirements-voice.txt`).
 - **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
   the one click that runs it (then it's verified before/after). **Details** shows the full dry run; **Ask Unstuck
   about this** opens the assistant. When nothing is wrong, it says so.

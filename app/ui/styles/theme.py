@@ -147,8 +147,14 @@ def build_stylesheet(p: Palette = PALETTE) -> str:
     QPushButton[variant="ghost"]:disabled {{ color: {p.text_faint}; border-color: {p.border}; }}
     QPushButton[variant="danger"] {{ background: transparent; color: {p.error}; border: 1px solid {tint(p.error, 0.5)}; }}
     QPushButton[variant="danger"]:hover {{ background: {tint(p.error, 0.12)}; }}
-    QPushButton[variant="icon"] {{ background: transparent; border: none; border-radius: 8px; padding: 6px; }}
+    QPushButton[variant="icon"] {{ background: transparent; border: 2px solid transparent; border-radius: 8px;
+                                  padding: 4px; }}
     QPushButton[variant="icon"]:hover {{ background: {p.surface_hover}; }}
+    QPushButton[variant="icon"]:checked {{ background: {p.accent_soft}; }}
+    QPushButton[variant="icon"]:focus {{ border-color: {p.accent}; }}
+    QPushButton[variant="icon"]::menu-indicator {{ image: none; width: 0; }}
+    QPushButton#AskButton {{ padding: 10px 14px; }}
+    QPushButton#AskButton:focus {{ border: 2px solid {p.text}; padding: 8px 12px; }}
     QPushButton[variant="chip"] {{
         background: {p.surface_alt}; color: {p.text}; border: 1px solid {p.border_strong};
         border-radius: 15px; padding: 6px 14px; font-weight: 500;
@@ -203,6 +209,27 @@ def build_stylesheet(p: Palette = PALETTE) -> str:
     }}
 
     QSplitter::handle {{ background: {p.border}; width: 1px; }}
+
+    /* ---- chat popup (floating assistant) ---- */
+    QFrame#ChatPanel {{ background: {p.bg}; border: 1px solid {p.border_strong}; border-radius: 14px; }}
+    QFrame#ChatHeader {{ background: transparent; border: none; border-bottom: 1px solid {p.border};
+                         border-radius: 0; }}
+    QWidget#ChatPopup QWidget#PageBody, QWidget#ChatPopup QScrollArea > QWidget > QWidget {{
+        background: transparent;  /* the panel paints the rounded background */
+    }}
+    /* keyboard focus ring on every button in the popup; the padding gives back what the border takes, so
+       nothing shifts when focus moves */
+    QWidget#ChatPopup QPushButton:focus {{ border: 2px solid {p.text}; padding: 6px 14px; }}
+    QWidget#ChatPopup QPushButton[variant="ghost"]:focus,
+    QWidget#ChatPopup QPushButton[variant="danger"]:focus {{ border-color: {p.accent_hover}; padding: 7px 15px; }}
+    QWidget#ChatPopup QPushButton[variant="chip"]:focus {{ border-color: {p.accent_hover}; padding: 5px 13px; }}
+    QWidget#ChatPopup QPushButton[variant="icon"]:focus {{ border-color: {p.accent}; padding: 4px; }}
+    QMenu {{ background: {p.surface_alt}; border: 1px solid {p.border_strong}; border-radius: 10px; padding: 4px; }}
+    QMenu::item {{ padding: 7px 18px 7px 8px; border-radius: 6px; }}
+    QMenu::item:selected {{ background: {p.accent_soft}; }}
+    QMenu::item:disabled {{ color: {p.text_faint}; }}
+    QMenu::separator {{ height: 1px; background: {p.border}; margin: 4px 8px; }}
+    QMenu::indicator {{ width: 0; height: 0; }}  /* the checked item shows an icon instead */
     QToolTip {{ background: {p.surface_alt}; color: {p.text}; border: 1px solid {p.border_strong};
                 padding: 6px; border-radius: 6px; }}
     QLabel#Toast {{ background: {p.surface_hover}; color: {p.text}; border: 1px solid {p.border_strong};

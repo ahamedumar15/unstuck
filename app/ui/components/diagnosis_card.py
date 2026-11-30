@@ -11,6 +11,7 @@ from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory, Seve
 from app.i18n import t
 from app.ui.components.badges import DemoBadge, Pill
 from app.ui.components.common import clear_layout, icon_label, label
+from app.ui.components.flow_layout import FlowLayout, flow_group
 from app.ui.components.state_view import Spinner
 from app.ui.styles.theme import PALETTE
 
@@ -30,7 +31,7 @@ SOURCE_LABEL = {
 
 
 def _section(title: str) -> QWidget:
-    return label(title.upper(), "section")
+    return label(title.upper(), "section", wrap=True)
 
 
 class DiagnosisCard(QFrame):
@@ -57,28 +58,30 @@ class DiagnosisCard(QFrame):
         self.ai_row.setParent(None)
         clear_layout(self._col)
 
-        head = QHBoxLayout()
-        head.setSpacing(8)
+        # Wraps onto a second line (pills first) when the card is narrow, e.g. in the chat popup.
+        head = FlowLayout(spacing=8)
         head.addWidget(icon_label(CATEGORY_ICON[d.issue_category], SEVERITY_COLOR[d.severity], 16))
-        self.category_label = label(t(f"cat.{d.issue_category.value}", lang), "cardTitle")
+        self.category_label = label(t(f"cat.{d.issue_category.value}", lang), "cardTitle", wrap=True)
         head.addWidget(self.category_label)
-        head.addStretch(1)
+        head.add_stretch()
+        pills = []
         if d.severity is not Severity.NONE:
             self.severity_pill = Pill(f"{t('ui.severity', lang)}: {t(f'sevlabel.{d.severity.value}', lang)}",
                                       SEVERITY_COLOR[d.severity])
-            head.addWidget(self.severity_pill)
+            pills.append(self.severity_pill)
         self.confidence_pill = Pill(f"{t('ui.confidence', lang)}: {d.confidence:.0%}", PALETTE.violet)
         self.confidence_pill.setToolTip(
             "Computed by Unstuck from the measurements (never by AI):\n" + "\n".join(d.confidence_basis))
-        head.addWidget(self.confidence_pill)
+        pills.append(self.confidence_pill)
         self.source_pill = Pill(SOURCE_LABEL[d.source], PALETTE.accent if d.source is not DiagnosisSource.RULES
                                 else PALETTE.neutral)
-        head.addWidget(self.source_pill)
+        pills.append(self.source_pill)
         if d.is_simulated:
-            head.addWidget(DemoBadge())
+            pills.append(DemoBadge())
+        head.addWidget(flow_group(*pills, spacing=8))
         self._col.addLayout(head)
 
-        self._col.addWidget(label(t("ui.factor", lang), "faint"))
+        self._col.addWidget(label(t("ui.factor", lang), "faint", wrap=True))
         self.factor_label = label(d.likely_contributing_factor, "cardTitle", wrap=True)
         self._col.addWidget(self.factor_label)
         self.explanation_label = label(d.explanation, wrap=True)
@@ -99,14 +102,12 @@ class DiagnosisCard(QFrame):
 
     def _evidence_row(self, kind: EvidenceKind, text: str, lang: str) -> QWidget:
         row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout = FlowLayout(row, spacing=10)  # the text drops below the pill when the card is narrow
         observed = kind is EvidenceKind.OBSERVED
         pill = Pill(t("ui.observed" if observed else "ui.assumption", lang), PALETTE.ok if observed else PALETTE.violet)
         pill.setToolTip("Measured on this device." if observed else "Inferred — not proven by a measurement.")
-        layout.addWidget(pill, alignment=Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(label(text, wrap=True), 1)
+        layout.add_top(pill)
+        layout.add_fill(label(text, wrap=True), top=True)
         return row
 
     def _list(self, title: str, items: list[str], icon_name: str, color: str) -> None:

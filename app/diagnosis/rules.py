@@ -24,6 +24,7 @@ MEM_TRIGGER, MEM_MEDIUM, MEM_HIGH, MEM_CEILING = 85.0, 90.0, 95.0, 97.0
 MEM_LOW_AVAILABLE_GB, MEM_CRITICAL_AVAILABLE_GB = 1.0, 0.5
 MEM_BIG_PROCESS_MB = 300.0
 MEM_CLOSE_SHARE = 0.15  # a single app must hold ≥15 % of RAM before closing it is suggested
+MEM_DOMINANT_RATIO = 2.0  # a process this many times bigger than the growing one is the likelier cause
 GROWTH_FAST_MB_PER_MIN = 60.0
 
 CPU_TRIGGER_AVG, CPU_SUSTAINED_FRACTION, CPU_ALWAYS_AVG = 75.0, 0.5, 85.0
@@ -141,14 +142,20 @@ def memory_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
         facts.assumption("ev.memory_pressure_assumption")
 
     candidate: ProcessInfo | None = None
-    if growth:
+    top = big[0] if big and big[0].memory_mb / total_mb >= MEM_CLOSE_SHARE else None
+    # A process still in its first minute (a fast leak) has no growth history yet, so a small steady grower
+    # must not hide a process that holds far more memory.
+    dominated = bool(growth and top and top.pid != growth[0].pid
+                     and top.memory_mb >= MEM_DOMINANT_RATIO * growth[0].current_mb)
+    leak = bool(growth) and not dominated
+    if leak:
         g = growth[0]
         factor_key, factor_params = "factor.memory_growth", {"name": g.label}
         candidate = next((p for p in ev.top_memory_processes if p.pid == g.pid), None) or ProcessInfo(
             pid=g.pid, name=g.name, cpu_percent=0.0, memory_mb=g.current_mb, detail=g.detail)
-    elif big and big[0].memory_mb / total_mb >= MEM_CLOSE_SHARE:
-        factor_key, factor_params = "factor.memory_process", {"name": big[0].label}
-        candidate = big[0]
+    elif top:
+        factor_key, factor_params = "factor.memory_process", {"name": top.label}
+        candidate = top
     else:
         factor_key, factor_params = "factor.memory_general", {}
 
@@ -156,7 +163,7 @@ def memory_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
     if _closable(candidate, ctx):
         # A steadily growing process gets the leak action (graceful first, forced end only
         # after a separate approval); a merely large app gets a graceful close.
-        action = ActionId.END_LEAKING_PROCESS if growth else ActionId.CLOSE_APP
+        action = ActionId.END_LEAKING_PROCESS if leak else ActionId.CLOSE_APP
         params = {"pid": candidate.pid, "name": candidate.name}
 
     strength_value = max(
