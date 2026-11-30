@@ -403,6 +403,30 @@ def test_an_unanswered_ticket_offer_keeps_the_conversation_from_being_replaced(
     assert offer.ticket is not None and not page.has_work_in_flight()
 
 
+def test_a_forced_end_fix_that_is_waiting_counts_as_work_in_progress(
+        qtbot, window, ctx: AppContext, fake_backend) -> None:  # noqa: F811
+    """Third review: the forced-end fix is a child card of the first fix and was not looked at, so opening the chat for
+    an alert wiped it while it waited for APPROVE (or ran)."""
+    from app.actions.models import ActionStatus, ExecutionResult
+
+    _closable_teams(fake_backend)
+    _sustain_cpu(ctx, fake_backend)
+    page = _assistant(window)
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [fix] = _wait_action_preview(qtbot, page)
+    fix.set_result(ExecutionResult(action_id="close_app", status=ActionStatus.NEEDS_USER, simulated=True,
+                                   message="Teams did not close in time.", follow_up="force_end"))
+    assert not page.has_work_in_flight()  # the graceful fix is over; nothing else is waiting
+    qtbot.mouseClick(fix.follow_button, Qt.MouseButton.LeftButton)  # "Review force end": a separate fix to approve
+    [flow] = next(iter(page.action_flows.values()))
+    [child] = flow.children
+    qtbot.waitUntil(lambda: child.card.state is CardState.PREVIEW, timeout=5000)
+    assert page.has_work_in_flight()  # the forced-end fix waits for its own approval
+    child.card.reject_clicked.emit()  # the user says no
+    assert not page.has_work_in_flight()
+
+
 # --- voice (Phase 6): tests use fake engines; they never record or speak on this laptop ----------
 
 

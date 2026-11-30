@@ -469,13 +469,14 @@ class AssistantPage(Page):
 
     def has_work_in_flight(self) -> bool:
         """A diagnosis is running, a fix is being prepared, is waiting for APPROVE, or is running with its
-        verification, or an offer to create a ticket is unanswered: so this chat must not be replaced."""
+        verification (a forced-end fix is a child of the fix it follows, so those count too), or an offer to
+        create a ticket is unanswered: so this chat must not be replaced."""
         if self.busy or any(offer.ticket is None for offer in self.ticket_offers):
             return True
         return any(
-            flow.card.state in (CardState.LOADING, CardState.PREVIEW, CardState.RUNNING)
-            or (flow.verification_panel is not None and flow.verification is None)
-            for flows in self.action_flows.values() for flow in flows)
+            f.card.state in (CardState.LOADING, CardState.PREVIEW, CardState.RUNNING)
+            or (f.verification_panel is not None and f.verification is None)
+            for flows in self.action_flows.values() for flow in flows for f in (flow, *flow.children))
 
     def present_prepared(self, prepared: PreparedAlert, *, fresh: bool = True) -> None:
         """Show a diagnosis Unstuck prepared in the background: its own message, then the diagnosis and the fix
