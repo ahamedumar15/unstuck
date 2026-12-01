@@ -10,7 +10,16 @@ measures whether things improved. If they didn't, it drafts an evidence-backed I
 Everything runs locally. AI is optional: a free Gemini key or a local Ollama/Gemma model
 can be added, and a rule-based engine always works offline.
 
-> **Status: Phase 7 (IT handoff and productivity).** When Unstuck can't solve a problem it offers an
+> **Status: Phase 8 (Gemini investigation agent).** With a Gemini key, Unstuck can look into a problem
+> before answering: Gemini calls read-only checks on your laptop (health, CPU and memory history, busiest
+> apps, disks, network, startup apps, recent Windows updates, uptime, Unstuck's own rules), may ask you one
+> short question, and explains what it found, with the steps it took shown in the chat. Unstuck's rules
+> check every fix and every number it proposes, severity and confidence still come from the rules, and
+> nothing runs without **APPROVE FIX**. It is bounded (8 tool calls, 6 model calls and 45 s per message, 3
+> questions per conversation, 300 000 tokens per day by default) and falls back to the offline rules.
+> Turn it off or change the budget under Settings → Google Gemini. See docs/DIAGNOSIS.md.
+>
+> **Phase 7 (IT handoff and productivity).** When Unstuck can't solve a problem it offers an
 > evidence-backed IT ticket built from the recorded session (evidence, approvals, results,
 > verification), optionally summarised by Gemini without changing any fact, and exportable as
 > Markdown or JSON. Tickets are local drafts and are never submitted anywhere. A Productivity page
@@ -72,6 +81,9 @@ variables take precedence. See [.env.example](.env.example).
 | `GEMINI_API_KEY` | *(empty)* | Optional free-tier Gemini key |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model name (fast, and the most reliably available on the free tier in testing) |
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.8-flash` | Tried if the main model is unavailable or overloaded (empty disables) |
+| `GEMINI_AGENT_MODEL` | *(empty)* | Model for the investigation agent (empty = `GEMINI_MODEL`) |
+| `UNSTUCK_AGENT_ENABLED` | `true` | Let Gemini investigate with read-only tools (needs a Gemini key) |
+| `UNSTUCK_AGENT_DAILY_TOKENS` | `300000` | Daily token budget for the agent (10 000–5 000 000); resets at local midnight |
 | `OLLAMA_ENABLED` | `false` | Use a local Ollama server |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint |
 | `OLLAMA_MODEL` | `gemma3:4b` | Local model name |
@@ -101,6 +113,14 @@ key can only be set in the environment or `.env`.
 - **Floating icon and tray.** Unstuck keeps a small round "AI" icon on your desktop (drag it to any screen edge; it remembers where) and a tray icon. Click either to open the chat popup from any app. Right-click for Open chat, Open dashboard, Settings and **Quit Unstuck**. Closing the dashboard only hides it; the app keeps running until you quit from that menu. The health dot reacts at once, from a single reading: amber from 70% CPU, 80% memory or an 85% full drive, red from 90%, 92% or 95% (so a short spike can flash it). When CPU stays at 90% or more, memory at 92% or more used, or any drive 95% or more full **for 3 seconds**, the icon also **glows red** (pulsing gently until you open the chat, then steady until the problem clears) and Unstuck quietly prepares a diagnosis and a fix card in the background using its offline rules (it retries for up to about 45 seconds if the rules don't see the problem yet). **Click the icon and the chat opens as a fresh conversation with that card already there**, ready to Approve or Reject (nothing is fixed without your approval; the Gemini wording is added when you open it). **Settings → Desktop** sets floating icon + tray, tray only, or off (then closing the dashboard quits), turns the red glow and the prepared fix on or off, and optionally starts Unstuck with Windows. Run with `--background` to start with only the icon and tray. A second launch just opens the running copy's chat.
 - **Navigate** the dashboard with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons. **Ask Unstuck** (top of the sidebar) opens the chat.
 - **Diagnose my laptop** (Overview) opens the chat popup. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
+- **Gemini agent.** With a Gemini key, the provider on Automatic or Gemini, and Offline mode off, a message
+  that describes a problem starts an investigation: a short live list shows what Unstuck is checking
+  ("Looked at the busiest apps", …), then you get a summary and the usual diagnosis card. It may ask you one
+  short question first (answer it like any message, "yes" included); at most 3 per conversation. It
+  never runs anything: a fix it suggests is a normal card and only **APPROVE FIX** runs it. If it can't finish
+  (timeout, limit, Gemini error, budget used up) a one-line note names the reason and the offline rules'
+  diagnosis is shown instead. **Settings → Google Gemini** has the **Gemini agent** switch, the **daily token
+  budget** (default 300 000) and **Used today**.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
 - **Voice:** press the microphone in the chat popup's text box (or `Ctrl+M`) to open **Voice mode**, a hands-free
   conversation with an animated orb, on Gemini Live. Pick English, Sinhala or Tamil in the popup's ⋮ menu first.
@@ -131,6 +151,14 @@ key can only be set in the environment or `.env`.
 - Unstuck never collects keystrokes, screenshots, browsing history, window titles or personal files.
 - To pinpoint scripts, it reads the file name a script interpreter is running ("python.exe (leaky.py)"),
   never its folder or arguments, and nothing from other processes' command lines (docs/MONITORING.md).
+- The Gemini agent sends Google the results of its checks: current readings (CPU %, memory, per-app CPU and
+  memory use, drive free space, network verdicts), history only as statistics, startup apps, update KB numbers
+  and dates, and uptime. App and startup-program names are replaced by "application A/B…" unless you turn on
+  Settings → "Share process names with cloud AI"; drives are sent as letters. It also sends your problem description, with emails, links,
+  paths, IP addresses and phone-like numbers redacted and cut to 500 characters; your answers to the agent's
+  questions; and a one-line recap of the previous finding. Never PIDs, paths, user or computer names, or network
+  endpoints. The exact list is in docs/DIAGNOSIS.md. It is capped per message and per day, and each turn is
+  audited by model, tool names and token count, never text.
 - No action runs without explicit approval. Actions come from a fixed allow-list, never from AI-generated commands.
 - Every action is written to an append-only audit log that the database itself enforces.
 - API keys are read from the environment only and are redacted from logs.

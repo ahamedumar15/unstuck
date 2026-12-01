@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from app import __version__
+from app.agent.budget import TokenBudget
 from app.config import USER_EDITABLE_FIELDS, Settings, load_settings
 from app.core import autostart
 from app.core.autostart import RunKey, WindowsRunKey
@@ -90,7 +92,30 @@ class AppContext:
     _verification: VerificationService | None = field(default=None)
     _voice: VoiceService | None = field(default=None)
     _tickets: TicketService | None = field(default=None)
+    _agent_budget: TokenBudget | None = field(default=None)
+    agent_provider_factory: Callable[[Settings], Any] | None = field(default=None)
+    """Builds the investigation agent's Gemini provider (None: ``GeminiProvider``; tests pass a fake client)."""
     _stopped: bool = field(default=False)
+
+    @property
+    def agent_budget(self) -> TokenBudget:
+        """The investigation agent's daily token budget (one shared instance; persisted in preferences)."""
+        if self._agent_budget is None:
+            self._agent_budget = TokenBudget(self.repos.preferences,
+                                             lambda: self.settings.agent_daily_token_budget, date.today)
+        return self._agent_budget
+
+    def agent_available(self) -> bool:
+        """The Gemini investigation agent may run now: enabled, a key, online, Gemini allowed, budget left."""
+        return self.settings.agent_available and not self.agent_budget.exhausted()
+
+    def agent_provider(self) -> Any:
+        """A provider for the agent's tool-calling Gemini requests (``generate_with_tools``)."""
+        if self.agent_provider_factory is not None:
+            return self.agent_provider_factory(self.settings)
+        from app.ai.gemini import GeminiProvider
+
+        return GeminiProvider(self.settings)
 
     @property
     def engine(self) -> DiagnosticEngine:
@@ -200,6 +225,10 @@ class AppContext:
                   "checked": sorted({f.category.value for f in diagnosis.findings}),
                   "evidence_taken_at": diagnosis.evidence_taken_at.isoformat() if diagnosis.evidence_taken_at
                   else None}
+        if diagnosis.agent_steps:
+            record["agent_steps"] = diagnosis.agent_steps
+        if diagnosis.agent_summary:
+            record["agent_summary"] = diagnosis.agent_summary
         self.repos.sessions.save_diagnosis(session_id, record, [e.model_dump(mode="json") for e in diagnosis.evidence])
         return session_id
 

@@ -947,6 +947,33 @@ def test_settings_baseline_and_window_round_trip(qtbot, window, ctx: AppContext)
     assert ctx.settings.manual_baseline_minutes is None and not ctx.baseline.is_set
 
 
+def test_settings_gemini_agent_switch_and_budget_persist(qtbot, window, ctx: AppContext) -> None:
+    page = _settings(window)
+    assert page.agent_toggle.isChecked() and page.agent_budget_spin.value() == 300_000
+    assert (page.agent_budget_spin.minimum(), page.agent_budget_spin.maximum()) == (10_000, 5_000_000)
+    assert page.agent_budget_spin.singleStep() == 10_000
+    assert not page.save_button.isEnabled()
+    page.agent_toggle.click()
+    page.agent_budget_spin.setValue(120_000)
+    assert page.save_button.isEnabled()
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.agent_enabled is False and ctx.settings.agent_daily_token_budget == 120_000
+    prefs = ctx.repos.preferences.get_all()
+    assert prefs["agent_enabled"] is False and prefs["agent_daily_token_budget"] == 120_000
+    page.refresh()
+    assert not page.agent_toggle.isChecked() and page.agent_budget_spin.value() == 120_000
+    assert not page.save_button.isEnabled()
+
+
+def test_settings_shows_tokens_used_today_and_refreshes(window, ctx: AppContext) -> None:
+    page = _settings(window)
+    assert page.agent_used_label.text() == "Used today: 0 tokens"
+    ctx.agent_budget.spend(12_345)
+    window.navigate(PageKey.OVERVIEW, animate=False)
+    window.navigate(PageKey.SETTINGS, animate=False)
+    assert page.agent_used_label.text() == "Used today: 12,345 tokens"
+
+
 def test_overview_minutes_saved_is_never_invented(window, ctx: AppContext) -> None:
     window.navigate(PageKey.OVERVIEW, animate=False)
     page = window.pages[PageKey.OVERVIEW]

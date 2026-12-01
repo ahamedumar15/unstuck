@@ -13,6 +13,7 @@
 | `app/diagnosis` | Intent, rules, documented confidence, engine ([DIAGNOSIS.md](DIAGNOSIS.md)) | 3 |
 | `app/i18n` | English / Sinhala / Tamil message catalog for diagnosis text | 3 |
 | `app/ai` | Gemini and Ollama providers, sanitized requests, strict output validation | 3 |
+| `app/agent` | Gemini investigation agent: read-only tools with aliased results, the bounded tool-calling loop, guardrails that check its fixes and answers against the rules, the daily token budget, system prompt, and turning its conclusion into a `Diagnosis` ([DIAGNOSIS.md](DIAGNOSIS.md)) | 8 |
 | `app/actions` | Registry, process safety, platform ops, temp cleanup, dry-run previews, approvals, executor ([ACTIONS.md](ACTIONS.md)) | 3–4 |
 | `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
 | `app/tickets` | Ticket facts from recorded sessions, deterministic template, validated Gemini summary, export ([TICKETS.md](TICKETS.md)) | 7 |

@@ -83,6 +83,7 @@ class TicketFacts(BaseModel):
     verdict: str | None = None  # latest verification verdict, if any fix was verified
     next_steps: list[str] = Field(default_factory=list)
     user_report: dict[str, str] = Field(default_factory=dict)  # interview answers (keys), reported not measured
+    agent_steps: list[str] = Field(default_factory=list)  # Gemini agent's tools run (names); empty = rules only
     triage_version: int = 1  # 1 = the nine measured questions; 2 adds the four the user answers
 
     # ------------------------------------------------------------------ completeness

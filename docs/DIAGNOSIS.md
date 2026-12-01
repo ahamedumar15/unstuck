@@ -8,6 +8,7 @@ user text ──► intent ──► evidence (≥10 s of monitoring) ──► 
 
 The rule-based diagnosis is shown immediately and works fully offline. AI refinement runs
 afterwards in the background. If it fails or is rejected, the rule-based diagnosis stays.
+With a Gemini key, the optional [Gemini agent](#gemini-agent-appagent) can investigate first.
 
 ## Response schema (`app/diagnosis/schema.py`)
 
@@ -114,6 +115,124 @@ only supplies the wording.
 **Settings → Google Gemini → Test Gemini** sends one tiny request containing no laptop
 data, to check the key and that the configured model exists on your free tier.
 
+## Gemini agent (`app/agent/`)
+
+Instead of wording the rules' result afterwards, Gemini can **investigate**: it calls read-only
+tools that look at this laptop, then answers or asks you one short question. It is a
+tool-calling loop (`loop.py`) bounded by code, and its conclusion is checked by the same rules
+that decide everything else. It never runs anything: a fix it proposes is a normal fix card and
+still needs **APPROVE FIX** (ACTIONS.md).
+
+```text
+your message ─► Gemini ─► tool ─► result ─► Gemini ─► … ─► finish ─► checked ─► diagnosis card
+                  │                                │
+                  └─ ask_user: one question, your reply continues the same investigation
+```
+
+### When it runs
+
+All of these must hold, otherwise Unstuck uses the original flow (rules, then optional wording):
+
+- **Settings → Google Gemini → Gemini agent** is on (default on; `UNSTUCK_AGENT_ENABLED`);
+- a Gemini API key is set;
+- the AI provider is **Automatic** or **Gemini**;
+- Offline mode is off;
+- today's token budget is not used up.
+
+Greetings, "fix it" and similar replies are handled as before and never start the agent. When
+the budget is used up, one note says so and the rules answer until local midnight.
+
+### Tools and exactly what each sends to Gemini
+
+Results are small, with numbers rounded to one decimal (the rules' confidence to two), and never
+contain a PID, path, host name or user name. Process and startup-app names are replaced by
+"application A/B…" (the same alias throughout a conversation) unless `UNSTUCK_SHARE_PROCESS_NAMES`
+allows names. Your problem description is redacted (emails, links, paths, IP addresses,
+phone-like numbers) and cut to 500 characters; your answers to the agent's questions are
+redacted the same way. After a finished investigation, the next message also carries a one-line
+recap of the previous finding ("Previous finding: …"). Nothing else is sent.
+
+Each new problem is investigated on fresh readings: when an investigation ends, either with
+the agent's answer or with a fallback to the rules card, its history, its tool results, the
+apps it listed, its disk scan, its steps, any open question and the problem text are forgotten
+(`AgentSession.end_investigation`, `ToolBox.new_investigation`), so they can't support a fix, a
+number or a step of the next one. Only the aliases (an alias names the same app all
+conversation) and the recap of the last answered problem carry over. A question from the agent
+does not end the investigation: your reply continues it.
+
+| Tool | What it sends |
+| --- | --- |
+| `get_health_summary` | Latest CPU %, memory % and GB available/total, each drive's free GB, total GB and free % (drives as letters like `C:` or "drive N", never paths), network state |
+| `get_metric_history` | CPU or memory over the last 30–600 s as statistics only: mean, max, p90, sample count, seconds covered. No raw series |
+| `get_top_processes` | Up to 8 apps by CPU or memory: aliased name, CPU % of total CPU, memory MB, memory % of RAM, growth MB/min when a steady rise was seen, instance count. One row per app |
+| `get_disk_details` | Drives as above, reclaimable old temp files (GB), Recycle Bin size (GB) and item count |
+| `check_network` | Connectivity verdicts: state, latency, failed-attempt %, DNS and reference-site result, the last few checks. No endpoint or host |
+| `get_startup_apps` | Aliased names of apps that start with Windows (at most 40). A name containing your user name or computer name is dropped |
+| `get_recent_updates` | Windows update KB ids and install dates for the last 1–30 days |
+| `get_uptime` | Hours since the laptop started |
+| `run_rules` | The rules' result in English: categories found, main category, likely factor (aliased), recommended action id, confidence |
+
+Three more calls end or shape the turn and read nothing: `propose_fix`, `ask_user`, `finish`.
+
+### Guardrails (`validate.py`)
+
+Nothing the model says is trusted. A rejected `propose_fix` or `finish` is explained to the model
+once so it can correct itself. A second rejected `propose_fix` drops the fix: the investigation
+goes on, and the card uses the rules' recommendation for the category it finishes with. A
+second rejected `finish` ends the investigation with the rules card.
+
+- **Fix:** only for a category the latest rules result measured. A process target must be an
+  app `get_top_processes` returned in this investigation and must meet the rule's own
+  threshold: **CPU ≥ 25 % of total CPU** or **memory ≥ 15 % of RAM** to close it; ending a
+  leaking process needs the memory-growth finding for that app. Protected processes and
+  Unstuck itself are never accepted. Other fixes (clean temp files, empty Recycle Bin, flush
+  DNS) are only the one the rules themselves recommended for that category. Creating an IT
+  ticket (`create_it_ticket`) is accepted for any category the rules found. A fix is only
+  kept when `finish` picks the category it was accepted for.
+- **Text:** every number must appear in a tool result or in your own words (within 0.5), no
+  certainty claims ("root cause", "definitely", "proven", "the cause is", …), and Sinhala or
+  Tamil answers must be mostly in that script with English copies of the summary, factor and
+  explanation. Certainty words are matched in English only (the English text, and the English
+  copies of a Sinhala or Tamil answer); Sinhala and Tamil lists would need review by native
+  speakers.
+- **Severity and confidence always come from the rules**, never from Gemini. The card shows
+  the rules' evidence for the category (Gemini cites its tool results, not those facts).
+- The agent's question and summary are turned back from aliases into real app names locally,
+  after Gemini has answered. Gemini only ever sees the aliases.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Tool calls per message | 8 (`propose_fix` counts; `finish` and `ask_user` don't). After 8 checks the agent must finish with what it has: further checks are not run, and its next call may only be `finish` (this is not a fallback) |
+| Model calls per message | 6 (on the last one Gemini may only call `finish`) |
+| Time per message | 45 s from sending, which includes waiting for the rules' measurements |
+| Questions per conversation | 3 |
+| Daily token budget | 300 000 by default (Settings → Daily token budget, 10 000–5 000 000; `UNSTUCK_AGENT_DAILY_TOKENS`) |
+
+The budget is counted from `usage_metadata.total_token_count` of **every** Gemini response,
+including empty ones and those of turns that fall back, is kept across restarts, and resets at
+local midnight. Settings shows "Used today".
+
+### Fallback
+
+If the agent can't finish (timeout, the model-call limit reached, Gemini error or overload, an
+answer that failed the checks twice, the budget used up) the chat shows one line with a short reason and
+the **rules' diagnosis card**. The reply never waits beyond the 45 s limit plus a 15 s grace
+for the rules' own measurements (about 60 s in the worst case, when those are slow too). After a
+fallback there is **no second Gemini call** for the same message; a local Ollama model may
+still word the card. The agent's own card is not re-worded afterwards. A fallback ends the
+investigation: your next message starts a new one on fresh readings (any question the agent
+had asked is dropped).
+
+### Audit and tickets
+
+Each agent turn writes `agent.turn`: the model, the tool names run, the tokens used and the
+outcome (`finished`, `asked` or `fallback`). Never the text of your message, the question or the
+answer. A ticket for a session the agent investigated includes the line "Investigated by the
+Gemini agent: ...", listing the English labels of the checks it ran in that investigation (such
+as "Looked at the busiest apps"), not tool names (TICKETS.md).
+
 ## Languages
 
 Rule text comes from `app/i18n/catalog.py`, where every key exists in en/si/ta with the same
@@ -127,4 +246,5 @@ with *Nirmala UI*, which ships with Windows 10 and 11.
 Real diagnoses are stored in `diagnostic_sessions`: the structured diagnosis plus its
 evidence. Simulated (demo) diagnoses are audited but never stored. Audit events include
 `assistant.message` (length and language only, not the text), `diagnosis.completed`,
-`diagnosis.refined`, and the `action.*` events described in ACTIONS.md.
+`diagnosis.refined`, `agent.turn` (model, tool names, tokens, outcome), and the `action.*`
+events described in ACTIONS.md.

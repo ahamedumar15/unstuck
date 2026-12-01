@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -125,7 +126,9 @@ OVERCLAIM = re.compile(
     r"\bthe cause is\b|\bis caused by\b|\bis the reason\b",
     re.IGNORECASE,
 )
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+# "1,800" (thousands separators) is 1800; any other comma form ("1,5") is a decimal comma.
+_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:[.,]\d+)?")
+_THOUSANDS = re.compile(r"^\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
 _SCRIPT = {"si": re.compile(r"[඀-෿]"), "ta": re.compile(r"[஀-௿]")}
 
 
@@ -136,9 +139,9 @@ _LATIN_OK = {"cpu", "ram", "gb", "mb", "ms", "s", "kb", "dns", "wi", "fi", "wifi
 _WORD = re.compile(r"[^\W\d_][\w'\-.]*", re.UNICODE)
 
 
-def _script_ratio(text: str, script: re.Pattern[str], request: AIRequest) -> float:
-    """Share of words written in the requested script, ignoring app names, aliases and units."""
-    for name in [*request.aliases, *request.aliases.values()]:
+def script_ratio(text: str, script: re.Pattern[str], aliases: Iterable[str] = ()) -> float:
+    """Share of words written in ``script``, ignoring the given app names/aliases and Latin units."""
+    for name in sorted({a for a in aliases if a}, key=len, reverse=True):  # longest first: "chrome.exe" before "chrome"
         text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
     words = [w for w in _WORD.findall(text) if w.lower().strip(".-'") not in _LATIN_OK]
     words = [w for w in words if not re.search(r"\.(exe|com)$", w, re.IGNORECASE)]
@@ -147,12 +150,32 @@ def _script_ratio(text: str, script: re.Pattern[str], request: AIRequest) -> flo
     return sum(1 for w in words if script.search(w)) / len(words)
 
 
-def _numbers(text: str) -> set[float]:
-    return {float(n.replace(",", ".")) for n in _NUMBER.findall(text)}
+def script_ratio_ok(text: str, lang: str, aliases: Iterable[str] = ()) -> bool:
+    """Is ``text`` mostly (≥ ``MIN_SCRIPT_RATIO`` of words) in the script of ``lang``? Always True for a
+    language without a script check (English)."""
+    script = _SCRIPT.get(lang)
+    return script is None or script_ratio(text, script, aliases) >= MIN_SCRIPT_RATIO
 
 
-def _unsupported_numbers(text: str, known: set[float]) -> set[float]:
-    return {n for n in _numbers(text) if not any(abs(n - k) <= 0.5 for k in known)}
+def _script_ratio(text: str, script: re.Pattern[str], request: AIRequest) -> float:
+    """``script_ratio`` with the request's aliases (alias and real name both ignored)."""
+    return script_ratio(text, script, [*request.aliases, *request.aliases.values()])
+
+
+def numbers_in(text: str) -> set[float]:
+    """Every number written in ``text`` ("1,800" reads as 1800, "1,5" as 1.5)."""
+    return {float(n.replace(",", "") if _THOUSANDS.match(n) else n.replace(",", "."))
+            for n in _NUMBER.findall(text)}
+
+
+def unsupported_numbers(text: str, known: set[float]) -> set[float]:
+    """Numbers in ``text`` that are not within 0.5 of any ``known`` number."""
+    return {n for n in numbers_in(text) if not any(abs(n - k) <= 0.5 for k in known)}
+
+
+# Old private names, still imported elsewhere.
+_numbers = numbers_in
+_unsupported_numbers = unsupported_numbers
 
 
 def validate_assessment(assessment: AIAssessment, request: AIRequest) -> AIAssessment:

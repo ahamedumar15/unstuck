@@ -113,6 +113,7 @@ def facts_from_db(db: Database, session_id: str, ticket_id: str, created_at: dat
                                subject=e.get("subject")) for e in evidence],
         ruled_out=list(english.get("ruled_out") or (diag.get("ruled_out") if lang == "en" else []) or []),
         limitations=list(english.get("limitations") or (diag.get("limitations") if lang == "en" else []) or []),
+        agent_steps=list(diag.get("agent_steps") or []),
     )
     if lang != "en" and not english:  # older session without an English rendering: keep the original text
         base.update(ruled_out=list(diag.get("ruled_out") or []), limitations=list(diag.get("limitations") or []))
@@ -166,5 +167,6 @@ def facts_from_memory(problem: str, diagnosis: Any, flows: Iterable[FlowRecord],
                                subject=e.subject) for e in diagnosis.evidence],
         ruled_out=list(english.get("ruled_out") or diagnosis.ruled_out),
         limitations=list(english.get("limitations") or diagnosis.limitations),
+        agent_steps=list(diagnosis.agent_steps),
     )
     return _finish(base, attempts, user_report=user_report, triage_version=triage_version)

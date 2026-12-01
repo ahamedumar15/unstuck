@@ -22,7 +22,14 @@ from PySide6.QtWidgets import (
 )
 
 from app import __version__
-from app.config import PROJECT_ROOT, AIProvider, Language, LauncherMode
+from app.config import (
+    MAX_AGENT_DAILY_TOKENS,
+    MIN_AGENT_DAILY_TOKENS,
+    PROJECT_ROOT,
+    AIProvider,
+    Language,
+    LauncherMode,
+)
 from app.core.errors import ConfigError
 from app.core.health import check_ollama
 from app.core.models import HealthCheckResult, HealthState
@@ -136,13 +143,14 @@ class SettingsPage(Page):
             self.verify_window_spin.valueChanged,
             self.baseline_minutes_spin.valueChanged,
             self.baseline_interactions_spin.valueChanged,
+            self.agent_budget_spin.valueChanged,
             self.launcher_combo.currentIndexChanged,
         ):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
                        self.network_toggle, self.speak_replies_toggle,
                        self.startup_toggle, self.background_toggle, self.alerts_toggle,
-                       self.voice_mode_toggle):
+                       self.voice_mode_toggle, self.agent_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -188,6 +196,28 @@ class SettingsPage(Page):
         row.addWidget(env_button)
         row.addWidget(self.gemini_test_button)
         card.body.addLayout(row)
+        card.body.addWidget(divider())
+        self.agent_toggle = ToggleSwitch()
+        self.agent_toggle.setAccessibleName("Gemini agent")
+        card.body.addWidget(setting_row(
+            "Gemini agent",
+            "Lets Gemini look into a problem with read-only checks before it answers, and ask you a short "
+            "question when it needs one. It sends only summarized, anonymized results (process names are "
+            "aliased; no paths, user or computer names), never runs anything itself, and every fix still needs "
+            "your approval. Needs the key above; off, offline or out of budget means the built-in rules answer.",
+            self.agent_toggle))
+        self.agent_budget_spin = QSpinBox()
+        self.agent_budget_spin.setRange(MIN_AGENT_DAILY_TOKENS, MAX_AGENT_DAILY_TOKENS)
+        self.agent_budget_spin.setSingleStep(10_000)
+        self.agent_budget_spin.setSuffix(" tokens")
+        self.agent_budget_spin.setAccessibleName("Gemini agent daily token budget")
+        self.agent_budget_spin.setMinimumWidth(150)
+        card.body.addWidget(setting_row(
+            "Daily token budget",
+            "The most the agent may use per day. Resets at local midnight; when it is used up, the rules answer.",
+            self.agent_budget_spin))
+        self.agent_used_label = label("", "faint")
+        card.body.addWidget(self.agent_used_label)
         card.body.addStretch(1)
         return card
 
@@ -447,6 +477,8 @@ class SettingsPage(Page):
             "start_in_background": self.background_toggle.isChecked(),
             "critical_alerts_enabled": self.alerts_toggle.isChecked(),
             "gemini_voice_mode_enabled": self.voice_mode_toggle.isChecked(),
+            "agent_enabled": self.agent_toggle.isChecked(),
+            "agent_daily_token_budget": self.agent_budget_spin.value(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -460,7 +492,7 @@ class SettingsPage(Page):
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.speak_replies_toggle, self.launcher_combo, self.startup_toggle, self.background_toggle,
-                   self.alerts_toggle, self.voice_mode_toggle)
+                   self.alerts_toggle, self.voice_mode_toggle, self.agent_toggle, self.agent_budget_spin)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -484,8 +516,11 @@ class SettingsPage(Page):
         self.background_toggle.setChecked(s.start_in_background)
         self.alerts_toggle.setChecked(s.critical_alerts_enabled)
         self.voice_mode_toggle.setChecked(s.gemini_voice_mode_enabled)
+        self.agent_toggle.setChecked(s.agent_enabled)
+        self.agent_budget_spin.setValue(s.agent_daily_token_budget)
         for w in widgets:
             w.blockSignals(False)
+        self.agent_used_label.setText(f"Used today: {self.services.ctx.agent_budget.used_today():,} tokens")
 
         has_key = s.gemini_api_key is not None and bool(s.gemini_api_key.get_secret_value())
         if has_key:

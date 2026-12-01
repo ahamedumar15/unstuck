@@ -80,6 +80,8 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "start_in_background",
         "critical_alerts_enabled",
         "gemini_voice_mode_enabled",
+        "agent_enabled",
+        "agent_daily_token_budget",
     }
 )
 
@@ -95,6 +97,9 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 DEFAULT_TEST_PORT = 80
 DEFAULT_VERIFICATION_WINDOW_S = 30
+DEFAULT_AGENT_DAILY_TOKENS = 300_000
+MIN_AGENT_DAILY_TOKENS = 10_000
+MAX_AGENT_DAILY_TOKENS = 5_000_000
 
 
 class Settings(BaseModel):
@@ -104,6 +109,8 @@ class Settings(BaseModel):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = DEFAULT_GEMINI_MODEL
     gemini_fallback_model: str = DEFAULT_GEMINI_FALLBACK_MODEL  # "" disables the fallback
+    # Investigation agent (tool-calling Gemini). "" = use gemini_model.
+    gemini_agent_model: str = ""
 
     ollama_enabled: bool = False
     ollama_url: str = "http://localhost:11434"
@@ -149,6 +156,11 @@ class Settings(BaseModel):
     start_in_background: bool = True
     # A bubble beside the floating icon when a crash or freeze is likely (see app/core/critical.py).
     critical_alerts_enabled: bool = True
+
+    # Investigation agent: Gemini may call read-only tools to look into a problem before answering.
+    # It is capped per day by a token budget (see app/agent/budget.py).
+    agent_enabled: bool = True
+    agent_daily_token_budget: int = DEFAULT_AGENT_DAILY_TOKENS
 
     @field_validator("launcher_mode", mode="before")
     @classmethod
@@ -228,6 +240,15 @@ class Settings(BaseModel):
             raise ValueError("manual baseline interactions must be between 0 and 1000")
         return value
 
+    @field_validator("agent_daily_token_budget")
+    @classmethod
+    def _valid_agent_budget(cls, value: int) -> int:
+        if not MIN_AGENT_DAILY_TOKENS <= value <= MAX_AGENT_DAILY_TOKENS:
+            raise ValueError(
+                f"agent daily token budget must be between {MIN_AGENT_DAILY_TOKENS:,} and {MAX_AGENT_DAILY_TOKENS:,}"
+            )
+        return value
+
     @field_validator("gemini_model", "ollama_model")
     @classmethod
     def _non_empty(cls, value: str) -> str:
@@ -240,6 +261,20 @@ class Settings(BaseModel):
         """Gemini may be used: a key is set and offline mode is off."""
         key = self.gemini_api_key.get_secret_value() if self.gemini_api_key else ""
         return bool(key) and not self.offline_mode
+
+    @property
+    def agent_model(self) -> str:
+        """Model for the investigation agent: its own setting, else the normal Gemini model."""
+        return self.gemini_agent_model.strip() or self.gemini_model
+
+    @property
+    def agent_available(self) -> bool:
+        """The investigation agent may run (the daily token budget is checked separately)."""
+        return (
+            self.agent_enabled
+            and self.gemini_available
+            and self.ai_provider in (AIProvider.AUTO, AIProvider.GEMINI)
+        )
 
     @property
     def ollama_available(self) -> bool:
@@ -317,6 +352,10 @@ def load_settings(
             ai_provider=AIProvider((get("UNSTUCK_AI_PROVIDER") or "auto").lower()),
             gemini_api_key=SecretStr(api_key) if api_key else None,
             gemini_model=get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
+            gemini_agent_model=get("GEMINI_AGENT_MODEL") or "",
+            agent_enabled=_parse_bool("UNSTUCK_AGENT_ENABLED", get("UNSTUCK_AGENT_ENABLED"), True),
+            agent_daily_token_budget=_parse_int("UNSTUCK_AGENT_DAILY_TOKENS", get("UNSTUCK_AGENT_DAILY_TOKENS"),
+                                                DEFAULT_AGENT_DAILY_TOKENS),
             gemini_fallback_model=(get("GEMINI_FALLBACK_MODEL") if get("GEMINI_FALLBACK_MODEL") is not None
                                    else DEFAULT_GEMINI_FALLBACK_MODEL),
             ollama_enabled=_parse_bool("OLLAMA_ENABLED", get("OLLAMA_ENABLED"), False),

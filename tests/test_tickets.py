@@ -285,3 +285,49 @@ def test_productivity_report_records_the_baseline_source(ctx: AppContext) -> Non
     [stored] = ctx.repos.productivity.list_recent()
     assert stored.baseline_source == "team survey median for all issues"
     assert "Baseline: team survey median for all issues." in report.lines()
+
+
+# ---- tickets after a Gemini agent investigation ---------------------------------------------------------
+def _agent_diagnosis(diagnosis, steps: list[str], lang: str = "en"):  # noqa: ANN001, ANN202
+    from app.agent.compose import compose
+    from app.agent.loop import Finished
+
+    text = {"summary": "application A is busy.", "factor": "application A is using the processor",
+            "explanation": "application A uses most of the processor."}
+    finish = {"category": diagnosis.issue_category.value, **text, **{f"{k}_en": v for k, v in text.items()},
+              "evidence_ids": [], "limitations": []}
+    return compose(diagnosis, Finished(finish=finish, fix=None, steps=steps, tokens=10),
+                   model_label="gemini-test", aliases={"application A": "Teams.exe"})
+
+
+def test_ticket_names_the_agent_steps_in_english(ctx: AppContext, fake_backend) -> None:
+    diagnosis, session_id = _diagnose(ctx, fake_backend, teams_cpu=160.0)
+    agent = _agent_diagnosis(diagnosis, ["get_health_summary", "get_top_processes", "get_top_processes", "run_rules"])
+    ctx.record_diagnosis("My laptop is very slow", agent, session_id=session_id, refined=True)
+    facts = TicketFacts.model_validate(ctx.tickets.create_for_session(session_id).facts)
+    assert facts.agent_steps == ["get_health_summary", "get_top_processes", "get_top_processes", "run_rules"]
+    assert facts.diagnosis_source == "gemini_agent"
+    body = ctx.tickets.create_for_session(session_id).body_markdown
+    line = ("Investigated by the Gemini agent: Checked the current CPU, memory, disk and network readings, "
+            "Looked at the busiest apps, Compared the readings with Unstuck's built-in rules")
+    assert line in body
+    assert body.index("## Likely contributing factor") < body.index(line) < body.index("## Measured evidence")
+
+
+def test_tickets_without_agent_steps_render_unchanged(ctx: AppContext, fake_backend) -> None:
+    _, session_id = _diagnose(ctx, fake_backend, teams_cpu=160.0)
+    ticket = ctx.tickets.create_for_session(session_id)
+    assert TicketFacts.model_validate(ticket.facts).agent_steps == []
+    assert "Investigated by" not in ticket.body_markdown
+
+
+def test_demo_ticket_from_the_screen_names_agent_steps(ctx: AppContext) -> None:
+    from app.diagnosis.engine import DiagnosticEngine
+    from tests.diag_helpers import evidence
+
+    ev = evidence(cpu_avg=96, cpu_high=1.0).model_copy(update={"is_simulated": True})
+    engine = DiagnosticEngine(lambda: ev, lambda: ctx.settings)
+    engine.min_sampling_s = engine.evidence_wait_s = 0
+    agent = _agent_diagnosis(engine.diagnose("slow", "en"), ["check_network", "not_a_step"])
+    ticket = ctx.tickets.create_from_screen("slow", agent, [])
+    assert "Investigated by the Gemini agent: Checked the internet connection\n" in ticket.body_markdown

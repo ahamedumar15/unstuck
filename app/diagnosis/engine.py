@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -96,10 +97,10 @@ class DiagnosticEngine:
         self.min_sampling_s = MIN_SAMPLING_S
         self.evidence_wait_s = EVIDENCE_WAIT_S
 
-    def ai_provider_names(self) -> list[str]:
-        """Names of the AI providers ``refine`` would try (empty → rules only)."""
+    def ai_provider_names(self, *, cloud: bool = True) -> list[str]:
+        """Names of the AI providers ``refine`` would try (empty → rules only); ``cloud=False``: local ones only."""
         try:
-            return [p.name for p in self._providers(self._settings())]
+            return [p.name for p in self._providers(self._settings()) if cloud or not getattr(p, "is_cloud", True)]
         except AIProviderError:
             return []
 
@@ -114,8 +115,19 @@ class DiagnosticEngine:
             ev = self._evidence()
         return ev
 
+    def current_evidence(self) -> EvidenceSnapshot | None:
+        """The latest evidence, without waiting for more samples (None until something was measured)."""
+        return self._evidence()
+
+    def scan_disk(self, ev: EvidenceSnapshot) -> tuple[TempScanResult | None, tuple[int, int] | None]:
+        """Reclaimable old temp files and the Recycle Bin's (items, bytes), measured as the rules do."""
+        temp, recycle = self._scanners(ev)
+        return temp(), recycle()
+
     # ------------------------------------------------------------------ rules
-    def diagnose(self, problem: str, lang: str = "en") -> Diagnosis:
+    def diagnose(self, problem: str, lang: str = "en", *, disk_scan: SharedDiskScan | None = None) -> Diagnosis:
+        """The rules' diagnosis. ``disk_scan`` shares the temp-folder and Recycle Bin measurements with the
+        agent's ``get_disk_details`` in the same turn (each is taken at most once between them)."""
         intents = classify(problem)
         ev = self.collect_evidence(self.min_sampling_s, self.evidence_wait_s)
         if ev is None:
@@ -126,7 +138,8 @@ class DiagnosticEngine:
                 language=lang, intents=intents.categories,
             )
 
-        temp, recycle = self._scanners(ev)  # scan the disk once, even for two languages
+        # scan the disk once, even for two languages
+        temp, recycle = disk_scan.scanners(ev) if disk_scan is not None else self._scanners(ev)
         ctx = RuleContext(lang=lang, intents=intents, temp_scan=temp, recycle_bin=recycle,
                           own_pids=self._own_pids)
         findings = run_rules(ev, ctx)
@@ -253,8 +266,9 @@ class DiagnosticEngine:
         )
 
     # ------------------------------------------------------------------ AI
-    def refine(self, diagnosis: Diagnosis, problem: str) -> Diagnosis:
-        """Ask AI providers to explain the findings. Falls back to ``diagnosis`` on any failure."""
+    def refine(self, diagnosis: Diagnosis, problem: str, *, cloud: bool = True) -> Diagnosis:
+        """Ask AI providers to explain the findings. Falls back to ``diagnosis`` on any failure.
+        ``cloud=False`` skips cloud providers (after a Gemini agent fallback only a local model may word it)."""
         if diagnosis.issue_category is IssueCategory.INSUFFICIENT_DATA:
             return diagnosis
         settings = self._settings()
@@ -263,6 +277,8 @@ class DiagnosticEngine:
         except AIProviderError as exc:
             providers = []
             logger.info("AI providers unavailable", extra={"context": {"reason": str(exc)}})
+        if not cloud:
+            providers = [p for p in providers if not getattr(p, "is_cloud", True)]
         if not providers:
             return diagnosis
         notes: list[str] = []
@@ -322,15 +338,34 @@ class InstantFixes(BaseModel):
 
 
 def _once(fn):  # noqa: ANN001, ANN202
-    """Call ``fn`` at most once and reuse its result."""
+    """Call ``fn`` at most once and reuse its result (thread-safe: a second caller waits for the first)."""
     cache: list = []
+    lock = threading.Lock()
 
     def wrapper():  # noqa: ANN202
-        if not cache:
-            cache.append(fn())
-        return cache[0]
+        with lock:
+            if not cache:
+                cache.append(fn())
+            return cache[0]
 
     return wrapper
+
+
+class SharedDiskScan:
+    """The temp-folder and Recycle Bin measurements of one agent turn, shared by the rules job
+    (``diagnose(..., disk_scan=)``) and the agent's ``get_disk_details`` on another thread: each
+    measurement is taken at most once. The first caller's evidence decides real vs simulated."""
+
+    def __init__(self, engine: DiagnosticEngine) -> None:
+        self._engine = engine
+        self._lock = threading.Lock()
+        self._pair = None
+
+    def scanners(self, ev: EvidenceSnapshot):  # noqa: ANN201 - the (temp, recycle) once-callables
+        with self._lock:
+            if self._pair is None:
+                self._pair = self._engine._scanners(ev)  # noqa: SLF001
+            return self._pair
 
 
 def _common_limitations(ev: EvidenceSnapshot, lang: str) -> list[str]:
@@ -375,6 +410,13 @@ def _short_reason(notes: list[str]) -> str:
     return "; ".join(n.split(":")[0] for n in notes)
 
 
+def dealias_text(text: str, aliases: dict[str, str]) -> str:
+    """Replace each alias ("application A") with the real name, longest alias first."""
+    for alias in sorted(aliases, key=len, reverse=True):  # "application AB" before "application A"
+        text = re.sub(rf"\b{re.escape(alias)}\b", aliases[alias], text, flags=re.IGNORECASE)
+    return text
+
+
 def _dealias(ai: AIAssessment, aliases: dict[str, str]) -> AIAssessment:
     """Cloud providers only saw "application A"; show the user the real app name again.
     The substitution happens on this laptop, after validation."""
@@ -382,9 +424,7 @@ def _dealias(ai: AIAssessment, aliases: dict[str, str]) -> AIAssessment:
         return ai
 
     def fix(text: str) -> str:
-        for alias in sorted(aliases, key=len, reverse=True):  # "application AB" before "application A"
-            text = re.sub(rf"\b{re.escape(alias)}\b", aliases[alias], text, flags=re.IGNORECASE)
-        return text
+        return dealias_text(text, aliases)
 
     return ai.model_copy(update={
         "likely_contributing_factor_localized": fix(ai.likely_contributing_factor_localized),

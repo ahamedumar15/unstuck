@@ -26,7 +26,7 @@ CATEGORY_ICON = {
 }
 SOURCE_LABEL = {
     DiagnosisSource.RULES: "Built-in rules", DiagnosisSource.GEMINI: "Gemini",
-    DiagnosisSource.OLLAMA: "Gemma (local)",
+    DiagnosisSource.OLLAMA: "Gemma (local)", DiagnosisSource.GEMINI_AGENT: "Gemini agent",
 }
 
 

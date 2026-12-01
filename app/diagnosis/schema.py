@@ -42,6 +42,7 @@ class DiagnosisSource(StrEnum):
     RULES = "rules"
     GEMINI = "gemini"
     OLLAMA = "ollama"
+    GEMINI_AGENT = "gemini_agent"
 
 
 ParamValue = str | int | float
@@ -111,6 +112,9 @@ class Diagnosis(BaseModel):
     evidence_taken_at: datetime | None = None
     sampling_duration_s: float = 0.0
     is_simulated: bool = False
+    # Gemini investigation agent: the tools it ran (names) and its one-paragraph summary (user's language).
+    agent_steps: list[str] = Field(default_factory=list)
+    agent_summary: str | None = None
 
     def summary_dict(self) -> dict[str, Any]:
         """Compact, language-independent record for storage."""

@@ -203,4 +203,68 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "Spoken replies aren't available ({detail}), so replies are shown as text only.",
         "si": "කථන පිළිතුරු ලබා ගත නොහැක ({detail}), එබැවින් පිළිතුරු පෙළ ලෙස පමණක් පෙන්වයි.",
         "ta": "பேச்சு பதில்கள் கிடைக்கவில்லை ({detail}), எனவே பதில்கள் உரையாக மட்டும் காட்டப்படும்."},
+
+    # ---------------------------------------------------------------- Gemini investigation agent
+    "agent.thinking": {"en": "Investigating…", "si": "පරීක්ෂා කරමින්…", "ta": "ஆராய்கிறது…"},
+    "agent.step.get_health_summary": {
+        "en": "Checked the current CPU, memory, disk and network readings",
+        "si": "දැනට පවතින CPU, මතකය, තැටිය සහ ජාල මිනුම් පරීක්ෂා කළා",
+        "ta": "தற்போதைய CPU, நினைவகம், வட்டு மற்றும் நெட்வொர்க் அளவீடுகளைச் சரிபார்த்தது"},
+    "agent.step.get_metric_history": {
+        "en": "Looked at CPU or memory use over the last few minutes",
+        "si": "පසුගිය මිනිත්තු කිහිපය තුළ CPU හෝ මතක භාවිතය බැලුවා",
+        "ta": "கடந்த சில நிமிடங்களில் CPU அல்லது நினைவக பயன்பாட்டைப் பார்த்தது"},
+    "agent.step.get_top_processes": {
+        "en": "Looked at the busiest apps",
+        "si": "වැඩිපුරම කාර්යබහුල යෙදුම් බැලුවා",
+        "ta": "அதிகம் இயங்கும் பயன்பாடுகளைப் பார்த்தது"},
+    "agent.step.get_disk_details": {
+        "en": "Checked free disk space, old temporary files and the Recycle Bin",
+        "si": "නිදහස් තැටි ඉඩ, පැරණි තාවකාලික ගොනු සහ Recycle Bin පරීක්ෂා කළා",
+        "ta": "காலியான வட்டு இடம், பழைய தற்காலிகக் கோப்புகள் மற்றும் Recycle Bin ஐச் சரிபார்த்தது"},
+    "agent.step.check_network": {
+        "en": "Checked the internet connection",
+        "si": "අන්තර්ජාල සම්බන්ධතාවය පරීක්ෂා කළා",
+        "ta": "இணைய இணைப்பைச் சரிபார்த்தது"},
+    "agent.step.get_startup_apps": {
+        "en": "Checked apps that start with Windows",
+        "si": "Windows සමඟ ආරම්භ වන යෙදුම් පරීක්ෂා කළා",
+        "ta": "Windows உடன் தொடங்கும் பயன்பாடுகளைச் சரிபார்த்தது"},
+    "agent.step.get_recent_updates": {
+        "en": "Checked recently installed Windows updates",
+        "si": "මෑතකදී ස්ථාපනය කළ Windows යාවත්කාලීන කිරීම් පරීක්ෂා කළා",
+        "ta": "சமீபத்தில் நிறுவப்பட்ட Windows புதுப்பிப்புகளைச் சரிபார்த்தது"},
+    "agent.step.get_uptime": {
+        "en": "Checked how long the laptop has been running since it started",
+        "si": "ලැප්ටොප් එක ආරම්භ කළ දා සිට කොපමණ කාලයක් ක්‍රියාත්මකදැයි පරීක්ෂා කළා",
+        "ta": "லேப்டாப் தொடங்கியதிலிருந்து எவ்வளவு நேரம் இயங்குகிறது என்று சரிபார்த்தது"},
+    "agent.step.run_rules": {
+        "en": "Compared the readings with Unstuck's built-in rules",
+        "si": "මිනුම් Unstuck හි ඇතුළත් නීති සමඟ සංසන්දනය කළා",
+        "ta": "அளவீடுகளை Unstuck இன் உள்ளமைந்த விதிகளுடன் ஒப்பிட்டது"},
+    "agent.step.propose_fix": {
+        "en": "Checked that the suggested fix is safe",
+        "si": "යෝජිත විසඳුම ආරක්ෂිතදැයි පරීක්ෂා කළා",
+        "ta": "பரிந்துரைத்த தீர்வு பாதுகாப்பானதா என்று சரிபார்த்தது"},
+    "agent.fallback": {
+        "en": "The Gemini agent couldn't finish ({reason}); showing the rule-based diagnosis.",
+        "si": "Gemini නියෝජිතයාට අවසන් කළ නොහැකි විය ({reason}); නීති මත පදනම් වූ රෝග විනිශ්චය පෙන්වයි.",
+        "ta": "Gemini முகவரால் முடிக்க முடியவில்லை ({reason}); விதி அடிப்படையிலான கண்டறிதல் காட்டப்படுகிறது."},
+    # Short reasons for agent.fallback (never exception text).
+    "agent.reason.timeout": {"en": "it took too long", "si": "එයට වැඩි කාලයක් ගත විය",
+                             "ta": "அதிக நேரம் எடுத்தது"},
+    "agent.reason.limit": {"en": "it reached its step limit", "si": "එය පියවර සීමාවට ළඟා විය",
+                           "ta": "அது படி வரம்பை அடைந்தது"},
+    "agent.reason.budget": {"en": "today's budget is used up", "si": "අද අයවැය අවසන්",
+                            "ta": "இன்றைய வரம்பு தீர்ந்துவிட்டது"},
+    "agent.reason.rejected": {"en": "its answer didn't pass Unstuck's checks",
+                              "si": "එහි පිළිතුර Unstuck හි පරීක්ෂාවන් සමත් නොවීය",
+                              "ta": "அதன் பதில் Unstuck இன் சரிபார்ப்புகளில் தேறவில்லை"},
+    "agent.reason.error": {"en": "Gemini didn't give a usable answer",
+                           "si": "Gemini භාවිත කළ හැකි පිළිතුරක් ලබා දුන්නේ නැත",
+                           "ta": "Gemini பயன்படுத்தக்கூடிய பதிலை அளிக்கவில்லை"},
+    "agent.budget": {
+        "en": "Today's Gemini agent budget is used up; using the built-in rules until tomorrow.",
+        "si": "අද දිනයේ Gemini නියෝජිත අයවැය අවසන්; හෙට දක්වා ඇතුළත් නීති භාවිත කරයි.",
+        "ta": "இன்றைய Gemini முகவர் வரம்பு தீர்ந்துவிட்டது; நாளை வரை உள்ளமைந்த விதிகள் பயன்படுத்தப்படும்."},
 }

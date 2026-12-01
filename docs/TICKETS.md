@@ -116,6 +116,13 @@ Recurrences and re-checks are stored in `ticket_events` and the ticket's referen
 `tickets.reference_json` (migration v5). Both are audited (`ticket.recurrence`, `ticket.recheck`)
 and included in the JSON export (`events`, `reference_focus`).
 
+## Gemini agent note
+
+When the Gemini agent investigated the session (DIAGNOSIS.md), the ticket's contributing-factor
+section ends with "Investigated by the Gemini agent:" followed by the English labels of the checks it ran
+for that problem (such as "Looked at the busiest apps"; never tool names). The agent's wording
+does not replace any fact: evidence, severity and confidence are the rules'.
+
 ## The optional AI ticket writer (`app/tickets/ai_writer.py`)
 
 When Gemini is available (key set, not offline, provider Auto or Gemini), Unstuck asks it for a

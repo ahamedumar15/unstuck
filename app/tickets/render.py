@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from app.agent.tools import step_key
+from app.i18n import MESSAGES, t
 from app.tickets import interview
 from app.tickets.content import CATEGORY_LABEL, triage_answers
 from app.tickets.models import TICKET_FIELDS, TicketFacts
@@ -27,6 +29,12 @@ FIELD_LABEL = {
     "execution_result": "Execution result", "verification_result": "Verification result",
     "limitations": "Limitations", "next_steps": "Suggested next investigation",
 }
+
+
+def agent_step_labels(steps: Sequence[str]) -> list[str]:
+    """English labels of the tools the Gemini agent ran, each once, in order (unknown names are skipped)."""
+    labels = (t(step_key(name), "en") for name in dict.fromkeys(steps) if step_key(name) in MESSAGES)
+    return list(dict.fromkeys(labels))
 
 
 def _when(value: datetime | None) -> str:
@@ -168,6 +176,9 @@ def markdown(facts: TicketFacts, *, ai_summary: str | None = None, writer: str =
     if facts.confidence is not None:
         basis = f" ({'; '.join(facts.confidence_basis)})" if facts.confidence_basis else ""
         lines += [f"Confidence computed from the measurements: {facts.confidence:.0%}{basis}.", ""]
+    investigated = agent_step_labels(facts.agent_steps)
+    if investigated:
+        lines += [f"Investigated by the Gemini agent: {', '.join(investigated)}", ""]
 
     lines += ["## Measured evidence", ""]
     if facts.evidence:

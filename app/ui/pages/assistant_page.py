@@ -9,6 +9,10 @@ Every decision is written to the audit log.
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
@@ -26,6 +30,11 @@ from PySide6.QtWidgets import (
 from typing import TYPE_CHECKING
 
 from app.actions.models import ActionPreview
+from app.agent.compose import compose
+from app.agent.loop import AgentSession, Asked, Fallback, Finished, run_turn
+from app.agent.tools import ToolBox, step_key
+from app.ai.sanitize import SubjectAliaser
+from app.diagnosis.engine import SharedDiskScan, dealias_text
 from app.config import Language
 from app.core.errors import ConfigError
 from app.core.models import AuditActor
@@ -35,6 +44,7 @@ from app.i18n import t
 from app.metrics.productivity import ProductivityTracker
 from app.ui.action_flow import ActionFlow
 from app.ui.components.action_card import ActionCard, CardState
+from app.ui.components.agent_steps import AgentSteps
 from app.ui.components.chat import MessageRow, Sender, ThinkingIndicator
 from app.ui.components.diagnosis_card import DiagnosisCard
 from app.ui.components.ticket_offer import TicketOffer
@@ -42,7 +52,7 @@ from app.ui.components.voice_bar import VoiceBar
 from app.ui.voice_controller import VoiceController
 from app.voice.conversation import is_fix_request, smalltalk_reply, spoken_reply
 from app.voice.models import Transcript
-from app.ui.workers import run_in_background
+from app.ui.workers import run_in_background, run_with_progress
 from app.ui.components.common import button, clear_layout, icon_label, label, logo_label, repolish
 from app.ui.components.page import PAGE_MARGIN_X, PAGE_MARGIN_Y, Page
 from app.ui.components.responsive_grid import ResponsiveGrid
@@ -92,6 +102,79 @@ QWIDGETSIZE_MAX = 16777215
 PRIVACY_HINT = "Unstuck only reads performance data — never keystrokes, screenshots, browsing history or files."
 PRIVACY_HINT_COMPACT = "Reads performance data only: no keystrokes, screenshots, history or files."
 
+AGENT_TURN_S = 45.0  # one agent turn, from the message being sent (includes waiting for rule samples)
+# After an agent fallback the rules card is shown: if the rules haven't finished by the deadline, wait this
+# much longer (their own sampling wait is bounded at ~12 s), then show the failure reply. Never spins.
+RULES_GRACE_S = 15.0
+
+
+def _fallback_reason_key(reason: str) -> str:
+    """Catalog key of the short, user-facing reason for an agent fallback (never the raw reason text)."""
+    if reason.startswith("timed out"):
+        return "agent.reason.timeout"
+    if reason.startswith("stopped after"):
+        return "agent.reason.limit"
+    if "budget" in reason:
+        return "agent.reason.budget"
+    if reason.startswith("finish rejected"):
+        return "agent.reason.rejected"
+    return "agent.reason.error"
+
+
+class _RulesJob:
+    """``engine.diagnose`` for one agent turn, on its own thread from the moment the message is sent: the
+    agent's guardrail (``wait``) and the fallback card."""
+
+    def __init__(self, fn: Callable[[], Diagnosis]) -> None:
+        self._done = threading.Event()
+        self._result: Diagnosis | None = None
+        self._error: Exception | None = None
+        threading.Thread(target=self._run, args=(fn,), name="agent-rules", daemon=True).start()
+
+    def _run(self, fn: Callable[[], Diagnosis]) -> None:
+        try:
+            self._result = fn()
+        except Exception as exc:  # surfaced to whoever waits
+            logger.exception("Rule diagnosis for the agent failed")
+            self._error = exc
+        finally:
+            self._done.set()
+
+    def wait(self, seconds: float) -> Diagnosis:
+        """The rules' diagnosis, waiting at most ``seconds``; TimeoutError if it isn't ready by then."""
+        if not self._done.wait(max(0.0, seconds)):
+            raise TimeoutError("the rule diagnosis is not ready")
+        if self._error is not None:
+            raise self._error
+        assert self._result is not None
+        return self._result
+
+
+@dataclass
+class _AgentChat:
+    """One conversation's agent state: the session (history, pending question), ONE tool box and aliaser
+    (aliases stay stable across turns), the problem so far, and the current turn's rules and deadline."""
+
+    session: AgentSession
+    problem: list[str] = field(default_factory=list)
+    box: ToolBox | None = None
+    job: _RulesJob | None = None
+    deadline: float = 0.0
+    clock: Callable[[], float] = time.monotonic
+
+    def rules_now(self) -> Diagnosis:  # the tool box's run_rules: waits until the turn's deadline at most
+        assert self.job is not None
+        return self.job.wait(self.deadline - self.clock())
+
+
+@dataclass
+class _AgentResult:
+    outcome: Finished | Asked | Fallback
+    diagnosis: Diagnosis | None = None  # composed (Finished) or the rules' own (Fallback)
+    error: Exception | None = None  # the rules failed too (Fallback without a diagnosis)
+    summary_en: str | None = None
+    question: str | None = None  # Asked: the question with real app names (never sent anywhere)
+
 
 class Composer(QPlainTextEdit):
     """Enter sends; Shift+Enter inserts a newline. Grows from 1 to 5 lines."""
@@ -129,6 +212,8 @@ class AssistantPage(Page):
         self.diagnosis_cards: list[DiagnosisCard] = []
         self.turns: dict[int, dict] = {}  # per reply slot: problem, diagnosis, session_id (for tickets)
         self.ticket_offers: list[TicketOffer] = []
+        self._agent: _AgentChat | None = None  # the Gemini agent's state in this conversation
+        self.agent_clock: Callable[[], float] = time.monotonic  # the agent's deadline clock (tests inject one)
         # Productivity timer: starts at the first message of a conversation (see app/metrics).
         self.tracker = ProductivityTracker()
 
@@ -329,6 +414,7 @@ class AssistantPage(Page):
         self.diagnosis_cards = []
         self.turns = {}
         self.ticket_offers = []
+        self._agent = None  # a new conversation clears the agent's history and any pending question
         self.tracker = ProductivityTracker()
         if hasattr(self, "voice"):
             self.voice.shutdown()
@@ -405,23 +491,190 @@ class AssistantPage(Page):
             "assistant.message", "Problem described", actor=AuditActor.USER,
             details={"chars": len(text), "language": lang, "voice": transcript is not None},
         )
+        if self.agent_session is not None and self.agent_session.pending_question:
+            self._agent_turn(text, lang, answer=True)  # "yes" / "go ahead" answer the agent's question
+            return
         if is_fix_request(text):
             self._fix_requested(lang)
             return
         if (key := smalltalk_reply(text)) is not None:
             self._reply(key, lang)  # a greeting is not a problem: no measuring, no diagnosis
             return
+        ctx = self.services.ctx
+        if ctx.agent_available():
+            self._agent_turn(text, lang, answer=False)
+            return
+        if ctx.settings.agent_available:  # only the daily budget is used up: no Gemini call at all
+            self._reply("agent.budget", lang)
+            self._rules_turn(text, lang, refine="local")
+            return
         self._reply("voice.ack", lang)
+        self._rules_turn(text, lang)
+
+    def _rules_turn(self, problem: str, lang: str, *, refine: str = "all") -> None:
         self.busy = True
         self._update_send_state()
         self.thinking = ThinkingIndicator("Measuring your laptop", compact=self.compact)
         self._append(self.thinking)
-        lang = self.language.value
         engine = self.services.ctx.engine
         # Evidence collection may wait for ~10 s of samples, and the disk rule measures the temp
         # folder: run on a worker thread so the UI stays responsive.
-        run_in_background(lambda: engine.diagnose(text, lang),
-                          lambda d: self._diagnosed(text, d), self._diagnosis_failed, receiver=self)
+        run_in_background(lambda: engine.diagnose(problem, lang),
+                          lambda d: self._diagnosed(problem, d, refine=refine), self._diagnosis_failed,
+                          receiver=self)
+
+    # ------------------------------------------------------------------ Gemini investigation agent
+    @property
+    def agent_session(self) -> AgentSession | None:
+        return self._agent.session if self._agent is not None else None
+
+    def _agent_turn(self, text: str, lang: str, *, answer: bool) -> None:
+        """One agent turn on a worker (bounded by ``AGENT_TURN_S``) while the rules diagnose the problem so far
+        on another. Ends in the agent's card, its question, or the rules card with a one-line note."""
+        ctx = self.services.ctx
+        chat = self._agent
+        if not ctx.agent_available():  # a question was pending, but the agent can't run any more
+            problem = "\n".join([*chat.problem, text]) if chat is not None and answer else text
+            if chat is not None:
+                chat.session.pending_question = None
+            if ctx.settings.agent_available:  # the daily budget ran out
+                self._reply("agent.budget", lang)
+                self._rules_turn(problem, lang, refine="local")
+            else:
+                self._reply("voice.ack", lang)
+                self._rules_turn(problem, lang)
+            return
+        if chat is None:
+            chat = self._agent = _AgentChat(session=AgentSession(lang))
+            monitoring = ctx.monitoring
+            aliaser = SubjectAliaser(enabled=not ctx.settings.share_process_names_with_cloud_ai)
+            chat.box = ToolBox(ctx.engine, lambda: monitoring.service.store if monitoring.service is not None
+                               else None, aliaser, chat.rules_now, lang)
+        chat.problem = [*chat.problem, text] if answer else [text]
+        problem = "\n".join(chat.problem)
+        session, box = chat.session, chat.box
+        assert box is not None
+        session.lang = box.lang = lang
+        engine, budget, settings = ctx.engine, ctx.agent_budget, ctx.settings
+        chat.clock = clock = self.agent_clock
+        chat.deadline = deadline = clock() + AGENT_TURN_S
+        # One temp-folder / Recycle Bin measurement per turn, shared by the rules job and get_disk_details.
+        disk_scan = SharedDiskScan(engine)
+        box.use_disk_scan(disk_scan)
+        chat.job = job = _RulesJob(lambda: engine.diagnose(problem, lang, disk_scan=disk_scan))
+
+        self.busy = True
+        self._update_send_state()
+        row = MessageRow(Sender.ASSISTANT, "", compact=self.compact)
+        steps = AgentSteps(t("agent.thinking", lang))
+        row.body.addWidget(steps)
+        self._append(row)
+        first_step = len(session.steps)
+
+        def work(report: Callable[[str], None]) -> _AgentResult:
+            model = settings.agent_model
+            try:
+                provider = ctx.agent_provider()
+            except Exception as exc:  # noqa: BLE001 - no agent: the rules card
+                logger.warning("Agent provider unavailable", extra={"context": {"error": type(exc).__name__}})
+                provider = None
+            if provider is None:
+                outcome: Finished | Asked | Fallback = Fallback("internal error", list(session.steps), 0)
+                session.end_investigation(box)  # the rules card answers: the next message starts fresh
+            else:
+                outcome = run_turn(session, text, provider=provider, box=box, rules=job.wait, budget=budget,
+                                   deadline=deadline, clock=clock, on_step=report)
+                model = getattr(provider, "last_model", None) or model
+            result = _AgentResult(outcome)
+            if isinstance(outcome, Asked):  # the model saw aliases: show the real app names, locally
+                result.question = dealias_text(outcome.question, box.aliaser.reverse)
+            if isinstance(outcome, Finished):
+                try:
+                    aliases = box.aliaser.reverse
+                    result.diagnosis = compose(job.wait(0), outcome, model_label=f"Gemini agent ({model})",
+                                               aliases=aliases)
+                    english = str(outcome.finish.get("summary_en") or "").strip()
+                    result.summary_en = dealias_text(english, aliases) if english else None
+                except Exception as exc:  # noqa: BLE001 - never a broken card: the rules card instead
+                    logger.warning("Agent result could not be shown",
+                                   extra={"context": {"error": type(exc).__name__}})
+                    outcome = result.outcome = Fallback("internal error", outcome.steps, outcome.tokens)
+            if isinstance(outcome, Fallback):
+                try:
+                    result.diagnosis = job.wait(max(0.0, deadline - clock()) + RULES_GRACE_S)
+                except Exception as exc:  # noqa: BLE001 - shown as today's failure reply
+                    result.error = exc
+            kind = {Finished: "finished", Asked: "asked", Fallback: "fallback"}[type(outcome)]
+            try:  # names, counts and the model only: never the user's or the agent's text
+                ctx.audit.append("agent.turn", f"Gemini agent turn: {kind}", actor=AuditActor.SYSTEM,
+                                 details={"model": model, "tools": list(outcome.steps[first_step:]),
+                                          "tokens": outcome.tokens, "outcome": kind})
+            except Exception:  # noqa: BLE001 - auditing must not lose the reply
+                logger.warning("Could not audit the agent turn", exc_info=True)
+            return result
+
+        def step(name: object) -> None:
+            steps.add_step(t(step_key(str(name)), lang))
+
+        def failed(exc: Exception) -> None:
+            # The turn may have ended Asked before ``work`` raised: that question was never shown, so the next
+            # message must not be taken as its answer. The failure reply ends the investigation, like a fallback.
+            session.end_investigation(box)
+            if chat is not self._agent:
+                return
+            self._end_steps(steps, row, failed=True)
+            self._diagnosis_failed(exc)
+
+        run_with_progress(work, step, lambda result: self._agent_done(chat, steps, row, problem, lang, result),
+                          failed, receiver=steps)
+
+    @staticmethod
+    def _end_steps(steps: AgentSteps, row: MessageRow, *, failed: bool = False) -> None:
+        """End the step list; a reply row with no steps (and nothing else in it) is hidden, not left empty."""
+        if failed:
+            steps.fail()
+        else:
+            steps.finish()
+        if not steps.steps:
+            row.hide()
+
+    def _agent_done(self, chat: _AgentChat, steps: AgentSteps, row: MessageRow, problem: str, lang: str,
+                    result: _AgentResult) -> None:
+        if chat is not self._agent:  # "new conversation" while it ran: nothing to show
+            return
+        outcome = result.outcome
+        if isinstance(outcome, Finished) and result.diagnosis is not None:
+            steps.finish()
+            summary = result.diagnosis.agent_summary or ""
+            text = label(summary, wrap=True)
+            text.setObjectName("AgentSummary")
+            text.setTextFormat(Qt.TextFormat.PlainText)
+            row.body.addWidget(text)
+            if lang != "en" and result.summary_en:
+                caption = label(t("voice.caption", "en", text=result.summary_en), "faint", wrap=True)
+                caption.setObjectName("AgentSummaryCaption")
+                caption.setTextFormat(Qt.TextFormat.PlainText)
+                row.body.addWidget(caption)
+            # The agent's validated text is the card's wording: no refine afterwards.
+            self._diagnosed(problem, result.diagnosis, refine="none", spoken=summary)
+            return
+        if isinstance(outcome, Asked):
+            self._end_steps(steps, row)
+            self._clear_thinking()
+            question = result.question or outcome.question
+            self._append(MessageRow(Sender.ASSISTANT, question, compact=self.compact))
+            self.voice.speak(question, lang)
+            return
+        self._end_steps(steps, row, failed=True)
+        reason = _fallback_reason_key(outcome.reason if isinstance(outcome, Fallback) else "")
+        note = t("agent.fallback", lang, reason=t(reason, lang))
+        caption = (t("voice.caption", "en", text=t("agent.fallback", "en", reason=t(reason, "en")))
+                   if lang != "en" else None)
+        self._append(MessageRow(Sender.ASSISTANT, note, caption=caption, compact=self.compact))
+        if result.diagnosis is None:
+            self._diagnosis_failed(result.error or RuntimeError("no diagnosis"))
+            return
+        self._diagnosed(problem, result.diagnosis, refine="local")  # no second Gemini call; Ollama may word it
 
     def _reply(self, key: str, lang: str) -> MessageRow:
         """One of Unstuck's own short replies (catalog text, with its English caption in si/ta),
@@ -474,8 +727,11 @@ class AssistantPage(Page):
     def has_work_in_flight(self) -> bool:
         """A diagnosis is running, a fix is being prepared, is waiting for APPROVE, or is running with its
         verification (a forced-end fix is a child of the fix it follows, so those count too), or an offer to
-        create a ticket is unanswered: so this chat must not be replaced."""
+        create a ticket is unanswered, or the Gemini agent's question is waiting for an answer: so this chat
+        must not be replaced."""
         if self.busy or any(offer.ticket is None for offer in self.ticket_offers):
+            return True
+        if self.agent_session is not None and self.agent_session.pending_question:
             return True
         return any(
             f.card.state in (CardState.LOADING, CardState.PREVIEW, CardState.RUNNING)
@@ -503,7 +759,11 @@ class AssistantPage(Page):
                         finish_turn=False)  # the user's own diagnosis, if one is running, is still running
 
     def _diagnosed(self, problem: str, diagnosis: Diagnosis, *, session_id: str | None = None,
-                   preview: ActionPreview | None = None, finish_turn: bool = True) -> None:
+                   preview: ActionPreview | None = None, finish_turn: bool = True, refine: str = "all",
+                   spoken: str | None = None) -> None:
+        """Show a diagnosis card (and its fix). ``refine``: "all" asks every AI provider to word it (today's
+        flow), "local" only local ones (after an agent fallback), "none" keeps it as it is (the agent's own).
+        ``spoken``: what to read aloud instead of the rule-based short answer."""
         if finish_turn:  # the diagnosis the user is waiting for has arrived
             self._clear_thinking()
         ctx = self.services.ctx
@@ -519,15 +779,19 @@ class AssistantPage(Page):
                                     "started_at": self.tracker.started_at}
         self._show_fix(fix_slot, diagnosis, session_id, preview)
         self._append(reply)
-        self.voice.speak(spoken_reply(diagnosis), diagnosis.language)
+        self.voice.speak(spoken if spoken is not None else spoken_reply(diagnosis), diagnosis.language)
 
-        providers = ctx.engine.ai_provider_names()
+        if refine == "none":
+            return
+        cloud = refine != "local"
+        providers = ctx.engine.ai_provider_names() if cloud else ctx.engine.ai_provider_names(cloud=False)
         if providers and diagnosis.issue_category is not IssueCategory.INSUFFICIENT_DATA:
             names = " → ".join(PROVIDER_NAMES.get(n, n) for n in providers)
             card.set_ai_status(f"Asking {names} to explain this in plain language…", busy=True)
             engine = ctx.engine
             run_in_background(
-                lambda: engine.refine(diagnosis, problem),
+                lambda: engine.refine(diagnosis, problem) if cloud else engine.refine(diagnosis, problem,
+                                                                                      cloud=False),
                 lambda refined: self._refined(card, fix_slot, refined, session_id, problem),
                 lambda exc: card.set_ai_status("AI explanation failed; showing the rule-based diagnosis.", busy=False),
                 receiver=card,
