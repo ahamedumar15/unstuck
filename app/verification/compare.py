@@ -52,6 +52,8 @@ MEM_RELEVANT_TARGET_SHARE = 0.10  # or one process held ≥10 % of RAM (e.g. a l
 DISK_MIN_EFFECT_GB = 0.1
 NET_LATENCY_MIN_MS, NET_LATENCY_MIN_FRACTION, NET_FAILURE_MIN_POINTS = 50.0, 0.3, 25.0
 TARGET_BUSY_CPU = 10.0
+# ``Context.execution_status`` of a "keep watching" re-check: no fix ran, so there is nothing to note about one.
+RECHECK_STATUS = "recheck"
 
 
 @dataclass(slots=True)
@@ -454,6 +456,49 @@ def _judge_network(before: MetricWindow, after: MetricWindow, ctx: Context) -> J
     return Judgement(verdict, text, [], rows(outcome))
 
 
+# ---- evidence helpers for the ticket re-check ------------------------------------------------------------
+def _disk_low(window: MetricWindow) -> bool:
+    """The last free-space reading is under the diagnosis trigger (absolute GB, or % of the drive)."""
+    if not window.disk_free_gb:
+        return False
+    free = window.disk_free_gb[-1].value
+    total = window.disk_total_gb
+    return free < DISK_TRIGGER_FREE_GB or bool(total and free / total * 100 < DISK_TRIGGER_FREE_PCT)
+
+
+def _network_bad(window: MetricWindow) -> bool:
+    return window.network_checks_enabled and any(s.state != "online" for s in window.network)
+
+
+def shows_problem(window: MetricWindow, focus: Focus) -> bool:
+    """Does this window show the problem (so it can serve as a reference)? Needs the focus's minimum samples."""
+    if _primary_samples(window, focus) < MIN_SAMPLES[focus][0]:
+        return False
+    if focus is Focus.CPU:
+        return (mean(window.cpu) or 0.0) >= CPU_RELEVANT_AVG
+    if focus is Focus.MEMORY:
+        return (mean(window.memory) or 0.0) >= MEM_RELEVANT_PCT
+    if focus is Focus.DISK:
+        return _disk_low(window)
+    return _network_bad(window)
+
+
+def still_present(window: MetricWindow, focus: Focus) -> bool:
+    """Is the problem still there in this (now) window? Uses the diagnosis rules' own trigger thresholds."""
+    if focus is Focus.CPU:
+        return bool(window.cpu) and (mean(window.cpu) or 0.0) >= CPU_STILL_HIGH
+    if focus is Focus.MEMORY:
+        return bool(window.memory) and (mean(window.memory) or 0.0) >= MEM_STILL_HIGH
+    if focus is Focus.DISK:
+        return _disk_low(window)
+    return _network_bad(window)
+
+
+def _primary_samples(window: MetricWindow, focus: Focus) -> int:
+    return {Focus.CPU: len(window.cpu), Focus.MEMORY: len(window.memory),
+            Focus.DISK: len(window.disk_free_gb), Focus.NETWORK: len(window.network)}[focus]
+
+
 _JUDGES = {Focus.CPU: _judge_cpu, Focus.MEMORY: _judge_memory, Focus.DISK: _judge_disk, Focus.NETWORK: _judge_network}
 
 
@@ -464,7 +509,7 @@ def judge(before: MetricWindow, after: MetricWindow, ctx: Context) -> Judgement:
     notes = list(result.reasons)
     if ctx.execution_status == "succeeded" and result.verdict is not VerificationVerdict.IMPROVED:
         notes.append(t("note.executed_not_proof", lang))
-    elif ctx.execution_status not in ("succeeded", "partial"):
+    elif ctx.execution_status not in ("succeeded", "partial", RECHECK_STATUS):
         notes.append(t("note.execution_incomplete", lang, status=ctx.execution_status.replace("_", " ")))
     if before.quality and after.quality:
         notes.append(t("note.quality", lang, before=t(f"quality.{before.quality.level.value}", lang),

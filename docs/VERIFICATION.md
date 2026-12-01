@@ -83,6 +83,20 @@ The explanation always states the measured numbers. Extra notes are added when t
 - **Sampling quality.** Before and after.
 - **No proven cause.** It is a before/after comparison, not proof of what caused the problem.
 
+## Re-check for a ticket
+
+The same comparison also backs the **IT says it's fixed – check now** button on a watched ticket
+([TICKETS.md](TICKETS.md#keeping-watch)). No fix just ran, so the rules differ in these ways:
+
+- **Before** is the ticket's stored reference window (what the problem looked like when the ticket was prepared). **After** is a fresh window of the configured length, measured now on a worker thread.
+- **No settle period and no early stop.** Nothing was just changed, so the window starts at once and always runs to its end (extended by up to 20 s if the primary metric has too few samples, as above). There is no target process.
+- **Same verdict rules.** `judge()` runs with the execution status `recheck`, so there is no "executed is not proof" or "incomplete fix" note. Closing the app raises `VerificationCancelled` and nothing is stored.
+- **Two helpers decide what counts as the problem** (`app/verification/compare.py`), both using the diagnosis rules' own trigger thresholds:
+  - `shows_problem(window, focus)`: does a window show the problem well enough to be a reference? It needs the focus's minimum samples, and then CPU averaging at least 50 %, memory at least 75 %, free space under the disk trigger (10 GB or 15 % of the drive), or a failed network check.
+    A ticket whose problem `shows_problem` doesn't recognise gets no reference window and can't be re-checked, for example a network ticket where the laptop was slow but still online (every check passed), or memory pressure driven by one large process while overall use stayed below 75 %.
+  - `still_present(window, focus)`: is the problem still there in the new window? CPU ≥75 %, memory ≥85 %, free space under the disk trigger, or a failed network check.
+- **Verified fixed** needs more than the verdict. The ticket closes only if the verdict is **IMPROVED**, `still_present` is false for the new window, **and** no recurrence was logged while it measured. Anything else leaves the status as it is.
+
 ## Storage and audit
 
 - The audit log records `verification.completed` with the verdict, every comparison (before,

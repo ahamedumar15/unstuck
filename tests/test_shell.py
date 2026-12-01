@@ -17,12 +17,14 @@ from app.config import LauncherMode
 from app.core.models import HealthState
 from app.core.orchestrator import AppContext
 from app.core.red_alert import RedKind, RedMonitor
+from app.verification.models import Focus
 from app.main import _parse_args
 from app.ui.components.action_card import CardState
 from app.ui.components.chat import MessageRow, Sender
 from app.ui.launcher import AlertGlow
 from app.ui.services import PageKey
 from tests.test_red_alert import Clock, snap
+from tests.test_ticket_watch import _ticket as watched_ticket
 from app.ui.shell import (
     CLOSE_HINT_KEY,
     FIRST_RUN_KEY,
@@ -813,3 +815,41 @@ def test_it_gives_up_after_a_few_tries_but_the_glow_stays(qtbot, alerts, feed, c
     assert alerts.launcher.alert_glow is AlertGlow.PULSE
     run(alerts, feed, snap(), 12)  # it clears; a later episode starts counting again
     assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._retry_at  # noqa: SLF001
+
+
+# --- keep watching: each red episode is logged against the watched tickets about it ---------------------
+
+
+def test_red_episode_logs_recurrence_with_alerts_off(alerts, feed, ctx: AppContext) -> None:
+    """Turning alerts off stops the glow and the prepared fix, not the ticket's log."""
+    ctx.update_preferences({"critical_alerts_enabled": False})
+    ticket = watched_ticket(ctx, 1)
+    run(alerts, feed, MAXED, 2)  # not red for long enough yet
+    assert ctx.repos.tickets.count_events(ticket.id, "recurrence") == 0
+    run(alerts, feed, MAXED, 12)  # one episode, however long it lasts
+    [event] = ctx.repos.tickets.events(ticket.id)
+    assert event["kind"] == "recurrence" and event["details"]["message"].startswith("The CPU is at 100%.")
+    assert alerts.launcher.alert_glow is AlertGlow.OFF and not alerts._preparing  # noqa: SLF001
+    run(alerts, feed, snap(), 12)  # it clears, then comes back: a second episode
+    run(alerts, feed, MAXED, 6)
+    assert ctx.repos.tickets.count_events(ticket.id, "recurrence") == 2
+
+
+def test_disk_recurrence_is_logged_only_on_the_ticket_drive(alerts, feed, ctx: AppContext) -> None:
+    on_c = watched_ticket(ctx, 1, Focus.DISK, mount="C:\\")
+    on_d = watched_ticket(ctx, 2, Focus.DISK, mount="D:\\")
+    run(alerts, feed, snap(disk_total_gb=100.0, disk_free_gb=5.0), 9)  # drive C: is 95% full
+    assert [p.mount for p in alerts.red.active] == ["C:\\"]
+    assert ctx.repos.tickets.count_events(on_c.id, "recurrence") == 1
+    assert ctx.repos.tickets.count_events(on_d.id, "recurrence") == 0
+
+
+def test_recurrence_errors_never_break_shell(alerts, feed, ctx: AppContext, monkeypatch, caplog) -> None:
+    def broken(problem, mount=None):  # noqa: ANN001, ANN202
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(ctx.tickets, "note_recurrence", broken)
+    run(alerts, feed, MAXED, 12)
+    assert alerts.launcher.state is HealthState.ERROR and alerts.launcher.alert_glow is AlertGlow.PULSE
+    assert alerts._preparing or alerts._prepared  # noqa: SLF001 — the alert went on as usual
+    assert "database is locked" in caplog.text  # logged, not raised

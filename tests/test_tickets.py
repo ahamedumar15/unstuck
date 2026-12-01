@@ -266,7 +266,7 @@ def test_dashboard_counts_recorded_events(ctx: AppContext, fake_backend) -> None
     assert v["avg_time"].value == pytest.approx(90) and v["steps"].value == 2
     assert v["saved"].value == pytest.approx((600 - 90) / 60)
     assert v["tickets"].value == 1 and v["fields"].value == pytest.approx(8 / 12 * 100)
-    assert v["triage"].display.endswith("of 9") and v["unresolved"].value == 1  # the ticket session
+    assert v["triage"].display.endswith("of 13") and v["unresolved"].value == 1  # the ticket session
     week = {m.key: m.value for m in weekly(ctx.db)}
     assert week["week_tickets"] == 1 and week["week_improved"] == 1 and week["week_saved"] == pytest.approx(8.5)
     with ctx.db.connect() as conn:  # persisted weekly snapshot

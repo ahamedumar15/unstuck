@@ -441,15 +441,54 @@ class TicketRepository:
             conn.execute(
                 """INSERT INTO tickets (id, session_id, created_at, title, severity, status, summary, evidence_json,
                        body_markdown, facts_json, writer, ai_summary, category, verdict, language, fields_populated,
-                       fields_total, triage_answered, triage_total, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       fields_total, triage_answered, triage_total, updated_at, reference_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (ticket.id, ticket.session_id, ticket.created_at.isoformat(), ticket.title, ticket.severity.value,
                  ticket.status, ticket.summary, json.dumps((ticket.facts or {}).get("evidence", []), ensure_ascii=False),
                  ticket.body_markdown, json.dumps(ticket.facts, ensure_ascii=False, default=str) if ticket.facts
                  else None, ticket.writer, ticket.ai_summary, ticket.category, ticket.verdict, ticket.language,
                  ticket.fields_populated, ticket.fields_total, ticket.triage_answered, ticket.triage_total,
-                 (ticket.updated_at or ticket.created_at).isoformat()),
+                 (ticket.updated_at or ticket.created_at).isoformat(),
+                 json.dumps(ticket.reference, ensure_ascii=False, default=str) if ticket.reference is not None
+                 else None),
             )
+
+    def set_reference(self, ticket_id: str, reference: dict) -> None:
+        """Store what the ticket was about (the only way to change it after ``add``)."""
+        with self._db.connect() as conn:
+            conn.execute("UPDATE tickets SET reference_json = ? WHERE id = ?",
+                         (json.dumps(reference, ensure_ascii=False, default=str), ticket_id))
+
+    def add_event(self, ticket_id: str, kind: str, occurred_at: datetime, details: dict) -> None:
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT INTO ticket_events (ticket_id, occurred_at, kind, details_json) VALUES (?, ?, ?, ?)",
+                (ticket_id, occurred_at.isoformat(), kind, json.dumps(details, ensure_ascii=False, default=str)),
+            )
+
+    def events(self, ticket_id: str) -> list[dict]:
+        """Events for one ticket, oldest first."""
+        with self._db.connect() as conn:
+            return self._events_for(conn, [ticket_id]).get(ticket_id, [])
+
+    def count_events(self, ticket_id: str, kind: str) -> int:
+        with self._db.connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM ticket_events WHERE ticket_id = ? AND kind = ?",
+                                    (ticket_id, kind)).fetchone()[0])
+
+    @staticmethod
+    def _events_for(conn: sqlite3.Connection, ticket_ids: list[str]) -> dict[str, list[dict]]:
+        out: dict[str, list[dict]] = {}
+        for start in range(0, len(ticket_ids), 500):  # stay under SQLite's variable limit
+            chunk = ticket_ids[start:start + 500]
+            rows = conn.execute(
+                f"SELECT ticket_id, occurred_at, kind, details_json FROM ticket_events "
+                f"WHERE ticket_id IN ({','.join('?' * len(chunk))}) ORDER BY occurred_at, id", chunk
+            ).fetchall()
+            for r in rows:
+                out.setdefault(r["ticket_id"], []).append(
+                    {"occurred_at": r["occurred_at"], "kind": r["kind"], "details": json.loads(r["details_json"])})
+        return out
 
     def update(self, ticket: Ticket) -> None:
         """Save a changed status or AI summary (and the re-rendered body)."""
@@ -464,23 +503,26 @@ class TicketRepository:
     def get(self, ticket_id: str) -> Ticket | None:
         with self._db.connect() as conn:
             row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
-        return self._to_ticket(row) if row else None
+            events = self._events_for(conn, [ticket_id]) if row else {}
+        return self._to_ticket(row, events.get(ticket_id, [])) if row else None
 
     def for_session(self, session_id: str) -> list[Ticket]:
         with self._db.connect() as conn:
             rows = conn.execute("SELECT * FROM tickets WHERE session_id = ? ORDER BY created_at",
                                 (session_id,)).fetchall()
-        return [self._to_ticket(r) for r in rows]
+            events = self._events_for(conn, [r["id"] for r in rows])
+        return [self._to_ticket(r, events.get(r["id"], [])) for r in rows]
 
     def list_recent(self, limit: int = 200) -> list[Ticket]:
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM tickets ORDER BY created_at DESC LIMIT ?", (max(1, limit),)
             ).fetchall()
-        return [self._to_ticket(r) for r in rows]
+            events = self._events_for(conn, [r["id"] for r in rows])
+        return [self._to_ticket(r, events.get(r["id"], [])) for r in rows]
 
     @staticmethod
-    def _to_ticket(r: sqlite3.Row) -> Ticket:
+    def _to_ticket(r: sqlite3.Row, events: list[dict] | None = None) -> Ticket:
         keys = r.keys()
 
         def col(name: str):  # noqa: ANN202
@@ -495,4 +537,6 @@ class TicketRepository:
             verdict=col("verdict"), language=col("language"), fields_populated=col("fields_populated"),
             fields_total=col("fields_total"), triage_answered=col("triage_answered"),
             triage_total=col("triage_total"), updated_at=_dt(col("updated_at")),
+            reference=json.loads(col("reference_json")) if col("reference_json") else None,
+            events=events or [],
         )

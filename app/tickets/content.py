@@ -96,5 +96,17 @@ TRIAGE_QUESTIONS: list[tuple[str, Callable[[TicketFacts], bool]]] = [
 ]
 
 
+# Triage version 2 adds what only the user can say; answered when the interview recorded that key.
+USER_TRIAGE_QUESTIONS: list[tuple[str, str]] = [
+    ("When did it start, per the user?", "started"),
+    ("How much is it affecting work?", "impact"),
+    ("Has it happened before?", "recurring"),
+    ("Did anything change just before?", "changed"),
+]
+
+
 def triage_answers(facts: TicketFacts) -> list[tuple[str, bool]]:
-    return [(question, bool(check(facts))) for question, check in TRIAGE_QUESTIONS]
+    answers = [(question, bool(check(facts))) for question, check in TRIAGE_QUESTIONS]
+    if facts.triage_version >= 2:
+        answers += [(question, key in facts.user_report) for question, key in USER_TRIAGE_QUESTIONS]
+    return answers

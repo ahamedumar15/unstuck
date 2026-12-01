@@ -31,8 +31,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core.models import Ticket, TicketSeverity, TicketStatus
+from app.core.models import Ticket, TicketSeverity, TicketStatus, utc_now
 from app.demo.data import demo_tickets
+from app.tickets import watch
 from app.ui.components.badges import DemoBadge, Pill
 from app.ui.components.card import Card
 from app.ui.components.common import button, divider, label
@@ -40,13 +41,27 @@ from app.ui.components.page import Page
 from app.ui.components.state_view import StateKind, StateView
 from app.ui.services import PageKey, UiServices
 from app.ui.styles.theme import PALETTE
-from app.ui.workers import run_in_background
+from app.ui.workers import run_in_background, run_with_progress
+from app.verification.service import VerificationCancelled
 
 STATUS_LABEL = {
     TicketStatus.DRAFT.value: "Draft · not sent",
     TicketStatus.SENT_BY_USER.value: "Sent by you",
     TicketStatus.CLOSED.value: "Closed",
+    TicketStatus.CLOSED_VERIFIED.value: "Closed · verified fixed",
 }
+# Only a measured re-check may close a ticket as verified: shown in the status list, never selectable.
+MEASURED_ONLY_STATUSES = frozenset({TicketStatus.CLOSED_VERIFIED.value})
+RECHECK_TEXT = "IT says it's fixed – check now"
+RECHECK_AGAIN_TEXT = "Check again"
+RECHECK_RUNNING_TEXT = "Checking…"
+RECHECK_TIP = ("Measures the problem again for about 30 seconds and compares it with what Unstuck recorded when "
+               "the ticket was prepared. Closes the ticket only if the problem is measurably gone.")
+RECHECK_BUSY_TIP = "Another re-check is running."
+NO_REFERENCE_REASON = "Unstuck didn't record enough measurements of the problem to compare against"
+RECHECK_NOTE = {"verified_fixed": "Verified fixed: ticket closed.", "better_still_high": "Better, but still high.",
+                "still_happening": "Still happening."}
+VERIFIED_STATUS_KEPT = "Measured as fixed; your status was kept."  # the user changed the status while measuring
 NOT_SENT = "Draft on this laptop. Unstuck does not submit tickets: copy or export it into your helpdesk."
 
 SEVERITY_COLOR = {
@@ -99,6 +114,33 @@ def ticket_text(t: Ticket) -> str:
     return text
 
 
+def _recurrences(ticket: Ticket) -> int:
+    return sum(e.get("kind") == "recurrence" for e in ticket.events)
+
+
+def watch_marker(ticket: Ticket) -> str | None:
+    """The list row's small marker: "Came back N×" once the problem recurred, else "Watching"."""
+    if not watch.is_watched(ticket, utc_now()):
+        return None
+    count = _recurrences(ticket)
+    if count >= watch.MAX_RECURRENCES:  # no more are logged after the cap
+        return f"Came back {watch.MAX_RECURRENCES}+×"
+    return f"Came back {count}×" if count else "Watching"
+
+
+def recheck_note(ticket: Ticket) -> str:
+    """One line saying how the latest re-check came out."""
+    details = next((e.get("details") or {} for e in reversed(ticket.events) if e.get("kind") == "recheck"), {})
+    outcome = details.get("outcome")
+    if outcome == "verified_fixed" and ticket.status != TicketStatus.CLOSED_VERIFIED.value:
+        return VERIFIED_STATUS_KEPT
+    if outcome in RECHECK_NOTE:
+        return RECHECK_NOTE[outcome]
+    reasons = details.get("reasons") or []
+    why = reasons[0] if reasons else details.get("explanation") or "the measurements were not clear enough"
+    return f"Couldn't tell: {why}"
+
+
 class _TicketListRow(QWidget):
     def __init__(self, ticket: Ticket) -> None:
         super().__init__()
@@ -111,7 +153,11 @@ class _TicketListRow(QWidget):
         col.addLayout(top)
         status = STATUS_LABEL.get(ticket.status, ticket.status.replace("_", " ").title())
         meta = f"{ticket.id}  ·  {ticket.created_at.astimezone().strftime('%d %b %Y')}  ·  {status}"
-        col.addWidget(label(meta, "faint"))
+        marker = watch_marker(ticket)
+        if marker:
+            meta += f"  ·  {marker}"
+        self.meta_label = label(meta, "faint")
+        col.addWidget(self.meta_label)
 
 
 class TicketDetail(Card):
@@ -139,6 +185,8 @@ class TicketDetail(Card):
         self.status_combo.setAccessibleName("Ticket status")
         for value, text in STATUS_LABEL.items():
             self.status_combo.addItem(text, value)
+            if value in MEASURED_ONLY_STATUSES:  # displayed when a re-check set it, but never pickable
+                self.status_combo.model().item(self.status_combo.count() - 1).setEnabled(False)
         self.status_combo.setToolTip('Local status only. "Sent by you" records that you put it into your helpdesk.')
         self.status_combo.activated.connect(lambda _i: self.status_changed(self.status_combo.currentData()))
         self.body.addLayout(self.meta_row)
@@ -165,6 +213,18 @@ class TicketDetail(Card):
         actions.addStretch(1)
         self.body.addLayout(actions)
 
+        watch_row = QHBoxLayout()
+        watch_row.setSpacing(8)
+        self.watch_label = label("", "faint", wrap=True)
+        self.recheck_button = button(RECHECK_TEXT, variant="ghost")
+        self.recheck_button.setToolTip(RECHECK_TIP)
+        self.recheck_button.clicked.connect(lambda: self.recheck_clicked())
+        watch_row.addWidget(self.watch_label, 1)
+        watch_row.addWidget(self.recheck_button, alignment=Qt.AlignmentFlag.AlignTop)
+        self.body.addLayout(watch_row)
+        self.recheck_running_id: str | None = None  # set by the page while a re-check measures
+        self.recheck_progress = ""  # the latest progress line of that re-check (the countdown)
+
         self.notice_label = label(NOT_SENT, "faint", wrap=True)
         self.body.addWidget(self.notice_label)
         self.completeness_label = label("", "faint", wrap=True)
@@ -180,6 +240,7 @@ class TicketDetail(Card):
         self.on_export = lambda kind, ticket, path: None
         self.status_changed = lambda status: None
         self.improve_clicked = lambda: None
+        self.recheck_clicked = lambda: None
         self.export_dir = None  # set by tests/automation to export without a dialog
 
     def show_ticket(self, ticket: Ticket) -> None:
@@ -204,11 +265,35 @@ class TicketDetail(Card):
         created = ticket.created_at.astimezone().strftime("%d %b %Y, %H:%M")
         self.meta_label.setText(f"{ticket.id}  ·  Created {created}")
         self.summary_label.setText(ticket.summary)
+        self.show_watch()
         body = ticket.body_markdown
         if body.startswith(f"# {ticket.title}"):  # the title is already shown above
             body = body.partition("\n")[2]
         self.browser.setMarkdown(body)
         style_markdown_document(self.browser.document())
+
+    def show_watch(self) -> None:
+        """The "Watching since …" line and the re-check button (or why a re-check isn't possible)."""
+        ticket = self.ticket
+        now = utc_now()
+        watched = ticket is not None and watch.is_watched(ticket, now)
+        running = self.recheck_running_id is not None
+        mine = running and ticket is not None and self.recheck_running_id == ticket.id
+        recheckable = watched and watch.can_recheck(ticket, now)
+        self.watch_label.setVisible(watched or mine)
+        self.recheck_button.setVisible(recheckable or mine)
+        self.recheck_button.setEnabled(not running)  # one re-check at a time
+        self.recheck_button.setToolTip(RECHECK_BUSY_TIP if running and not mine else RECHECK_TIP)
+        if ticket is None or not (watched or mine):
+            return
+        since = f"Watching since {ticket.created_at.astimezone().strftime('%d %b %Y')}."
+        if mine:
+            self.watch_label.setText(self.recheck_progress or "Measuring the problem again…")
+            self.recheck_button.setText(RECHECK_RUNNING_TEXT)
+            return
+        self.watch_label.setText(since if recheckable else f"{since} Can't re-check: {NO_REFERENCE_REASON}.")
+        checked = any(e.get("kind") == "recheck" for e in ticket.events)
+        self.recheck_button.setText(RECHECK_AGAIN_TEXT if checked else RECHECK_TEXT)
 
     def copy_to_clipboard(self) -> None:
         if self.ticket is None:
@@ -265,6 +350,7 @@ class TicketsPage(Page):
         self.detail.on_export = self._exported
         self.detail.status_changed = self._set_status
         self.detail.improve_clicked = self._improve
+        self.detail.recheck_clicked = self._recheck
         self.detail.setMinimumWidth(380)
         self.splitter.addWidget(list_card)
         self.splitter.addWidget(self.detail)
@@ -322,6 +408,9 @@ class TicketsPage(Page):
         ticket = self.detail.ticket
         if ticket is None or ticket.facts is None or status == ticket.status:
             return
+        if status in MEASURED_ONLY_STATUSES:  # only a measured re-check closes a ticket as verified
+            self.detail.show_ticket(ticket)
+            return
         updated = self.services.ctx.tickets.set_status(ticket, TicketStatus(status))
         self.refresh()
         self.select_ticket(updated.id)
@@ -369,3 +458,43 @@ class TicketsPage(Page):
             self.services.notify(f"Kept the template summary: {str(exc)[:160]}")
 
         run_in_background(lambda: service.improve_with_ai(ticket), done, failed, receiver=self.detail)
+
+    def _recheck(self) -> None:
+        """"IT says it's fixed": measure the problem again in the background, then say how it came out."""
+        ticket = self.detail.ticket
+        if ticket is None or self.detail.recheck_running_id is not None:  # one at a time: a double press is ignored
+            return
+        if not watch.can_recheck(ticket, utc_now()):
+            self.detail.show_watch()
+            return
+        service = self.services.ctx.tickets
+        self.detail.recheck_running_id = ticket.id
+        self.detail.recheck_progress = ""
+        self.detail.show_watch()
+
+        def progress(event) -> None:  # noqa: ANN001 — a TimelineEvent, delivered on the UI thread
+            self.detail.recheck_progress = getattr(event, "text", "") or ""
+            self.detail.show_watch()
+
+        def finish() -> None:
+            self.detail.recheck_running_id = None
+            self.detail.recheck_progress = ""
+
+        def done(updated: Ticket) -> None:
+            finish()
+            shown = self.detail.ticket.id if self.detail.ticket is not None else updated.id
+            self.refresh()
+            self.select_ticket(shown)  # the re-checked ticket, or whichever one the user moved to meanwhile
+            self.detail.show_watch()
+            self.services.notify(recheck_note(updated))
+
+        def failed(exc: Exception) -> None:
+            finish()
+            self.detail.show_watch()
+            if isinstance(exc, VerificationCancelled):  # the app is closing: nothing to say
+                return
+            self.services.notify(f"Couldn't re-check the ticket: {str(exc)[:160]}")
+
+        # on_event runs on the worker thread; ``report`` hands each event to ``progress`` on the UI thread.
+        run_with_progress(lambda report: service.recheck(ticket, on_event=report), progress, done, failed,
+                          receiver=self.detail)

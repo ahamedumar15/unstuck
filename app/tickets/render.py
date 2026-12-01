@@ -7,11 +7,14 @@ clearly labelled; the fact sections below it are always these deterministic ones
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from app.tickets import interview
 from app.tickets.content import CATEGORY_LABEL, triage_answers
 from app.tickets.models import TICKET_FIELDS, TicketFacts
+from app.tickets.watch import MAX_RECURRENCES, OUTCOME_LABEL, SHOWN_RECURRENCES
 
 LANGUAGE_NAME = {"en": "English", "si": "Sinhala", "ta": "Tamil"}
 VERDICT_LABEL = {"improved": "Improved", "unresolved": "Unresolved", "inconclusive": "Inconclusive",
@@ -76,8 +79,58 @@ def completeness(facts: TicketFacts) -> dict[str, Any]:
     }
 
 
+def _times(n: int) -> str:
+    return "1 time" if n == 1 else f"{n} times"
+
+
+def _at(event: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(event["occurred_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def since_prepared(events: Sequence[dict[str, Any]]) -> list[str]:
+    """The section "Since this ticket was prepared": the problem coming back, and each re-check after IT's fix."""
+    if not events:
+        return []
+    lines = ["## Since this ticket was prepared", ""]
+    recurrences = [e for e in events if e.get("kind") == "recurrence"]
+    if recurrences:
+        # at the cap no more are logged, so the count is a floor
+        count = _times(len(recurrences)) if len(recurrences) < MAX_RECURRENCES else f"{MAX_RECURRENCES} or more times"
+        lines += [f"Came back {count} (first {_when(_at(recurrences[0]))}, "
+                  f"last {_when(_at(recurrences[-1]))}). Unstuck's live monitor saw it cross its red limit again:", ""]
+        lines += [f"- {_when(_at(e))}: {(e.get('details') or {}).get('message', '')}"
+                  for e in recurrences[-SHOWN_RECURRENCES:][::-1]]
+        if len(recurrences) > SHOWN_RECURRENCES:
+            lines.append(f"- … {len(recurrences) - SHOWN_RECURRENCES} earlier (latest {SHOWN_RECURRENCES} shown)")
+        lines.append("")
+    for e in (e for e in events if e.get("kind") == "recheck"):
+        d = e.get("details") or {}
+        outcome = d.get("outcome", "")
+        lines += [f"### Re-check {_when(_at(e))}: {OUTCOME_LABEL.get(outcome, outcome)}", "",
+                  "_Measured after IT's fix, compared with the measurements of the problem taken when this ticket "
+                  "was prepared._", ""]
+        if d.get("explanation"):
+            lines += [d["explanation"], ""]
+        recent = int(d.get("recent_recurrences") or 0)
+        if outcome == "verified_fixed" and recent > 0:
+            lines += [f"It came back {_times(recent)} in the last 24 h; one quiet window may not catch an "
+                      "intermittent problem.", ""]
+        if outcome == "couldnt_tell" and d.get("reasons"):
+            lines += [f"- {r}" for r in d["reasons"]] + [""]
+        if d.get("comparisons"):
+            lines += ["| Measurement | Before | Now | Difference |", "| --- | --- | --- | --- |"]
+            lines += [f"| {'**' + _escape(c.get('label', '')) + '**' if c.get('primary') else _escape(c.get('label', ''))}"
+                      f" | {_escape(c.get('before_text', ''))} | {_escape(c.get('after_text', ''))} | "
+                      f"{_escape(c.get('delta_text', ''))} |" for c in d["comparisons"]]
+            lines.append("")
+    return lines
+
+
 def markdown(facts: TicketFacts, *, ai_summary: str | None = None, writer: str = "template",
-             status: str = "draft") -> str:
+             status: str = "draft", events: Sequence[dict[str, Any]] = ()) -> str:
     lines: list[str] = [f"# {title(facts)}", "", f"> {NOT_SUBMITTED}"]
     if facts.simulated:
         lines += [">", "> DEMO: simulated data, not measurements of a real laptop."]
@@ -98,6 +151,16 @@ def markdown(facts: TicketFacts, *, ai_summary: str | None = None, writer: str =
     if facts.language != "en":
         lines += [f"_Original words in {LANGUAGE_NAME.get(facts.language, facts.language)}, unchanged. "
                   "Everything else in this ticket is rendered in English from the same measurements._", ""]
+
+    if facts.user_report:
+        lines += ["## Reported by the user", ""]
+        for q in interview.QUESTIONS:
+            answer = facts.user_report.get(q.key)
+            if answer is None:
+                continue
+            label = "User-reported impact" if q.key == "impact" else interview.question_text(q.key, "en").rstrip("?")
+            lines.append(f"- **{label}:** {interview.answer_text(q.key, answer, 'en')}")
+        lines += ["", "_Reported by the user in the interview; not measured._", ""]
 
     lines += ["## Likely contributing factor (not a confirmed cause)", "", facts.factor or "—", ""]
     if facts.explanation:
@@ -138,6 +201,7 @@ def markdown(facts: TicketFacts, *, ai_summary: str | None = None, writer: str =
                           f"{_escape(c.before)} | {_escape(c.after)} | {_escape(c.difference)} |" for c in a.comparisons]
         lines.append("")
 
+    lines += since_prepared(events)
     lines += ["## Limitations", ""] + ([f"- {x}" for x in facts.limitations] or ["- None recorded."]) + [""]
     lines += ["## Suggested next investigation", ""] + [f"{i}. {s}" for i, s in enumerate(facts.next_steps, 1)] + [""]
 
@@ -153,7 +217,8 @@ def markdown(facts: TicketFacts, *, ai_summary: str | None = None, writer: str =
 
 
 def export_json(facts: TicketFacts, *, title_text: str, status: str, severity: str, summary_text: str,
-                ai_summary: str | None, writer: str) -> str:
+                ai_summary: str | None, writer: str, events: Sequence[dict[str, Any]] = (),
+                reference_focus: str | None = None) -> str:
     payload = {
         "ticket": {"id": facts.ticket_id, "title": title_text, "status": status, "severity": severity,
                    "created_at": facts.created_at.isoformat(), "summary": summary_text, "ai_summary": ai_summary,
@@ -161,5 +226,7 @@ def export_json(facts: TicketFacts, *, title_text: str, status: str, severity: s
                    "notice": NOT_SUBMITTED},
         "facts": facts.model_dump(mode="json"),
         "completeness": completeness(facts),
+        "events": list(events),
+        "reference_focus": reference_focus,
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)

@@ -82,6 +82,8 @@ class TicketFacts(BaseModel):
     attempts: list[ActionAttempt] = Field(default_factory=list)
     verdict: str | None = None  # latest verification verdict, if any fix was verified
     next_steps: list[str] = Field(default_factory=list)
+    user_report: dict[str, str] = Field(default_factory=dict)  # interview answers (keys), reported not measured
+    triage_version: int = 1  # 1 = the nine measured questions; 2 adds the four the user answers
 
     # ------------------------------------------------------------------ completeness
     def populated(self) -> dict[str, bool]:

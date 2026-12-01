@@ -8,6 +8,7 @@ more than the data supports.
 from __future__ import annotations
 
 import statistics
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
@@ -156,6 +157,20 @@ class TimelineEvent(BaseModel):
     at: datetime
     kind: str  # before | executed | observing (progress) | extended | after | verdict
     text: str
+
+
+@dataclass(frozen=True)
+class RecheckResult:
+    """The outcome of a "keep watching" re-check: the verdict against the diagnosis-time reference window,
+    and whether the problem is still present in the NOW (after) window. Texts are in the requested language."""
+
+    verdict: VerificationVerdict
+    still_present: bool
+    explanation: str
+    reasons: list[str]
+    comparisons: list[MetricComparison]
+    started_at: datetime
+    finished_at: datetime
 
 
 class VerificationResult(BaseModel):

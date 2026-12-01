@@ -57,16 +57,19 @@ def _comparisons(raw: list[dict[str, Any]]) -> list[Comparison]:
                        primary=bool(c.get("primary"))) for c in raw]
 
 
-def _finish(base: dict[str, Any], attempts: list[ActionAttempt]) -> TicketFacts:
+def _finish(base: dict[str, Any], attempts: list[ActionAttempt], *, user_report: dict[str, str] | None = None,
+            triage_version: int = 1) -> TicketFacts:
     verdicts = [a.verdict for a in attempts if a.verdict and a.verdict != "not_run"]
     verdict = verdicts[-1] if verdicts else None
     draft = TicketFacts(**base, attempts=attempts, verdict=verdict,
-                        severity=ticket_severity(base.get("diagnosis_severity"), verdict))
+                        severity=ticket_severity(base.get("diagnosis_severity"), verdict),
+                        user_report=dict(user_report or {}), triage_version=triage_version)
     return draft.model_copy(update={"next_steps": next_steps(draft)})
 
 
 # ---- saved sessions ----------------------------------------------------------------------------------------
-def facts_from_db(db: Database, session_id: str, ticket_id: str, created_at: datetime) -> TicketFacts:
+def facts_from_db(db: Database, session_id: str, ticket_id: str, created_at: datetime, *,
+                  user_report: dict[str, str] | None = None, triage_version: int = 1) -> TicketFacts:
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM diagnostic_sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None:
@@ -113,7 +116,7 @@ def facts_from_db(db: Database, session_id: str, ticket_id: str, created_at: dat
     )
     if lang != "en" and not english:  # older session without an English rendering: keep the original text
         base.update(ruled_out=list(diag.get("ruled_out") or []), limitations=list(diag.get("limitations") or []))
-    return _finish(base, attempts)
+    return _finish(base, attempts, user_report=user_report, triage_version=triage_version)
 
 
 # ---- the session on screen (demo mode) -------------------------------------------------------------------
@@ -129,7 +132,8 @@ class FlowRecord:
 
 
 def facts_from_memory(problem: str, diagnosis: Any, flows: Iterable[FlowRecord], ticket_id: str,
-                      created_at: datetime, session_started_at: datetime | None = None) -> TicketFacts:
+                      created_at: datetime, session_started_at: datetime | None = None, *,
+                      user_report: dict[str, str] | None = None, triage_version: int = 1) -> TicketFacts:
     lang = diagnosis.language
     english = diagnosis.english_text or {}
     attempts = []
@@ -163,4 +167,4 @@ def facts_from_memory(problem: str, diagnosis: Any, flows: Iterable[FlowRecord],
         ruled_out=list(english.get("ruled_out") or diagnosis.ruled_out),
         limitations=list(english.get("limitations") or diagnosis.limitations),
     )
-    return _finish(base, attempts)
+    return _finish(base, attempts, user_report=user_report, triage_version=triage_version)

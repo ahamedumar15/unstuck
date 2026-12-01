@@ -373,6 +373,7 @@ class TicketStatus(StrEnum):
     DRAFT = "draft"  # created by Unstuck, not sent anywhere
     SENT_BY_USER = "sent_by_user"  # the user says they copied/exported it into their helpdesk
     CLOSED = "closed"
+    CLOSED_VERIFIED = "closed_verified"  # a re-check confirmed the fix held
 
 
 class Ticket(BaseModel):
@@ -398,6 +399,8 @@ class Ticket(BaseModel):
     triage_answered: int | None = None
     triage_total: int | None = None
     updated_at: datetime | None = None
+    reference: dict[str, Any] | None = None  # what the ticket was about, for watching (focus, disk_mount, window, source)
+    events: list[dict[str, Any]] = []  # {"occurred_at": iso str, "kind": str, "details": dict}, oldest first
 
 
 class ActivityItem(BaseModel):

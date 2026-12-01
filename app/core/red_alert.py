@@ -32,6 +32,7 @@ class RedProblem:
     kind: RedKind
     title: str
     message: str  # one or two plain sentences
+    mount: str | None = None  # disk only: the drive's mount (e.g. "C:\\"), to match a ticket about that drive
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +66,7 @@ def red_problems(s: SystemSnapshot) -> dict[RedKind, RedProblem]:
         drive = disk.mount.rstrip("\\/")
         found[RedKind.DISK] = RedProblem(
             RedKind.DISK, f"Drive {drive} is almost full",
-            f"Drive {drive} is {disk.percent:.0f}% full, {_size(disk.available_gb)} free.")
+            f"Drive {drive} is {disk.percent:.0f}% full, {_size(disk.available_gb)} free.", disk.mount)
     return found
 
 

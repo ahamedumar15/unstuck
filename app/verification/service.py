@@ -26,11 +26,12 @@ from typing import Any, Protocol
 from app.actions.models import ActionPreview, ActionStatus, ExecutionResult
 from app.core.models import AuditActor, NetworkReport, ProcessInfo, SystemSnapshot, VerificationVerdict, utc_now
 from app.i18n import t
-from app.verification.compare import MIN_SAMPLES, Context, judge, sampling_quality
+from app.verification.compare import MIN_SAMPLES, RECHECK_STATUS, Context, judge, sampling_quality, still_present
 from app.verification.models import (
     Focus,
     MetricWindow,
     NetworkSample,
+    RecheckResult,
     Sample,
     Target,
     TargetSample,
@@ -155,9 +156,23 @@ class VerificationService:
                     self._sleep(0.2)
                 target_samples.append(self._read_target(target, preview.simulated, source))
         end = self._now()
-        return self._window("before", source, end - timedelta(seconds=cfg.before_s), end, preview,
-                            network_since=end - timedelta(seconds=cfg.before_network_s),
-                            target=target, target_samples=target_samples)
+        return self._preview_window("before", source, end - timedelta(seconds=cfg.before_s), end, preview,
+                                    network_since=end - timedelta(seconds=cfg.before_network_s),
+                                    target=target, target_samples=target_samples)
+
+    def current_snapshot(self) -> SystemSnapshot | None:
+        """The monitor's latest snapshot (None without a source), e.g. to pick a drive for a reference."""
+        source = self._source()
+        return source.snapshot() if source is not None else None
+
+    def capture_window(self, focus: Focus, since: datetime, until: datetime, *, disk_mount: str | None,
+                       simulated: bool, phase: str = "reference") -> MetricWindow | None:
+        """A window of the monitor's readings over [since, until] (None without a source). Used for the
+        diagnosis-time reference a later re-check compares against; the mount is the caller's choice."""
+        source = self._source()
+        if source is None:
+            return None
+        return self._window(phase, source, since, until, mount=disk_mount, simulated=simulated)
 
     # ------------------------------------------------------------------ after
     def observe(
@@ -201,8 +216,8 @@ class VerificationService:
             """Is the improvement already clear beyond doubt? Then there is no need to wait longer."""
             if not cfg.early_stop or source is None:
                 return False
-            partial = self._window("after", source, after_start, self._now(), preview, target=target,
-                                   target_samples=list(target_samples))
+            partial = self._preview_window("after", source, after_start, self._now(), preview, target=target,
+                                           target_samples=list(target_samples))
             if _primary_count(partial, focus) < MIN_SAMPLES[focus][1]:
                 return False
             verdict = judge(before, partial, ctx)
@@ -214,8 +229,8 @@ class VerificationService:
             return (primary.delta is not None and primary.min_change is not None
                     and abs(primary.delta) >= cfg.early_factor * primary.min_change)
 
-        early = self._wait_until(end, cfg, target, preview, source, target_samples, executed_at, on_event, lang,
-                                 decisive)
+        early = self._wait_until(end, cfg, target, preview.simulated, source, target_samples, executed_at, on_event,
+                                 lang, decisive)
         if early:
             event = TimelineEvent(at=self._now(), kind="early",
                                   text=t("tl.early", lang,
@@ -223,20 +238,11 @@ class VerificationService:
             timeline.append(event)
             on_event(event)
 
-        after = self._window("after", source, after_start, self._now(), preview, target=target,
-                             target_samples=target_samples)
-        need = MIN_SAMPLES[focus][1]
-        if source is not None and _primary_count(after, focus) < need and cfg.max_extension_s > 0:
-            extended = TimelineEvent(at=self._now(), kind="extended",
-                                     text=t("tl.extended", lang, seconds=round(cfg.max_extension_s)))
-            timeline.append(extended)
-            on_event(extended)
-            limit = self._now() + timedelta(seconds=cfg.max_extension_s)
-            while self._now() < limit and _primary_count(after, focus) < need:
-                self._check_cancelled()
-                self._sleep(cfg.poll_s)
-                after = self._window("after", source, after_start, self._now(), preview, target=target,
-                                     target_samples=target_samples)
+        def measure() -> MetricWindow:
+            return self._preview_window("after", source, after_start, self._now(), preview, target=target,
+                                        target_samples=target_samples)
+
+        after = self._extend(measure(), measure, source, focus, cfg, lang, timeline, on_event)
 
         self._check_cancelled()
         after_event = TimelineEvent(at=after.ended_at, kind="after",
@@ -270,7 +276,24 @@ class VerificationService:
             history_id=result.history_id, verified_at=verified_at,
         )
 
-    def _wait_until(self, end: datetime, cfg: VerificationConfig, target: Target | None, preview: ActionPreview,
+    def _extend(self, after: MetricWindow, measure: Callable[[], MetricWindow], source: MetricSource | None,
+                focus: Focus, cfg: VerificationConfig, lang: str, timeline: list[TimelineEvent],
+                on_event: Callable[[TimelineEvent], None]) -> MetricWindow:
+        """Wait a little longer (up to ``max_extension_s``) when the primary metric has too few samples."""
+        need = MIN_SAMPLES[focus][1]
+        if source is not None and _primary_count(after, focus) < need and cfg.max_extension_s > 0:
+            extended = TimelineEvent(at=self._now(), kind="extended",
+                                     text=t("tl.extended", lang, seconds=round(cfg.max_extension_s)))
+            timeline.append(extended)
+            on_event(extended)
+            limit = self._now() + timedelta(seconds=cfg.max_extension_s)
+            while self._now() < limit and _primary_count(after, focus) < need:
+                self._check_cancelled()
+                self._sleep(cfg.poll_s)
+                after = measure()
+        return after
+
+    def _wait_until(self, end: datetime, cfg: VerificationConfig, target: Target | None, simulated: bool,
                     source: MetricSource | None, target_samples: list[TargetSample], executed_at: datetime,
                     on_event: Callable[[TimelineEvent], None], lang: str,
                     decisive: Callable[[], bool] = lambda: False) -> bool:
@@ -280,7 +303,7 @@ class VerificationService:
         while (now := self._now()) < end:
             self._check_cancelled()
             if target is not None and source is not None and now >= next_target:
-                target_samples.append(self._read_target(target, preview.simulated, source))
+                target_samples.append(self._read_target(target, simulated, source))
                 next_target = now + timedelta(seconds=cfg.target_every_s)
             if now >= next_progress:
                 elapsed = min(cfg.window_s, (now - executed_at).total_seconds())
@@ -288,31 +311,37 @@ class VerificationService:
                                        text=t("tl.observing", lang, elapsed=round(elapsed), seconds=round(cfg.window_s))))
                 next_progress = now + timedelta(seconds=cfg.progress_every_s)
                 if decisive():
-                    self._final_target(target, preview, source, target_samples)
+                    self._final_target(target, simulated, source, target_samples)
                     return True
             self._sleep(max(0.01, min(cfg.poll_s, (end - now).total_seconds())))
-        self._final_target(target, preview, source, target_samples)
+        self._final_target(target, simulated, source, target_samples)
         return False
 
-    def _final_target(self, target: Target | None, preview: ActionPreview, source: MetricSource | None,
+    def _final_target(self, target: Target | None, simulated: bool, source: MetricSource | None,
                       target_samples: list[TargetSample]) -> None:
         if target is not None and source is not None:
-            target_samples.append(self._read_target(target, preview.simulated, source))  # final state
+            target_samples.append(self._read_target(target, simulated, source))  # final state
 
     # ------------------------------------------------------------------ helpers
-    def _window(self, phase: str, source: MetricSource | None, since: datetime, until: datetime,
-                preview: ActionPreview, *, network_since: datetime | None = None, target: Target | None = None,
-                target_samples: list[TargetSample] | None = None) -> MetricWindow:
+    def _preview_window(self, phase: str, source: MetricSource | None, since: datetime, until: datetime,
+                        preview: ActionPreview, *, network_since: datetime | None = None,
+                        target: Target | None = None, target_samples: list[TargetSample] | None = None) -> MetricWindow:
+        """A window for a fix: the drive is the one the fix acts on."""
+        mount = _disk_mount(preview, source, until) if source is not None else None
+        return self._window(phase, source, since, until, mount=mount, simulated=preview.simulated,
+                            network_since=network_since, target=target, target_samples=target_samples)
+
+    def _window(self, phase: str, source: MetricSource | None, since: datetime, until: datetime, *,
+                mount: str | None, simulated: bool, network_since: datetime | None = None,
+                target: Target | None = None, target_samples: list[TargetSample] | None = None) -> MetricWindow:
         enabled = self._network_enabled()
         if source is None:
             return MetricWindow(phase=phase, started_at=since, ended_at=until, network_checks_enabled=enabled,
-                                target=target, target_samples=list(target_samples or []),
-                                simulated=preview.simulated)
+                                target=target, target_samples=list(target_samples or []), simulated=simulated)
 
         def series(key: str) -> list[Sample]:
             return [Sample(at=at, value=v) for at, v in source.timeline(key, since, until)]
 
-        mount = _disk_mount(preview, source, until)
         disk = [Sample(at=at, value=d[mount]) for at, d in source.disk_timeline(since, until)
                 if mount is not None and mount in d]
         reports = source.network_timeline(network_since or since, until)
@@ -327,7 +356,7 @@ class VerificationService:
                                    latency_ms=r.latency_ms, failure_percent=r.connection_loss_percent,
                                    attempts=r.attempts) for r in reports if r.checked_at is not None],
             network_checks_enabled=enabled, target=target, target_samples=list(target_samples or []),
-            simulated=preview.simulated,
+            simulated=simulated,
         )
 
     def _read_target(self, target: Target, simulated: bool, source: MetricSource) -> TargetSample:
@@ -346,6 +375,44 @@ class VerificationService:
             cpu = next((p.cpu_percent for p in source.top_processes()
                         if p.pid == target.pid and p.name.lower() == target.name.lower()), None)
         return TargetSample(at=at, running=running, memory_mb=memory, cpu_percent=cpu)
+
+    # ------------------------------------------------------------------ re-check
+    def observe_recheck(self, reference: MetricWindow, focus: Focus, *, lang: str = "en",
+                        on_event: Callable[[TimelineEvent], None] = lambda event: None) -> RecheckResult:
+        """Blocking ("keep watching"): measure the NOW window and judge it against the diagnosis-time
+        ``reference``. Run it on a worker thread. No settle period (nothing was just changed), the same
+        extension rule as ``observe``, never an early stop. Raises VerificationCancelled on shutdown."""
+        cfg = self.config
+        source = self._source()
+        started_at = self._now()
+        end = started_at + timedelta(seconds=cfg.window_s)
+        simulated, mount = reference.simulated, reference.disk_mount
+        timeline: list[TimelineEvent] = []
+        samples: list[TargetSample] = []  # no target process in a re-check
+
+        def measure() -> MetricWindow:
+            return self._window("after", source, started_at, self._now(), mount=mount, simulated=simulated)
+
+        if source is not None:  # without measurements there is nothing to wait for
+            self._wait_until(end, cfg, None, simulated, source, samples, started_at, on_event, lang)
+        after = self._extend(measure(), measure, source, focus, cfg, lang, timeline, on_event)
+        self._check_cancelled()
+        after_event = TimelineEvent(at=after.ended_at, kind="after",
+                                    text=t("tl.after", lang, count=_primary_count(after, focus),
+                                           seconds=round(after.duration_s)))
+        on_event(after_event)
+
+        before = reference.model_copy(update={"phase": "before"})
+        before = before.model_copy(update={"quality": sampling_quality(before, focus,
+                                                                        max(1.0, reference.duration_s))})
+        after = after.model_copy(update={"quality": sampling_quality(after, focus, cfg.window_s)})
+        judgement = judge(before, after, Context(focus=focus, lang=lang, execution_status=RECHECK_STATUS))
+        finished_at = self._now()
+        on_event(TimelineEvent(at=finished_at, kind="verdict",
+                               text=t("tl.verdict", lang, verdict=t(f"verdict.{judgement.verdict.value}", lang))))
+        return RecheckResult(verdict=judgement.verdict, still_present=still_present(after, focus),
+                             explanation=judgement.explanation, reasons=judgement.reasons,
+                             comparisons=judgement.comparisons, started_at=started_at, finished_at=finished_at)
 
     # ------------------------------------------------------------------ recording
     def observe_and_record(self, preview: ActionPreview, result: ExecutionResult,

@@ -111,8 +111,12 @@ key can only be set in the environment or `.env`.
 - **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
   the one click that runs it (then it's verified before/after). **Details** shows the full dry run; **Ask Unstuck
   about this** opens the assistant. When nothing is wrong, it says so.
-- **IT tickets:** when a fix doesn't help (or there's no safe fix), press **Prepare IT ticket**. Review it on
-  **IT Tickets**, then Copy or export it into your helpdesk. Unstuck never sends it anywhere.
+- **IT tickets:** when a fix doesn't help (or there's no safe fix), press **Prepare IT ticket**:
+  four short questions about how the problem looks to you appear (tap an answer, or skip them all). Review the
+  ticket on **IT Tickets**, then Copy or export it into your helpdesk. Unstuck never sends it anywhere. For 14
+  days it keeps watching for the same problem and notes on the ticket each time it comes back. When IT says it's
+  fixed, press **IT says it's fixed – check now**: Unstuck measures again, and only closes the ticket as
+  verified fixed if the problem is measurably gone.
 - **Productivity** (`Ctrl+6`) shows measured metrics. Enter your team's survey baselines there; time saved
   is only estimated against them.
 - **Verification** appears under every executed fix: a live timeline while it measures, then the

@@ -90,3 +90,35 @@ def test_transaction_rolls_back_on_error(db: Database) -> None:
             raise RuntimeError("boom")
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM weekly_metrics").fetchone()[0] == 0
+
+
+
+def test_migration_5_adds_ticket_events(tmp_path: Path) -> None:
+    fresh = Database(tmp_path / "fresh.db")
+    fresh.initialize()
+    assert fresh.latest_version >= 5
+    assert "ticket_events" in fresh.table_names()
+    assert "ticket_events" in EXPECTED_TABLES
+    with fresh.connect() as conn:
+        assert "reference_json" in {r["name"] for r in conn.execute("PRAGMA table_info(tickets)")}
+
+    # A database that stopped at v4 (with an existing ticket) upgrades in place.
+    v4 = tuple(m for m in MIGRATIONS if m.version <= 4)
+    old = Database(tmp_path / "old.db", migrations=v4)
+    old.initialize()
+    assert "ticket_events" not in old.table_names()
+    with old.connect() as conn:
+        conn.execute(
+            "INSERT INTO tickets (id, created_at, title, severity, summary, evidence_json, body_markdown) "
+            "VALUES ('T-old', '2026-01-01T00:00:00+00:00', 't', 'low', 's', '[]', 'b')"
+        )
+    upgraded = Database(old.path)
+    assert upgraded.initialize() == [5]
+    assert "ticket_events" in upgraded.table_names()
+    with upgraded.connect() as conn:
+        assert "reference_json" in {r["name"] for r in conn.execute("PRAGMA table_info(tickets)")}
+        assert conn.execute("SELECT reference_json FROM tickets WHERE id = 'T-old'").fetchone()[0] is None
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO ticket_events (ticket_id, occurred_at, kind, details_json) VALUES ('T-old', 'x', 'bogus', '{}')"
+            )

@@ -400,6 +400,8 @@ def test_an_unanswered_ticket_offer_keeps_the_conversation_from_being_replaced(
     [offer] = page.ticket_offers
     assert offer.ticket is None and page.has_work_in_flight()  # waiting for the user's answer
     qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)  # answered
+    assert offer.ticket is None and page.has_work_in_flight()  # the questions are still open
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
     assert offer.ticket is not None and not page.has_work_in_flight()
 
 
@@ -978,6 +980,7 @@ def test_unresolved_fix_offers_a_ticket_from_the_real_session(qtbot, window, ctx
     [offer] = page.ticket_offers
     assert "did not show improvement" in offer.text_label.text()
     qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
     assert offer.ticket is not None and offer.ticket.fields_populated == 12
     assert "has not been sent anywhere" in offer.text_label.text()
     assert "Gemini not available" in offer.status_label.text()  # offline test: the template ticket
@@ -1023,8 +1026,197 @@ def test_no_safe_fix_offer_and_fix_it_points_to_it(qtbot, window, ctx: AppContex
     assert _messages(page)[-1].text_label.text().startswith("There is no safe automatic fix")
     assert offer.ticket is None and ctx.repos.tickets.list_recent() == []  # never created without the button
     qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    assert ctx.repos.tickets.list_recent() == []  # the questions first: still nothing created
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
     [ticket] = ctx.repos.tickets.list_recent()
     assert ticket.category == "high_cpu" and ticket.session_id is not None
+
+
+# --- the interview in the offer card -----------------------------------------------------------
+
+
+def _no_safe_fix_offer(qtbot, window, ctx: AppContext, fake_backend, lang: str | None = None):  # noqa: ANN001, ANN202
+    from app.config import Language
+
+    _sustain_cpu(ctx, fake_backend)  # no app busy enough to close safely: an offer to hand it to IT
+    page = _assistant(window)
+    if lang is not None:
+        page.language_combo.setCurrentIndex(page.language_combo.findData(Language(lang)))
+    page.send("My laptop is very slow")
+    _wait_diagnosis(qtbot, page)
+    [offer] = page.ticket_offers
+    return page, offer
+
+
+def _meter(offer) -> tuple[int, int]:  # noqa: ANN001
+    import re
+
+    n, total = re.fullmatch(r"IT-ready: (\d+) of (\d+)", offer.meter_label.text()).groups()
+    return int(n), int(total)
+
+
+def test_prepare_starts_interview_then_creates_with_answers(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    reason = offer.text_label.text()
+    started = []
+    offer.interview_started.connect(lambda: started.append(True))
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    assert started == [True] and offer.progress_label.text() == "Question 1 of 4"
+    assert offer.question_label.text() == "When did this start?" and offer.create_button.isHidden()
+    assert offer.text_label.text() == reason  # the reason text stays above the stepper
+    qtbot.mouseClick(offer.skip_button, Qt.MouseButton.LeftButton)
+    assert offer.progress_label.text() == "Question 2 of 4"
+    chip = offer.answer_buttons["cannot_work"]
+    assert chip.text() == "I can't work" and chip.accessibleName() == "I can't work"
+    qtbot.mouseClick(chip, Qt.MouseButton.LeftButton)
+    assert offer.report == {"impact": "cannot_work"} and offer.progress_label.text() == "Question 3 of 4"
+    assert ctx.repos.tickets.list_recent() == []  # nothing is written before the questions are over
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
+    [ticket] = ctx.repos.tickets.list_recent()
+    assert ticket.facts["user_report"] == {"impact": "cannot_work"}
+    assert offer.ticket is not None and offer.ticket.id == ticket.id
+    assert not offer.skip_button.isEnabled() and not offer.skip_all_button.isEnabled()
+    assert ticket.reference is not None and offer.watching_label.isVisibleTo(offer)
+    assert offer.watching_label.text() == "Unstuck will keep watching for this problem."
+
+
+def test_answering_every_question_creates_once(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    reports = []
+    offer.create_clicked.connect(reports.append)
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    for answer in ("earlier_today", "slowing_down", "keeps_coming_back", "update"):
+        qtbot.mouseClick(offer.answer_buttons[answer], Qt.MouseButton.LeftButton)
+    expected = {"started": "earlier_today", "impact": "slowing_down", "recurring": "keeps_coming_back",
+                "changed": "update"}
+    assert reports == [expected]
+    offer.skip_all()  # over already: nothing more is sent
+    offer.answer("impact", "annoying")
+    assert reports == [expected] and len(ctx.repos.tickets.list_recent()) == 1
+
+
+def test_skip_questions_creates_immediately(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
+    [ticket] = ctx.repos.tickets.list_recent()
+    assert ticket.facts["user_report"] == {} and offer.ticket is not None
+
+
+def test_meter_counts_answers(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    n, total = _meter(offer)
+    assert total == 13 and 0 < n <= 9  # the measured part only
+    qtbot.mouseClick(offer.skip_button, Qt.MouseButton.LeftButton)  # a skip adds nothing
+    assert _meter(offer) == (n, 13)
+    qtbot.mouseClick(offer.answer_buttons["annoying"], Qt.MouseButton.LeftButton)
+    assert _meter(offer) == (n + 1, 13)
+
+
+def test_open_interview_keeps_conversation(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(offer.answer_buttons["just_now"], Qt.MouseButton.LeftButton)
+    assert page.has_work_in_flight()  # the stepper is open: the chat must not be replaced
+    window.shell.popup.hide()  # the user closes the chat mid-interview
+    window.shell.open_chat()
+    assert offer in page.ticket_offers and offer.progress_label.text() == "Question 2 of 4"
+    assert ctx.repos.tickets.list_recent() == []  # never created silently
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
+    assert not page.has_work_in_flight()
+
+
+def test_question_is_spoken(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    from app.tickets.interview import answer_text, question_text
+
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend, lang="si")
+    spoken = []
+    page.voice.speak = lambda text, lang: spoken.append((text, lang))
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    assert spoken == [(question_text("started", "si"), "si")]
+    assert offer.answer_buttons["just_now"].text() == answer_text("started", "just_now", "si")
+    qtbot.mouseClick(offer.skip_button, Qt.MouseButton.LeftButton)
+    assert spoken[-1] == (question_text("impact", "si"), "si")
+
+
+def test_each_question_stops_the_previous_speech(qtbot, window, ctx: AppContext, fake_backend) -> None:
+    from app.tickets.interview import question_text
+
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    calls: list[str] = []
+    page.voice.speak = lambda text, lang: calls.append(f"speak:{text}")
+    page.voice.stop_speaking = lambda: calls.append("stop")
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(offer.skip_button, Qt.MouseButton.LeftButton)
+    assert calls == ["stop", f"speak:{question_text('started', 'en')}",
+                     "stop", f"speak:{question_text('impact', 'en')}"]
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)  # finished: the last question goes quiet
+    assert calls[-1] == "stop" and offer.ticket is not None
+
+
+def test_unsaved_session_fails_before_the_questions(qtbot, window, ctx: AppContext, fake_backend,
+                                                    monkeypatch) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    for turn in page.turns.values():
+        turn["session_id"] = None  # the session could not be saved
+    captures = []
+    monkeypatch.setattr(ctx.tickets, "capture_reference", lambda *a, **k: captures.append(a))
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    assert offer.status_label.text() == "This session wasn't saved, so a ticket can't be generated from it."
+    assert offer.stepper.isHidden() and offer.progress_label.text() != "Question 1 of 4"
+    assert offer.create_button.isVisibleTo(offer) and captures == []
+    assert ctx.repos.tickets.list_recent() == []
+
+
+def _sentinel_reference():  # noqa: ANN202
+    from tests.test_ticket_watch import _window
+
+    from app.tickets.watch import TicketReference
+    from app.verification.models import Focus
+
+    return TicketReference(focus=Focus.CPU, window=_window(cpu=77.0), source="fix_after")
+
+
+def test_reference_captured_at_open_is_the_one_stored(qtbot, window, ctx: AppContext, fake_backend,
+                                                      monkeypatch) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    sentinel = _sentinel_reference()
+    built_first = []
+
+    def capture(diagnosis, *, session_id):  # noqa: ANN001, ANN202
+        built_first.append(ctx._verification is not None)  # noqa: SLF001 — built on the UI thread, not here
+        return sentinel
+
+    ctx._verification = None  # noqa: SLF001
+    monkeypatch.setattr(ctx.tickets, "capture_reference", capture)
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    [turn] = [t for t in page.turns.values() if t["diagnosis"].language == offer.lang]
+    qtbot.waitUntil(lambda: turn.get("reference") is not None, timeout=5000)
+    assert built_first == [True]
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
+    [ticket] = ctx.repos.tickets.list_recent()
+    assert ticket.reference == sentinel.model_dump(mode="json") and ticket.reference["source"] == "fix_after"
+
+
+def test_reference_capture_failure_still_creates_the_ticket(qtbot, window, ctx: AppContext, fake_backend,
+                                                            monkeypatch) -> None:
+    page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
+    calls = []
+
+    def broken(diagnosis, *, session_id):  # noqa: ANN001, ANN202
+        calls.append(session_id)
+        raise RuntimeError("sensor gone")
+
+    monkeypatch.setattr(ctx.tickets, "capture_reference", broken)
+    qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: calls != [], timeout=5000)
+    qtbot.wait(50)  # let the failure reach the UI thread
+    qtbot.mouseClick(offer.skip_all_button, Qt.MouseButton.LeftButton)
+    [ticket] = ctx.repos.tickets.list_recent()
+    assert offer.ticket is not None and offer.ticket.id == ticket.id
+    assert ticket.reference is not None and ticket.reference["focus"] == "cpu"  # captured at write time instead
+    assert not page.busy and offer in page.ticket_offers  # the chat carries on
 
 
 def test_productivity_page_shows_measured_metrics_and_takes_survey_baselines(qtbot, window, ctx: AppContext) -> None:
@@ -1066,3 +1258,215 @@ def test_greeting_gets_a_short_reply_without_diagnosing(qtbot, window, ctx: AppC
     assert ctx.repos.sessions.recent_activity() == []  # nothing measured, nothing saved
     page.send("hi my laptop is slow")
     _wait_diagnosis(qtbot, page)
+
+
+# --- IT tickets: keep watching and the re-check --------------------------------------------------------------
+
+
+def _tickets_page(window):  # noqa: ANN001, ANN202
+    window.navigate(PageKey.TICKETS, animate=False)
+    return window.pages[PageKey.TICKETS]
+
+
+def _row_meta(page, ticket_id: str) -> str:  # noqa: ANN001
+    row = page.tickets.index(next(t for t in page.tickets if t.id == ticket_id))
+    return page.list.itemWidget(page.list.item(row)).meta_label.text()
+
+
+def test_recheck_button_visibility(window, ctx: AppContext) -> None:
+    from tests.test_ticket_watch import _reference, _ticket
+
+    from app.verification.models import Focus
+
+    page = _tickets_page(window)
+    watched = _ticket(ctx, 1)
+    no_window = _ticket(ctx, 2, reference=_reference(Focus.CPU))  # watched, but nothing to compare against
+    closed = _ticket(ctx, 3, status="closed")
+    old = _ticket(ctx, 4, reference=None)  # prepared before watching existed
+    page.refresh()
+    detail = page.detail
+
+    page.select_ticket(watched.id)
+    assert detail.recheck_button.isVisibleTo(detail)
+    assert detail.recheck_button.text() == "IT says it's fixed – check now" and detail.recheck_button.isEnabled()
+    assert detail.watch_label.isVisibleTo(detail) and detail.watch_label.text().startswith("Watching since ")
+    assert "Watching" in _row_meta(page, watched.id)
+
+    page.select_ticket(no_window.id)
+    assert not detail.recheck_button.isVisibleTo(detail)
+    assert detail.watch_label.isVisibleTo(detail)
+    assert ("Unstuck didn't record enough measurements of the problem to compare against"
+            in detail.watch_label.text())
+
+    for ticket in (closed, old):
+        page.select_ticket(ticket.id)
+        assert not detail.recheck_button.isVisibleTo(detail) and not detail.watch_label.isVisibleTo(detail)
+        assert "Watching" not in _row_meta(page, ticket.id)
+
+
+def test_list_row_counts_recurrences(window, ctx: AppContext) -> None:
+    from tests.test_ticket_watch import _cpu_episode, _ticket
+
+    page = _tickets_page(window)
+    ticket = _ticket(ctx, 1)
+    ctx.tickets.note_recurrence(_cpu_episode())
+    ctx.tickets.note_recurrence(_cpu_episode())
+    page.refresh()
+    assert "Came back 2×" in _row_meta(page, ticket.id)
+
+
+def test_closed_verified_label_in_list(window, ctx: AppContext) -> None:
+    from tests.test_ticket_watch import _ticket
+
+    page = _tickets_page(window)
+    ticket = _ticket(ctx, 1, status="closed_verified")
+    page.refresh()
+    page.select_ticket(ticket.id)
+    assert "Closed · verified fixed" in _row_meta(page, ticket.id)
+    detail = page.detail
+    assert detail.status_pill.text() == "Closed · verified fixed"
+    assert detail.status_combo.currentText() == "Closed · verified fixed"
+    # only a measured re-check may set it: the user can't pick it
+    index = detail.status_combo.findData("closed_verified")
+    assert not detail.status_combo.model().item(index).isEnabled()
+    assert not detail.recheck_button.isVisibleTo(detail)
+
+
+def _recheck_setup(window, ctx: AppContext, monkeypatch, fake):  # noqa: ANN001, ANN202
+    from tests.test_ticket_watch import _ticket
+
+    ctx._verification = fake  # noqa: SLF001
+    page = _tickets_page(window)
+    ticket = _ticket(ctx, 1)
+    page.refresh()
+    page.select_ticket(ticket.id)
+    notes: list[str] = []
+    monkeypatch.setattr(page.services, "notify", notes.append)
+    return page, ticket, notes
+
+
+def test_recheck_button_disabled_while_running(qtbot, window, ctx: AppContext, monkeypatch) -> None:
+    import threading
+
+    from tests.test_ticket_watch import FakeVerification
+
+    from app.verification.models import TimelineEvent
+
+    page, ticket, notes = _recheck_setup(window, ctx, monkeypatch,
+                                         FakeVerification(verdict=VerificationVerdict.IMPROVED))
+    release = threading.Event()
+    calls: list[str] = []
+    real = ctx.tickets.recheck
+
+    def slow(t, *, on_event=lambda e: None):  # noqa: ANN001, ANN202
+        calls.append(t.id)
+        on_event(TimelineEvent(at=utc_now(), kind="observing", text="Measuring: 20 s left"))
+        assert release.wait(10)
+        return real(t, on_event=on_event)
+
+    monkeypatch.setattr(ctx.tickets, "recheck", slow)
+    button = page.detail.recheck_button
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert not button.isEnabled()
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)  # a second quick press is ignored
+    page._recheck()  # noqa: SLF001 — even called directly, a running check is not started twice
+    qtbot.waitUntil(lambda: page.detail.watch_label.text() == "Measuring: 20 s left", timeout=5000)
+    page.refresh()  # refreshing the list while it runs keeps the button disabled
+    page.select_ticket(ticket.id)
+    assert not page.detail.recheck_button.isEnabled()
+    release.set()
+    qtbot.waitUntil(lambda: notes == ["Verified fixed: ticket closed."], timeout=5000)
+    assert calls == [ticket.id]
+    assert page.detail.ticket.id == ticket.id and page.detail.ticket.status == "closed_verified"
+    assert not page.detail.recheck_button.isVisibleTo(page.detail)
+    assert "Closed · verified fixed" in _row_meta(page, ticket.id)
+
+
+@pytest.mark.parametrize(("verdict", "still", "note"), [
+    (VerificationVerdict.IMPROVED, True, "Better, but still high."),
+    (VerificationVerdict.UNRESOLVED, True, "Still happening."),
+    (VerificationVerdict.INCONCLUSIVE, True, "Couldn't tell: note"),
+])
+def test_recheck_that_does_not_close_offers_check_again(qtbot, window, ctx: AppContext, monkeypatch,
+                                                         verdict, still, note) -> None:
+    from tests.test_ticket_watch import FakeVerification
+
+    page, ticket, notes = _recheck_setup(window, ctx, monkeypatch,
+                                         FakeVerification(verdict=verdict, still_present=still))
+    qtbot.mouseClick(page.detail.recheck_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: notes == [note], timeout=5000)
+    detail = page.detail
+    assert detail.ticket.id == ticket.id and detail.ticket.status == "draft"
+    assert detail.recheck_button.isVisibleTo(detail) and detail.recheck_button.isEnabled()
+    assert detail.recheck_button.text() == "Check again"
+
+
+def test_recheck_cancelled_resets_quietly(qtbot, window, ctx: AppContext, monkeypatch) -> None:
+    from tests.test_ticket_watch import FakeVerification
+
+    page, ticket, notes = _recheck_setup(window, ctx, monkeypatch, FakeVerification(cancel=True))
+    button = page.detail.recheck_button
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(button.isEnabled, timeout=5000)
+    assert button.text() == "IT says it's fixed – check now" and notes == []
+    assert ctx.repos.tickets.get(ticket.id).events == []
+
+
+def test_list_row_at_recurrence_cap_says_20_plus(window, ctx: AppContext) -> None:
+    from tests.test_ticket_watch import _cpu_episode, _ticket
+
+    page = _tickets_page(window)
+    ticket = _ticket(ctx, 1)
+    for _ in range(21):
+        ctx.tickets.note_recurrence(_cpu_episode())
+    page.refresh()
+    assert "Came back 20+×" in _row_meta(page, ticket.id)
+
+
+def test_recheck_verified_but_user_changed_status_keeps_it(qtbot, window, ctx: AppContext, monkeypatch) -> None:
+    from tests.test_ticket_watch import FakeVerification
+
+    from app.core.models import TicketStatus
+
+    fake = FakeVerification(verdict=VerificationVerdict.IMPROVED)
+    page, ticket, notes = _recheck_setup(window, ctx, monkeypatch, fake)
+    fake.during = lambda: ctx.tickets.set_status(ticket, TicketStatus.SENT_BY_USER)
+    qtbot.mouseClick(page.detail.recheck_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: notes == ["Measured as fixed; your status was kept."], timeout=5000)
+    assert ctx.repos.tickets.get(ticket.id).status == "sent_by_user"
+
+
+def _slow_recheck(ctx: AppContext, monkeypatch):  # noqa: ANN202
+    import threading
+
+    release = threading.Event()
+    real = ctx.tickets.recheck
+
+    def slow(t, *, on_event=lambda e: None):  # noqa: ANN001, ANN202
+        assert release.wait(10)
+        return real(t, on_event=on_event)
+
+    monkeypatch.setattr(ctx.tickets, "recheck", slow)
+    return release
+
+
+def test_recheck_finishing_keeps_the_ticket_the_user_moved_to(qtbot, window, ctx: AppContext, monkeypatch) -> None:
+    from tests.test_ticket_watch import FakeVerification, _ticket
+
+    page, ticket, notes = _recheck_setup(window, ctx, monkeypatch,
+                                         FakeVerification(verdict=VerificationVerdict.IMPROVED))
+    other = _ticket(ctx, 2)
+    page.refresh()
+    page.select_ticket(ticket.id)
+    release = _slow_recheck(ctx, monkeypatch)
+    qtbot.mouseClick(page.detail.recheck_button, Qt.MouseButton.LeftButton)
+    page.select_ticket(other.id)  # the user looks at another ticket while it measures
+    assert page.detail.ticket.id == other.id
+    button = page.detail.recheck_button
+    assert not button.isEnabled() and button.toolTip() == "Another re-check is running."
+    release.set()
+    qtbot.waitUntil(lambda: notes == ["Verified fixed: ticket closed."], timeout=5000)
+    assert page.detail.ticket.id == other.id
+    assert page.tickets[page.list.currentRow()].id == other.id
+    assert button.isEnabled() and button.toolTip() != "Another re-check is running."
+    assert "Closed · verified fixed" in _row_meta(page, ticket.id)

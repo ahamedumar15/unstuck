@@ -134,7 +134,9 @@ class AppContext:
     def tickets(self) -> TicketService:
         """Evidence-backed IT tickets (local drafts; never submitted anywhere)."""
         if self._tickets is None:
-            self._tickets = TicketService(self.db, self.repos, lambda: self.settings)
+            # the verification service is built lazily (and tests may replace it): hand over a getter
+            self._tickets = TicketService(self.db, self.repos, lambda: self.settings,
+                                          verification=lambda: self.verification)
         return self._tickets
 
     @property

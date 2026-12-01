@@ -25,8 +25,17 @@ from app.database.repositories import (
     ProductivityRepository,
 )
 from app.metrics.productivity import Baseline, ProductivityTracker, format_duration
-from app.verification.compare import Context, judge
-from app.verification.models import Focus, MetricWindow, NetworkSample, Outcome, Sample, Target, TargetSample
+from app.verification.compare import Context, judge, shows_problem, still_present
+from app.verification.models import (
+    Focus,
+    MetricWindow,
+    NetworkSample,
+    Outcome,
+    RecheckResult,
+    Sample,
+    Target,
+    TargetSample,
+)
 from app.verification.service import VerificationCancelled, VerificationConfig, VerificationService, focus_for
 from tests.fakes import FakeActionOps
 
@@ -468,6 +477,154 @@ def test_cancelled_observation_records_nothing() -> None:
     svc.cancel()
     with pytest.raises(VerificationCancelled):
         svc.observe(preview_for("close_app", category="high_cpu"), executed(clock), None)
+
+
+# ---- re-check: window capture, observe_recheck, evidence helpers --------------------------------------
+def ref_window(**kw) -> MetricWindow:  # noqa: ANN003
+    return window("reference", -15, 0, **kw)
+
+
+def test_shows_problem_thresholds() -> None:
+    assert not shows_problem(ref_window(cpu=series([49.0] * 10, -15)), Focus.CPU)
+    assert shows_problem(ref_window(cpu=series([60.0] * 10, -15)), Focus.CPU)
+    assert not shows_problem(ref_window(cpu=series([90.0] * 3, -15)), Focus.CPU)  # too few samples
+    assert not shows_problem(ref_window(memory=series([74.0] * 10, -15)), Focus.MEMORY)
+    assert shows_problem(ref_window(memory=series([80.0] * 10, -15)), Focus.MEMORY)
+    low = ref_window(disk_total_gb=100.0, disk_free_gb=series([9.0], -5))  # under 10 GB
+    assert shows_problem(low, Focus.DISK)
+    pct = ref_window(disk_total_gb=100.0, disk_free_gb=series([12.0], -5))  # 12 % < 15 %
+    assert shows_problem(pct, Focus.DISK)
+    assert not shows_problem(ref_window(disk_total_gb=100.0, disk_free_gb=series([40.0], -5)), Focus.DISK)
+    assert not shows_problem(ref_window(disk_total_gb=None, disk_free_gb=series([12.0], -5)), Focus.DISK)
+    assert not shows_problem(ref_window(), Focus.DISK)  # no readings
+    last = ref_window(disk_total_gb=100.0, disk_free_gb=series([5.0, 40.0], -10, 5))  # only the last reading counts
+    assert not shows_problem(last, Focus.DISK)
+    online = [NetworkSample(at=at(-10 + i), state="online", internet_ok=True) for i in range(3)]
+    assert not shows_problem(ref_window(network=online), Focus.NETWORK)
+    degraded = online + [NetworkSample(at=at(-1), state="no_internet", internet_ok=False)]
+    assert shows_problem(ref_window(network=degraded), Focus.NETWORK)
+    assert not shows_problem(ref_window(network=degraded, network_checks_enabled=False), Focus.NETWORK)
+
+
+def test_still_present_uses_trigger() -> None:
+    assert not still_present(window("after", 0, 30, cpu=series([74.0] * 10, 0)), Focus.CPU)
+    assert still_present(window("after", 0, 30, cpu=series([75.0] * 10, 0)), Focus.CPU)
+    assert not still_present(window("after", 0, 30, memory=series([84.0] * 10, 0)), Focus.MEMORY)
+    assert still_present(window("after", 0, 30, memory=series([85.0] * 10, 0)), Focus.MEMORY)
+    assert not still_present(window("after", 0, 30), Focus.CPU)  # nothing measured: not "still present"
+    assert still_present(window("after", 0, 30, disk_total_gb=100.0, disk_free_gb=series([9.0, 9.0], 0, 5)),
+                         Focus.DISK)
+    assert not still_present(window("after", 0, 30, disk_total_gb=100.0, disk_free_gb=series([30.0, 30.0], 0, 5)),
+                             Focus.DISK)
+    bad = [NetworkSample(at=at(5), state="degraded", internet_ok=True)]
+    assert still_present(window("after", 0, 30, network=bad), Focus.NETWORK)
+    assert not still_present(window("after", 0, 30, network=[NetworkSample(at=at(5), state="online",
+                                                                           internet_ok=True)]), Focus.NETWORK)
+
+
+def test_recheck_context_adds_no_execution_note() -> None:
+    b, a = before_after(wobble(94, 15), [92.0] * 27)
+    plain = judge(b, a, Context(focus=Focus.CPU))
+    assert plain.verdict is VerificationVerdict.UNRESOLVED
+    assert any("doesn't show the problem is solved" in r for r in plain.reasons)
+    recheck = judge(b, a, Context(focus=Focus.CPU, execution_status="recheck"))
+    assert recheck.verdict is VerificationVerdict.UNRESOLVED
+    assert not any("The fix ran" in r or "did not complete" in r for r in recheck.reasons)
+
+
+def test_capture_window_reads_the_given_range_mount_and_flag() -> None:
+    clock = FakeTime()
+    source = FakeSource(clock, cpu=lambda s: 90.0, disk=lambda s: 8.0)
+    source.run_for(20)
+    svc = service(clock, source)
+    win = svc.capture_window(Focus.CPU, at(5), at(20), disk_mount="C:\\", simulated=True)
+    assert win is not None and win.phase == "reference" and win.simulated is True
+    assert win.disk_mount == "C:\\" and len(win.cpu) == 16 and win.cpu[0].at == at(5)
+    assert win.disk_free_gb and all(s.value == 8.0 for s in win.disk_free_gb)
+    other = svc.capture_window(Focus.CPU, at(5), at(20), disk_mount=None, simulated=False, phase="x")
+    assert other.phase == "x" and other.disk_free_gb == []
+    nothing = VerificationService(lambda: None, lambda simulated: FakeActionOps(), now=clock)
+    assert nothing.capture_window(Focus.CPU, at(5), at(20), disk_mount=None, simulated=False) is None
+
+
+def test_capture_before_unchanged_after_refactor() -> None:
+    clock = FakeTime()
+    source = FakeSource(clock, cpu=lambda s: 90.0, disk=lambda s: 20.0)
+    source.run_for(20)
+    svc = service(clock, source)
+    before = svc.capture_before(preview_for("clean_temp_files", category="low_disk",
+                                            target={"roots": ["C:\\Temp"]}))
+    assert before is not None and before.phase == "before" and before.simulated is False
+    assert before.disk_mount == "C:\\" and before.disk_free_gb
+    assert before.started_at == clock.now - timedelta(seconds=15) and len(before.cpu) == 16
+
+
+def recheck_service(clock: FakeTime, source: FakeSource, **cfg) -> VerificationService:  # noqa: ANN003
+    return service(clock, source, **{"window_s": 15.0, **cfg})
+
+
+def test_observe_recheck_improved_and_still_present() -> None:
+    reference = ref_window(cpu=series(wobble(95, 15), -15), memory_total_gb=16.0)
+    clock = FakeTime()
+    source = FakeSource(clock, cpu=lambda s: 30.0)
+    events = []
+    out = recheck_service(clock, source).observe_recheck(reference, Focus.CPU, on_event=events.append)
+    assert isinstance(out, RecheckResult)
+    assert out.verdict is VerificationVerdict.IMPROVED and out.still_present is False
+    assert out.started_at == T0 and out.finished_at >= T0 + timedelta(seconds=15)
+    assert [e.kind for e in events if e.kind != "observing"] == ["after", "verdict"]
+    assert any(e.kind == "observing" for e in events)
+    assert any(c.primary and c.key == "cpu" for c in out.comparisons)
+    assert not any("The fix ran" in r for r in out.reasons)
+
+    clock = FakeTime()
+    busy = FakeSource(clock, cpu=lambda s: 80.0)  # improved by 15 points, but still above the trigger
+    out = recheck_service(clock, busy).observe_recheck(reference, Focus.CPU)
+    assert out.verdict is VerificationVerdict.IMPROVED and out.still_present is True
+
+    clock = FakeTime()
+    stuck = FakeSource(clock, cpu=lambda s: 94.0)
+    out = recheck_service(clock, stuck).observe_recheck(reference, Focus.CPU)
+    assert out.verdict is VerificationVerdict.UNRESOLVED and out.still_present is True
+
+
+def test_observe_recheck_never_stops_early() -> None:
+    reference = ref_window(cpu=series(wobble(95, 15), -15))
+    clock = FakeTime()
+    source = FakeSource(clock, cpu=lambda s: 20.0)
+    out = recheck_service(clock, source).observe_recheck(reference, Focus.CPU, lang="en")
+    assert (out.finished_at - out.started_at).total_seconds() >= 15  # decisive improvement still waits the window
+
+
+def test_observe_recheck_extends_for_enough_samples_and_is_inconclusive_otherwise() -> None:
+    clock = FakeTime()
+
+    def report(s: float, now: datetime) -> NetworkReport:
+        return NetworkReport(state=NetworkState.ONLINE, checked_at=now, latency_ms=30.0,
+                             connection_loss_percent=0.0, attempts=4)
+
+    source = FakeSource(clock, cpu=lambda s: 20.0, network=report)
+    reference = ref_window(network=[NetworkSample(at=at(-10 + i * 5), state="no_internet", internet_ok=False)
+                                    for i in range(3)])
+    events = []
+    out = recheck_service(clock, source, window_s=5.0).observe_recheck(reference, Focus.NETWORK,
+                                                                       on_event=events.append)
+    assert any(e.kind == "extended" for e in events)
+    assert out.verdict is VerificationVerdict.IMPROVED and out.still_present is False
+
+    clock = FakeTime()
+    empty = FakeSource(clock, cpu=lambda s: 20.0)
+    thin = ref_window(cpu=series([95.0, 96.0], -15))  # too few reference samples
+    out = recheck_service(clock, empty).observe_recheck(thin, Focus.CPU)
+    assert out.verdict is VerificationVerdict.INCONCLUSIVE
+
+
+def test_observe_recheck_cancelled_raises() -> None:
+    clock = FakeTime()
+    svc = recheck_service(clock, FakeSource(clock, cpu=lambda s: 90.0))
+    svc.cancel()
+    with pytest.raises(VerificationCancelled):
+        svc.observe_recheck(ref_window(cpu=series(wobble(95, 15), -15)), Focus.CPU)
 
 
 # ---- executor integration and persistence --------------------------------------------------------------

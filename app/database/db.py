@@ -184,6 +184,25 @@ MIGRATIONS: tuple[Migration, ...] = (
         ALTER TABLE weekly_metrics ADD COLUMN improved_fixes INTEGER NOT NULL DEFAULT 0;
         """,
     ),
+    Migration(
+        version=5,
+        description="ticket watching: reference window and events",
+        sql="""
+        -- What a ticket was about when it was created (focus, disk mount, the numbers then), so the
+        -- app can keep watching for the same problem. Never rewritten by a normal ticket update.
+        ALTER TABLE tickets ADD COLUMN reference_json TEXT;
+
+        -- Things that happened to a ticket after it was created: the problem coming back, or a re-check.
+        CREATE TABLE ticket_events (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticket_id     TEXT NOT NULL,
+            occurred_at   TEXT NOT NULL,
+            kind          TEXT NOT NULL CHECK (kind IN ('recurrence','recheck')),
+            details_json  TEXT NOT NULL
+        );
+        CREATE INDEX idx_ticket_events_ticket ON ticket_events (ticket_id, occurred_at);
+        """,
+    ),
 )
 
 EXPECTED_TABLES = frozenset(
@@ -196,6 +215,7 @@ EXPECTED_TABLES = frozenset(
         "user_preferences",
         "productivity_runs",
         "baseline_measurements",
+        "ticket_events",
     }
 )
 

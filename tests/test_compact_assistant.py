@@ -183,6 +183,15 @@ def test_diagnosis_fix_verification_and_ticket_fit(qtbot, narrow: AssistantPage,
     [offer] = narrow.ticket_offers
     assert_fits(narrow, "ticket offer")
     offer.create_button.click()
+    assert_fits(narrow, "ticket interview")  # the stepper's chips wrap: no horizontal scroll
+    offer.answer_buttons["longer_ago"].click()
+    assert_fits(narrow, "ticket interview, second question")
+    offer.skip_button.click()
+    assert_fits(narrow, "ticket interview, third question")
+    offer.skip_button.click()
+    assert_fits(narrow, "ticket interview, last question")
+    offer.skip_all_button.click()
+    assert offer.ticket is not None
     assert_fits(narrow, "ticket created")
 
 

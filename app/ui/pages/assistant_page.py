@@ -8,6 +8,8 @@ Every decision is written to the audit log.
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -50,6 +52,8 @@ from app.ui.styles.theme import PALETTE, tint
 
 if TYPE_CHECKING:
     from app.ui.prepared_alert import PreparedAlert
+
+logger = logging.getLogger(__name__)
 
 LANGUAGE_OPTIONS: list[tuple[Language, str]] = [
     (Language.ENGLISH, "English"),
@@ -583,10 +587,17 @@ class AssistantPage(Page):
         if turn is None:
             return
         offer = TicketOffer(reason, turn["diagnosis"].language, simulated=turn["diagnosis"].is_simulated)
-        offer.create_clicked.connect(lambda s=slot, o=offer: self._create_ticket(s, o))
+        offer.interview_started.connect(lambda s=slot, o=offer: self._start_interview(s, o))
+        offer.question_shown.connect(lambda text, o=offer: self._speak_question(text, o.lang))
+        offer.create_clicked.connect(lambda report: self.voice.stop_speaking())  # the questions are over
+        offer.create_clicked.connect(lambda report, s=slot, o=offer: self._create_ticket(s, o, report))
         offer.view_clicked.connect(lambda: self.services.navigate(PageKey.TICKETS))
         slot.addWidget(offer)
         self.ticket_offers.append(offer)
+
+    def _speak_question(self, text: str, lang: str) -> None:
+        self.voice.stop_speaking()  # a quick answer moves on: never read two questions over each other
+        self.voice.speak(text, lang)
 
     def _flow_records(self, slot: QVBoxLayout) -> list:
         from app.tickets.facts import FlowRecord
@@ -599,19 +610,52 @@ class AssistantPage(Page):
                                               result=f.card.result, verification=f.verification))
         return records
 
-    def _create_ticket(self, slot: QVBoxLayout, offer: TicketOffer) -> None:
+    def _start_interview(self, slot: QVBoxLayout, offer: TicketOffer) -> None:
+        """"Prepare IT ticket": open the questions with the meter at what the evidence already answers, and
+        capture what the ticket is about (for watching) on a worker while the user answers."""
+        turn = self.turns[id(slot)]
+        tickets = self.services.ctx.tickets
+        diagnosis, session_id = turn["diagnosis"], turn["session_id"]
+        if not diagnosis.is_simulated and session_id is None:  # say so now, not after four questions
+            offer.set_failed("This session wasn't saved, so a ticket can't be generated from it.")
+            return
+        session = None if diagnosis.is_simulated else session_id  # demo sessions are never saved
+        try:
+            measured, total = tickets.triage_preview(session_id=session, problem=turn["problem"], diagnosis=diagnosis,
+                                                     flows=self._flow_records(slot), started_at=turn["started_at"])
+        except Exception:  # a ticket problem must never break the conversation: ask without the meter
+            logger.exception("Couldn't count the triage questions for the ticket meter")
+            measured, total = 0, 0
+        offer.start_interview(measured, total)
+        turn["reference"] = None  # None until captured: the ticket service then captures one when it writes
+
+        def captured(reference) -> None:  # noqa: ANN001
+            turn["reference"] = reference.model_dump(mode="json") if reference is not None else None
+
+        def failed(exc: Exception) -> None:  # the ticket is still written, with a reference captured at write time
+            logger.warning("Couldn't capture the ticket reference: %s", type(exc).__name__)
+
+        try:
+            self.services.ctx.verification  # noqa: B018 — build the lazy service here, never first on the worker
+        except Exception:  # the capture then fails on the worker and the ticket captures one when it writes
+            logger.warning("Couldn't start the verification service", exc_info=True)
+        run_in_background(lambda: tickets.capture_reference(diagnosis, session_id=session), captured, failed,
+                          receiver=offer)
+
+    def _create_ticket(self, slot: QVBoxLayout, offer: TicketOffer, report: dict[str, str] | None = None) -> None:
         turn = self.turns[id(slot)]
         tickets = self.services.ctx.tickets
         diagnosis = turn["diagnosis"]
+        reference = turn.get("reference")  # None if the capture hasn't finished: never wait for it
         try:
             if diagnosis.is_simulated:  # demo sessions are never saved: build from what's on screen
                 ticket = tickets.create_from_screen(turn["problem"], diagnosis, self._flow_records(slot),
-                                                    turn["started_at"])
+                                                    turn["started_at"], user_report=report, reference=reference)
             elif turn["session_id"] is None:
                 offer.set_failed("This session wasn't saved, so a ticket can't be generated from it.")
                 return
             else:
-                ticket = tickets.create_for_session(turn["session_id"])
+                ticket = tickets.create_for_session(turn["session_id"], user_report=report, reference=reference)
         except Exception as exc:  # a ticket problem must never break the conversation
             offer.set_failed(f"Couldn't prepare the ticket: {type(exc).__name__}")
             return

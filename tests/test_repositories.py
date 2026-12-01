@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.core.models import Ticket, TicketSeverity, VerificationVerdict, utc_now
+from app.core.models import Ticket, TicketSeverity, TicketStatus, VerificationVerdict, utc_now
 from app.database.db import Database
 from app.database.repositories import (
     DiagnosticSessionRepository,
@@ -101,3 +101,46 @@ def test_tickets_roundtrip(db: Database) -> None:
 def test_demo_tickets_are_never_persisted(db: Database) -> None:
     with pytest.raises(ValueError, match="demo"):
         TicketRepository(db).add(_ticket(is_demo=True))
+
+
+
+def test_ticket_reference_and_events_roundtrip(db: Database) -> None:
+    repo = TicketRepository(db)
+    ref = {"focus": "cpu", "disk_mount": None, "window": {"cpu_percent": 91.5}, "source": "diagnosis"}
+    repo.add(_ticket(reference=ref))
+    repo.add(_ticket(id="T-2", created_at=utc_now() + timedelta(seconds=1)))
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    repo.add_event("T-1", "recurrence", t0 + timedelta(hours=1), {"n": 2})
+    repo.add_event("T-1", "recheck", t0, {"verdict": "improved"})
+    repo.add_event("T-1", "recurrence", t0 + timedelta(hours=2), {"n": 3})
+
+    got = repo.get("T-1")
+    assert got is not None and got.reference == ref
+    assert [e["kind"] for e in got.events] == ["recheck", "recurrence", "recurrence"]  # oldest first
+    assert got.events[0] == {"occurred_at": t0.isoformat(), "kind": "recheck", "details": {"verdict": "improved"}}
+    assert repo.events("T-1") == got.events
+    assert repo.count_events("T-1", "recurrence") == 2
+    assert repo.count_events("T-1", "recheck") == 1
+    assert repo.count_events("T-2", "recurrence") == 0
+    listed = {t.id: t for t in repo.list_recent()}
+    assert listed["T-1"].reference == ref and len(listed["T-1"].events) == 3
+    assert listed["T-2"].reference is None and listed["T-2"].events == []
+
+    # set_reference replaces it; update() never touches it
+    new_ref = {"focus": "disk", "disk_mount": "C:", "window": None, "source": "diagnosis"}
+    repo.set_reference("T-1", new_ref)
+    repo.update(got.model_copy(update={"status": "sent_by_user", "reference": None}))
+    after = repo.get("T-1")
+    assert after is not None and after.reference == new_ref and after.status == "sent_by_user"
+    assert len(after.events) == 3
+
+
+def test_closed_verified_status_roundtrips(db: Database) -> None:
+    repo = TicketRepository(db)
+    assert TicketStatus.CLOSED_VERIFIED == "closed_verified"
+    repo.add(_ticket())
+    t = repo.get("T-1")
+    assert t is not None
+    repo.update(t.model_copy(update={"status": TicketStatus.CLOSED_VERIFIED.value}))
+    again = repo.get("T-1")
+    assert again is not None and again.status == "closed_verified"

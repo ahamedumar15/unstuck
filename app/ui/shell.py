@@ -298,6 +298,8 @@ class AppShell(QObject):
     def _handle_red(self, state: RedState) -> None:
         for kind in state.resolved:  # gone: whatever was prepared for it is stale
             self._forget(kind)
+        for problem in state.new:  # logged on watched tickets even with alerts off: they only stop the glow
+            self._note_recurrence(problem)
         if self._alerts_enabled():
             for problem in state.new:  # once per episode: ``new`` only reports a problem that has stayed red
                 self._acknowledged = False  # a new problem: catch the eye again
@@ -308,6 +310,13 @@ class AppShell(QObject):
                 if due is not None and self._polls >= due:
                     self._prepare(problem)
         self._sync_glow()
+
+    def _note_recurrence(self, problem: RedProblem) -> None:
+        """The problem came back: note it on the watched tickets about it. Never breaks the poll."""
+        try:
+            self.ctx.tickets.note_recurrence(problem, problem.mount)
+        except Exception:  # noqa: BLE001 — a ticket log problem must not stop the dot, glow or fix
+            logger.exception("Could not log a recurrence of %s on the watched tickets", problem.kind.value)
 
     def _forget(self, kind: RedKind) -> None:
         self._shown.discard(kind)
