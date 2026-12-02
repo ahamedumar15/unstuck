@@ -16,15 +16,15 @@ from PySide6.QtCore import QObject
 from app.actions.models import ActionPreview
 from app.actions.registry import is_eligible
 from app.core.orchestrator import AppContext
-from app.core.red_alert import RedKind, RedProblem
+from app.core.red_alert import ASK_CATEGORY, ASK_TEXT, RedProblem
 from app.diagnosis.schema import Diagnosis
-from app.ui.components.instant_fixes import ASK_TEXT
 from app.ui.workers import run_in_background
 
 logger = logging.getLogger(__name__)
 
-# What each red problem asks the diagnosis (the same sentences the Overview's instant fixes use).
-ASK_CATEGORY = {RedKind.MEMORY: "high_memory", RedKind.DISK: "low_disk", RedKind.CPU: "high_cpu"}
+# What each red problem asks the diagnosis (the same sentences the Overview's instant fixes use): ``ASK_TEXT``
+# and ``ASK_CATEGORY`` live Qt-free in app.core.red_alert (shared with app.agent.background); imported here so
+# ``prepared_alert.ASK_CATEGORY`` keeps working.
 
 
 @dataclass(slots=True)

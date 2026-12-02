@@ -9,7 +9,6 @@ Every decision is written to the audit log.
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,6 +31,7 @@ from typing import TYPE_CHECKING
 from app.actions.models import ActionPreview
 from app.agent.compose import compose
 from app.agent.loop import AgentSession, Asked, Fallback, Finished, run_turn
+from app.agent.rules_job import RulesJob
 from app.agent.tools import ToolBox, step_key
 from app.ai.sanitize import SubjectAliaser
 from app.diagnosis.engine import SharedDiskScan, dealias_text
@@ -121,35 +121,6 @@ def _fallback_reason_key(reason: str) -> str:
     return "agent.reason.error"
 
 
-class _RulesJob:
-    """``engine.diagnose`` for one agent turn, on its own thread from the moment the message is sent: the
-    agent's guardrail (``wait``) and the fallback card."""
-
-    def __init__(self, fn: Callable[[], Diagnosis]) -> None:
-        self._done = threading.Event()
-        self._result: Diagnosis | None = None
-        self._error: Exception | None = None
-        threading.Thread(target=self._run, args=(fn,), name="agent-rules", daemon=True).start()
-
-    def _run(self, fn: Callable[[], Diagnosis]) -> None:
-        try:
-            self._result = fn()
-        except Exception as exc:  # surfaced to whoever waits
-            logger.exception("Rule diagnosis for the agent failed")
-            self._error = exc
-        finally:
-            self._done.set()
-
-    def wait(self, seconds: float) -> Diagnosis:
-        """The rules' diagnosis, waiting at most ``seconds``; TimeoutError if it isn't ready by then."""
-        if not self._done.wait(max(0.0, seconds)):
-            raise TimeoutError("the rule diagnosis is not ready")
-        if self._error is not None:
-            raise self._error
-        assert self._result is not None
-        return self._result
-
-
 @dataclass
 class _AgentChat:
     """One conversation's agent state: the session (history, pending question), ONE tool box and aliaser
@@ -158,7 +129,7 @@ class _AgentChat:
     session: AgentSession
     problem: list[str] = field(default_factory=list)
     box: ToolBox | None = None
-    job: _RulesJob | None = None
+    job: RulesJob | None = None
     deadline: float = 0.0
     clock: Callable[[], float] = time.monotonic
 
@@ -561,7 +532,7 @@ class AssistantPage(Page):
         # One temp-folder / Recycle Bin measurement per turn, shared by the rules job and get_disk_details.
         disk_scan = SharedDiskScan(engine)
         box.use_disk_scan(disk_scan)
-        chat.job = job = _RulesJob(lambda: engine.diagnose(problem, lang, disk_scan=disk_scan))
+        chat.job = job = RulesJob(lambda: engine.diagnose(problem, lang, disk_scan=disk_scan))
 
         self.busy = True
         self._update_send_state()

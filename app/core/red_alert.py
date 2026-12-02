@@ -27,6 +27,15 @@ class RedKind(StrEnum):
     CPU = "cpu"
 
 
+# What a problem category asks the diagnosis: the Overview's "Ask Unstuck about this" sends it to the
+# assistant, and a red alert is diagnosed with it (it is diagnosed like any message).
+ASK_TEXT = {"high_cpu": "My laptop is very slow", "high_memory": "My laptop is running out of memory",
+            "low_disk": "I'm running out of disk space", "network": "My internet connection is slow"}
+# The diagnosis category each red problem must be: a prepared card (rules or background agent) is kept only
+# when its category matches the red kind.
+ASK_CATEGORY = {RedKind.MEMORY: "high_memory", RedKind.DISK: "low_disk", RedKind.CPU: "high_cpu"}
+
+
 @dataclass(frozen=True, slots=True)
 class RedProblem:
     kind: RedKind
