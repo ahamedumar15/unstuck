@@ -1,8 +1,11 @@
 """A diagnosis and fix card prepared in the background when a problem has stayed in the red.
 
-Unstuck diagnoses with its own offline rules (no AI request is made: the Gemini wording is added only
-when the chat is opened), records the session and dry-runs the recommended fix, so the chat can show it
-at once. Nothing is executed and nothing is approved here.
+By default Unstuck diagnoses with its own offline rules (no AI request is made: the Gemini wording is added
+only when the chat is opened). If the user opted in to the background agent (``background_agent_enabled``,
+off by default) and the agent may run, an episode's first attempt lets the Gemini agent investigate first
+(``app.agent.background``); any failure falls back to the rules. Either way it records the session and
+dry-runs the recommended fix, so the chat can show it at once. Nothing is executed and nothing is approved
+here.
 """
 
 from __future__ import annotations
@@ -10,11 +13,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+
 from PySide6.QtCore import QObject
 
 from app.actions.models import ActionPreview
-from app.agent.background import BackgroundResult, investigate_alert
 from app.actions.registry import is_eligible
+from app.agent.background import BackgroundResult, investigate_alert
 from app.core.orchestrator import AppContext
 from app.core.red_alert import ASK_CATEGORY, ASK_TEXT, RedProblem
 from app.diagnosis.schema import Diagnosis

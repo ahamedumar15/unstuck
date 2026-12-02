@@ -13,7 +13,7 @@
 | `app/diagnosis` | Intent, rules, documented confidence, engine ([DIAGNOSIS.md](DIAGNOSIS.md)) | 3 |
 | `app/i18n` | English / Sinhala / Tamil message catalog for diagnosis text | 3 |
 | `app/ai` | Gemini and Ollama providers, sanitized requests, strict output validation | 3 |
-| `app/agent` | Gemini investigation agent: read-only tools with aliased results, the bounded tool-calling loop, guardrails that check its fixes and answers against the rules, the daily token budget, system prompt, and turning its conclusion into a `Diagnosis` ([DIAGNOSIS.md](DIAGNOSIS.md)) | 8 |
+| `app/agent` | Gemini investigation agent: read-only tools with aliased results, the bounded tool-calling loop, guardrails that check its fixes and answers against the rules, the daily token budget, system prompt, and turning its conclusion into a `Diagnosis` ([DIAGNOSIS.md](DIAGNOSIS.md)); `background.py` runs it non-interactively on a red alert (opt-in) and `rules_job.py` computes the rules' guardrail diagnosis on its own thread | 8 |
 | `app/actions` | Registry, process safety, platform ops, temp cleanup, dry-run previews, approvals, executor ([ACTIONS.md](ACTIONS.md)) | 3–4 |
 | `app/verification` | Before/after windows, comparison rules, verdicts ([VERIFICATION.md](VERIFICATION.md)) | 5 |
 | `app/tickets` | Ticket facts from recorded sessions, deterministic template, validated Gemini summary, export ([TICKETS.md](TICKETS.md)) | 7 |
@@ -54,7 +54,11 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
   its red limit for 3 s** (CPU >= 90%, memory >= 92% used, any drive >= 95% full: the dot's own limits) also makes
   the launcher glow (`AlertGlow`: pulsing until the chat is opened, then steady until it clears) and
   `ui/prepared_alert.py` prepares, off the UI thread, a diagnosis from the offline rules (no AI request), records
-  the session and dry-runs the fix. The rules judge the last 30 s, so right after the trigger they may not see the
+  the session and dry-runs the fix. If the user opted in to the background agent (`background_agent_enabled`, off
+  by default) and the agent may run, the episode's first attempt asks `agent/background.py` first: one
+  non-interactive Gemini agent investigation (6 tool calls, 4 model calls, 30 s, held to the red kind) whose card
+  is recorded and dry-run the same way; any failure falls back to the rules, and the retries use the rules only.
+  `present_prepared` then shows its finished step list and summary and does not ask Gemini again. The rules judge the last 30 s, so right after the trigger they may not see the
   problem yet: the card is retried every 3 polls while the problem lasts, up to 5 tries (about 45 s). Opening the
   chat (icon, tray, "Open chat", "Ask Unstuck") presents it through `AssistantPage.present_prepared`: Unstuck's own
   message, the diagnosis and the fix card with its dry run already done (a fresh conversation, unless one is running
