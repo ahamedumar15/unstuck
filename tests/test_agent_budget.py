@@ -71,6 +71,31 @@ def test_agent_available_matrix(tmp_path: Path) -> None:
     assert not load_settings(_env(tmp_path, **key, UNSTUCK_AGENT_ENABLED="false")).agent_available
 
 
+def test_background_agent_setting_default_env_and_preferences(tmp_path: Path) -> None:
+    s = load_settings(_env(tmp_path))
+    assert s.background_agent_enabled is False  # opt-in: off by default
+    assert "background_agent_enabled" in USER_EDITABLE_FIELDS
+    assert load_settings(_env(tmp_path, UNSTUCK_BACKGROUND_AGENT="true")).background_agent_enabled is True
+    assert load_settings(_env(tmp_path, UNSTUCK_BACKGROUND_AGENT="false")).background_agent_enabled is False
+    with pytest.raises(ConfigError):
+        load_settings(_env(tmp_path, UNSTUCK_BACKGROUND_AGENT="maybe"))
+    on = s.with_preferences({"background_agent_enabled": True})
+    assert on.background_agent_enabled is True
+    assert on.with_preferences({"background_agent_enabled": False}).background_agent_enabled is False
+
+
+def test_background_agent_available_needs_the_agent(tmp_path: Path) -> None:
+    key = {"GEMINI_API_KEY": "test-key-123456"}
+    assert not load_settings(_env(tmp_path, **key)).background_agent_available  # switch off (default)
+    assert load_settings(_env(tmp_path, **key, UNSTUCK_BACKGROUND_AGENT="true")).background_agent_available
+    # The background agent is the chat agent run on its own: everything that stops the agent stops it too.
+    for extra in ({"UNSTUCK_AGENT_ENABLED": "false"}, {"UNSTUCK_OFFLINE_MODE": "true"},
+                  {"UNSTUCK_AI_PROVIDER": "rules"}):
+        assert not load_settings(_env(tmp_path, **key, UNSTUCK_BACKGROUND_AGENT="true", **extra)
+                                 ).background_agent_available
+    assert not load_settings(_env(tmp_path, UNSTUCK_BACKGROUND_AGENT="true")).background_agent_available  # no key
+
+
 class _Clock:
     def __init__(self, day: date) -> None:
         self.day = day

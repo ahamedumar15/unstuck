@@ -82,6 +82,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "gemini_voice_mode_enabled",
         "agent_enabled",
         "agent_daily_token_budget",
+        "background_agent_enabled",
     }
 )
 
@@ -161,6 +162,9 @@ class Settings(BaseModel):
     # It is capped per day by a token budget (see app/agent/budget.py).
     agent_enabled: bool = True
     agent_daily_token_budget: int = DEFAULT_AGENT_DAILY_TOKENS
+    # Background agent (opt-in, off by default): on a red alert the agent investigates on its own, so the
+    # chat opens with its card ready (see app/agent/background.py). Off: no background cloud call.
+    background_agent_enabled: bool = False
 
     @field_validator("launcher_mode", mode="before")
     @classmethod
@@ -277,6 +281,12 @@ class Settings(BaseModel):
         )
 
     @property
+    def background_agent_available(self) -> bool:
+        """The agent may investigate red alerts in the background: the user opted in and the agent may run
+        (the daily token budget is checked separately)."""
+        return self.background_agent_enabled and self.agent_available
+
+    @property
     def ollama_available(self) -> bool:
         return self.ollama_enabled and not self.offline_mode
 
@@ -356,6 +366,7 @@ def load_settings(
             agent_enabled=_parse_bool("UNSTUCK_AGENT_ENABLED", get("UNSTUCK_AGENT_ENABLED"), True),
             agent_daily_token_budget=_parse_int("UNSTUCK_AGENT_DAILY_TOKENS", get("UNSTUCK_AGENT_DAILY_TOKENS"),
                                                 DEFAULT_AGENT_DAILY_TOKENS),
+            background_agent_enabled=_parse_bool("UNSTUCK_BACKGROUND_AGENT", get("UNSTUCK_BACKGROUND_AGENT"), False),
             gemini_fallback_model=(get("GEMINI_FALLBACK_MODEL") if get("GEMINI_FALLBACK_MODEL") is not None
                                    else DEFAULT_GEMINI_FALLBACK_MODEL),
             ollama_enabled=_parse_bool("OLLAMA_ENABLED", get("OLLAMA_ENABLED"), False),
