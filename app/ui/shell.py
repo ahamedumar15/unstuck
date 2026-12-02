@@ -338,14 +338,17 @@ class AppShell(QObject):
             self.launcher.set_alert(AlertGlow.STEADY if self._acknowledged else AlertGlow.PULSE)
 
     def _prepare(self, problem: RedProblem) -> None:
-        """Diagnose (offline rules) and dry-run the fix in the background so the chat can show it at once."""
+        """Diagnose (offline rules; the background agent first when the user opted in) and dry-run the fix in the
+        background so the chat can show it at once."""
         kind = problem.kind
         if kind in self._preparing or kind in self._prepared or kind in self._shown:
             return
         self._preparing.add(kind)
         self._attempts[kind] = self._attempts.get(kind, 0) + 1
         self._retry_at.pop(kind, None)
-        prepare(self.ctx, problem, lambda prepared, k=kind: self._prepared_ready(k, prepared), receiver=self)
+        # Only an episode's first attempt may use the background agent: the retries use the rules only.
+        prepare(self.ctx, problem, lambda prepared, k=kind: self._prepared_ready(k, prepared), receiver=self,
+                use_agent=self._attempts[kind] == 1)
 
     def _prepared_ready(self, kind: RedKind, prepared: PreparedAlert | None) -> None:
         self._preparing.discard(kind)

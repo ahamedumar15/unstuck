@@ -726,8 +726,42 @@ class AssistantPage(Page):
 
             if (utc_now() - preview.created_at).total_seconds() > APPROVAL_TTL_S * 0.75:
                 preview = None
+        if prepared.diagnosis.source is DiagnosisSource.GEMINI_AGENT:
+            # The background agent's card: its finished step list and summary, then the card as it is. Its text
+            # already passed the agent's checks, so opening the chat asks Gemini nothing more (refine="none").
+            summary = self._show_background_investigation(prepared)
+            self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id,
+                            preview=preview, finish_turn=False, refine="none", spoken=summary)
+            return
         self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id, preview=preview,
                         finish_turn=False)  # the user's own diagnosis, if one is running, is still running
+
+    def _show_background_investigation(self, prepared: PreparedAlert) -> str:
+        """The background agent's reply, as the chat shows its own: "the agent looked into it", the finished step
+        list, the summary (and its English caption in si/ta). Returns the summary (what is read aloud)."""
+        diagnosis = prepared.diagnosis
+        lang = diagnosis.language
+        caption = (t("voice.caption", "en", text=t("agent.background_intro", "en")) if lang != "en" else None)
+        row = MessageRow(Sender.ASSISTANT, t("agent.background_intro", lang), caption=caption,
+                         is_demo=diagnosis.is_simulated, compact=self.compact)
+        steps = AgentSteps(t("agent.thinking", lang))
+        for name in diagnosis.agent_steps:
+            steps.add_step(t(step_key(name), lang))
+        steps.finish()  # it already ran: every step ticked, no spinner
+        row.body.addWidget(steps)
+        summary = diagnosis.agent_summary or ""
+        if summary:
+            text = label(summary, wrap=True)
+            text.setObjectName("AgentSummary")
+            text.setTextFormat(Qt.TextFormat.PlainText)
+            row.body.addWidget(text)
+        if lang != "en" and prepared.summary_en:
+            english = label(t("voice.caption", "en", text=prepared.summary_en), "faint", wrap=True)
+            english.setObjectName("AgentSummaryCaption")
+            english.setTextFormat(Qt.TextFormat.PlainText)
+            row.body.addWidget(english)
+        self._append(row)
+        return summary
 
     def _diagnosed(self, problem: str, diagnosis: Diagnosis, *, session_id: str | None = None,
                    preview: ActionPreview | None = None, finish_turn: bool = True, refine: str = "all",

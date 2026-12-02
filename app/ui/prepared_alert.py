@@ -10,10 +10,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-
 from PySide6.QtCore import QObject
 
 from app.actions.models import ActionPreview
+from app.agent.background import BackgroundResult, investigate_alert
 from app.actions.registry import is_eligible
 from app.core.orchestrator import AppContext
 from app.core.red_alert import ASK_CATEGORY, ASK_TEXT, RedProblem
@@ -33,6 +33,8 @@ class PreparedAlert:
     diagnosis: Diagnosis
     session_id: str | None
     preview: ActionPreview | None  # None: no runnable fix to dry-run (the chat shows its normal ticket offer)
+    # The background agent's summary in English with real app names (the si/ta caption); None for the rules.
+    summary_en: str | None = None
 
     @property
     def problem_text(self) -> str:
@@ -50,18 +52,21 @@ def _runnable(diagnosis: Diagnosis) -> bool:
 
 
 def prepare(ctx: AppContext, problem: RedProblem, done: Callable[[PreparedAlert | None], None],
-            *, receiver: QObject) -> None:
-    """Diagnose, record and dry-run off the UI thread, then call ``done`` (``None`` if nothing was found)."""
+            *, receiver: QObject, use_agent: bool = False) -> None:
+    """Diagnose, record and dry-run off the UI thread, then call ``done`` (``None`` if nothing was found).
+
+    ``use_agent`` (the shell passes it on an episode's first attempt only): when the user opted in and the
+    agent may run now, the background agent investigates first; on any failure, today's rules path runs."""
     lang = ctx.settings.language.value
     question = ASK_TEXT[ASK_CATEGORY[problem.kind]]
 
-    def diagnosed(diagnosis: Diagnosis) -> None:
+    def diagnosed(diagnosis: Diagnosis, summary_en: str | None = None) -> None:
         if diagnosis.issue_category.value != ASK_CATEGORY[problem.kind]:
             # The rules answer with their single most urgent finding. If that is a different problem (or nothing),
             # this one gets no card of its own: the glow still shows and the chat stays as usual.
             done(None)
             return
-        prepared = PreparedAlert(problem, diagnosis, None, None)
+        prepared = PreparedAlert(problem, diagnosis, None, None, summary_en)
         prepared.session_id = ctx.record_diagnosis(prepared.problem_text, diagnosis)
         if not _runnable(diagnosis):
             done(prepared)
@@ -86,4 +91,22 @@ def prepare(ctx: AppContext, problem: RedProblem, done: Callable[[PreparedAlert 
         logger.warning("Could not prepare the alert diagnosis: %s", exc)
         done(None)
 
-    run_in_background(lambda: ctx.engine.diagnose(question, lang), diagnosed, diagnosis_failed, receiver=receiver)
+    def with_rules() -> None:
+        run_in_background(lambda: ctx.engine.diagnose(question, lang), diagnosed, diagnosis_failed,
+                          receiver=receiver)
+
+    if use_agent and ctx.settings.background_agent_available and ctx.agent_available():
+        def investigated(result: BackgroundResult) -> None:
+            if result.diagnosis is None:
+                with_rules()  # silently: today's rules-prepared card (the reason is logged by the agent)
+                return
+            diagnosed(result.diagnosis, result.summary_en)
+
+        def investigation_failed(exc: Exception) -> None:  # investigate_alert never raises; belt and braces
+            logger.warning("Background agent failed; preparing the rules card: %s", type(exc).__name__)
+            with_rules()
+
+        run_in_background(lambda: investigate_alert(ctx, problem), investigated, investigation_failed,
+                          receiver=receiver)
+        return
+    with_rules()

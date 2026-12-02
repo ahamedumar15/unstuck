@@ -267,4 +267,9 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "Today's Gemini agent budget is used up; using the built-in rules until tomorrow.",
         "si": "අද දිනයේ Gemini නියෝජිත අයවැය අවසන්; හෙට දක්වා ඇතුළත් නීති භාවිත කරයි.",
         "ta": "இன்றைய Gemini முகவர் வரம்பு தீர்ந்துவிட்டது; நாளை வரை உள்ளமைந்த விதிகள் பயன்படுத்தப்படும்."},
+    # Shown above the background agent's step list when a red alert's prepared card opens in the chat.
+    "agent.background_intro": {
+        "en": "While the laptop was in the red, the Gemini agent looked into it:",
+        "si": "ලැප්ටොප් එක රතු තත්ත්වයේ තිබියදී, Gemini නියෝජිතයා එය පරීක්ෂා කළා:",
+        "ta": "லேப்டாப் சிவப்பு நிலையில் இருந்தபோது, Gemini முகவர் அதை ஆராய்ந்தது:"},
 }
