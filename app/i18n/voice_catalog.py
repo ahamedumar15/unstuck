@@ -272,4 +272,10 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "While the laptop was in the red, the Gemini agent looked into it:",
         "si": "ලැප්ටොප් එක රතු තත්ත්වයේ තිබියදී, Gemini නියෝජිතයා එය පරීක්ෂා කළා:",
         "ta": "லேப்டாப் சிவப்பு நிலையில் இருந்தபோது, Gemini முகவர் அதை ஆராய்ந்தது:"},
+    # Said by Gemini Live (Voice mode) in place of a real app name while process-name sharing is off: the
+    # name itself stays on screen.
+    "voice.app_phrase": {
+        "en": "the app shown on screen",
+        "si": "තිරයේ පෙන්වන යෙදුම",
+        "ta": "திரையில் காட்டப்படும் செயலி"},
 }

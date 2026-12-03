@@ -33,7 +33,7 @@ from app.agent.compose import compose
 from app.agent.loop import AgentSession, Asked, Fallback, Finished, run_turn
 from app.agent.rules_job import RulesJob
 from app.agent.tools import ToolBox
-from app.ai.sanitize import SubjectAliaser
+from app.ai.sanitize import SubjectAliaser, cloud_text
 from app.core.models import AuditActor
 from app.core.red_alert import ASK_CATEGORY, ASK_TEXT, RedProblem
 from app.diagnosis.engine import SharedDiskScan, dealias_text
@@ -77,36 +77,20 @@ def _numbers_only(problem: RedProblem) -> str:
     return problem.measurement or problem.title
 
 
-def _name_parts(subject: str) -> list[str]:
-    """``"Teams.exe (Microsoft Teams)"`` -> the label, ``Teams.exe`` and ``Microsoft Teams``: none may be sent."""
-    parts = [subject]
-    name, _, detail = subject.partition(" (")
-    parts += [name, detail.rstrip(")")]
-    return [p.strip() for p in parts if len(p.strip()) >= 2]
-
-
 def agent_message(problem: RedProblem, aliaser: SubjectAliaser) -> str:
     """What the background agent is told about ``problem``, held to the process-name setting.
 
     Sharing names allowed (``aliaser.enabled`` False): the alert's message as it is. Otherwise the busiest app
-    is replaced by the SAME alias the tools use ("application A"); an alert naming no subject, an aliaser that
-    fails, or any part of the real name still present: fail closed, the measurements only. ``run_turn`` also
-    runs ``redact_text`` on it, like any message."""
+    is replaced by the SAME alias the tools use ("application A") through the shared protection
+    (``app.ai.sanitize.cloud_text``: identifiers redacted first, then names aliased, like the user's own words);
+    an alert naming no subject, an aliaser that fails, or any part of a real name still present: fail closed, the
+    measurements only. ``run_turn`` runs ``cloud_text`` on the whole message again."""
     if not aliaser.enabled:
         return alert_message(problem)
-    subject = problem.subject
-    if not subject or subject not in problem.message:
-        return alert_message(problem, _numbers_only(problem))
-    try:
-        alias = aliaser(subject)
-        text = problem.message.replace(subject, alias)
-    except Exception:  # noqa: BLE001 - never risk the real name: numbers only
-        logger.warning("Could not alias the alert's app name; sending the measurements only")
-        return alert_message(problem, _numbers_only(problem))
-    lowered = text.lower()
-    if not alias or any(part.lower() in lowered for part in _name_parts(subject)):
-        return alert_message(problem, _numbers_only(problem))
-    return alert_message(problem, text)
+    numbers = _numbers_only(problem)
+    if not problem.subject or problem.subject not in problem.message:
+        return alert_message(problem, numbers)
+    return alert_message(problem, cloud_text(problem.message, [problem.subject], aliaser, fallback=numbers))
 
 
 def investigate_alert(ctx: AppContext, problem: RedProblem, *, clock: Callable[[], float] = time.monotonic,

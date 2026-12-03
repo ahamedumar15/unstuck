@@ -93,7 +93,10 @@ def test_ticket_exports_round_trip(ctx: AppContext, fake_backend) -> None:
     ticket = ctx.tickets.create_for_session(session_id)
     data = json.loads(ctx.tickets.export_json(ticket))
     assert data["ticket"]["id"] == ticket.id and data["ticket"]["submitted_to_helpdesk"] is False
-    assert TicketFacts.model_validate(data["facts"]) == TicketFacts.model_validate(ticket.facts)
+    # Everything but the internal list of real app names (kept locally for the AI summary's aliasing).
+    assert "app_names" not in data["facts"]
+    assert TicketFacts.model_validate(data["facts"]) == TicketFacts.model_validate(ticket.facts).model_copy(
+        update={"app_names": None})
     assert data["completeness"]["fields_populated"] == 12
     assert ctx.tickets.export_markdown(ticket) == ticket.body_markdown
 

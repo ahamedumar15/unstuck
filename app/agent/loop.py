@@ -43,7 +43,7 @@ from app.agent.tools import QUESTION_MAX, READ_ONLY_TOOLS, ToolBox, declarations
 from app.agent.validate import AgentRejection, FixProposal, check_finish, check_fix
 from app.ai.base import AIProviderError
 from app.ai.context import LANGUAGE_NAMES
-from app.ai.sanitize import redact_text
+from app.ai.sanitize import cloud_text
 from app.diagnosis.schema import Diagnosis
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,8 @@ MAX_TOOL_CALLS = 8
 MAX_MODEL_CALLS = 6
 MAX_QUESTIONS = 3
 TEMPERATURE = 0.2
+# Sent instead of a message whose app names could not be aliased safely (process-name sharing off).
+MESSAGE_WITHHELD = "(The user's message is not shown here because it names an app.)"
 _NOT_RUN = {"error": "not run: the turn already ended"}
 _CAP_REACHED = {"status": "not run", "reason": "tool limit reached; call finish now with what you have"}
 
@@ -342,7 +344,11 @@ def _run(turn: _Turn, message: str) -> Outcome:
     from google.genai import types
 
     session = turn.session
-    text = redact_text(message)
+    # The user's own words (or a red alert's) may name apps: they get the tools' aliases while sharing is off
+    # (known names and any *.exe label), else a neutral text, never the real name. Paths and other identifiers
+    # are redacted first, so a user name inside a path is never left behind an alias.
+    box = turn.box
+    text = cloud_text(message, box.known_app_names(), box.aliaser, fallback=MESSAGE_WITHHELD)
     session.messages.append(text)
     session.pending_question = None
     language = LANGUAGE_NAMES.get(str(session.lang or "")[:2].lower(), "English")

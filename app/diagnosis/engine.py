@@ -16,14 +16,14 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
 from app.actions.registry import ActionId, is_eligible
 from app.ai.base import AIAssessment, AIProvider, AIProviderError, AIValidationError, validate_assessment
-from app.ai.context import build_request
+from app.ai.context import build_request, measured_app_names
 from app.config import AIProvider as ProviderChoice
 from app.config import Settings
 from app.core.models import CollectionError, EvidenceKind, EvidenceSnapshot
@@ -144,6 +144,8 @@ class DiagnosticEngine:
                           own_pids=self._own_pids)
         findings = run_rules(ev, ctx)
         diagnosis = self._compose(findings, ev, intents.categories, intents.explicit, lang)
+        # Local only: lets the user's words and later texts alias any measured app (see ``app_names``).
+        diagnosis = diagnosis.model_copy(update={"measured_app_names": measured_app_names(ev)})
         if lang != "en":
             # English captions: the same deterministic rules on the same evidence, rendered in English
             # (no machine translation, so numbers and names are identical).
@@ -266,9 +268,12 @@ class DiagnosticEngine:
         )
 
     # ------------------------------------------------------------------ AI
-    def refine(self, diagnosis: Diagnosis, problem: str, *, cloud: bool = True) -> Diagnosis:
+    def refine(self, diagnosis: Diagnosis, problem: str, *, cloud: bool = True, names: Iterable[str] = (),
+               fallback: str | None = None) -> Diagnosis:
         """Ask AI providers to explain the findings. Falls back to ``diagnosis`` on any failure.
-        ``cloud=False`` skips cloud providers (after a Gemini agent fallback only a local model may word it)."""
+        ``cloud=False`` skips cloud providers (after a Gemini agent fallback only a local model may word it).
+        ``names`` / ``fallback``: see ``build_request`` (app names in ``problem``, and what a cloud provider is sent
+        instead of it if they can't be aliased safely)."""
         if diagnosis.issue_category is IssueCategory.INSUFFICIENT_DATA:
             return diagnosis
         settings = self._settings()
@@ -283,7 +288,7 @@ class DiagnosticEngine:
             return diagnosis
         notes: list[str] = []
         for provider in providers:
-            request = build_request(diagnosis, problem,
+            request = build_request(diagnosis, problem, names=names, fallback=fallback,
                                     anonymize_processes=provider.is_cloud and not settings.share_process_names_with_cloud_ai)
             started = self._clock()
             try:

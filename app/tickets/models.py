@@ -84,6 +84,15 @@ class TicketFacts(BaseModel):
     next_steps: list[str] = Field(default_factory=list)
     user_report: dict[str, str] = Field(default_factory=dict)  # interview answers (keys), reported not measured
     agent_steps: list[str] = Field(default_factory=list)  # Gemini agent's tools run (names); empty = rules only
+    # Every real app name the diagnosis knew (local only): aliased in the AI summary's payload, left out of exports.
+    # None: not recorded (a session or ticket saved before Unstuck kept this list).
+    app_names: list[str] | None = None
+
+    @property
+    def app_names_unknown(self) -> bool:
+        """An AI agent's diagnosis saved without its app names: its factor, limitations and the user's
+        description may name startup apps that nothing here can recognise, so they are never sent to a cloud AI."""
+        return self.app_names is None and (self.diagnosis_source == "gemini_agent" or bool(self.agent_steps))
     triage_version: int = 1  # 1 = the nine measured questions; 2 adds the four the user answers
 
     # ------------------------------------------------------------------ completeness

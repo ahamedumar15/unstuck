@@ -8,7 +8,10 @@ sections, and that summary is rejected (falling back to the template summary) if
 - says the problem was fixed or resolved when verification didn't show improvement,
 - claims the ticket was submitted, sent or escalated anywhere.
 Process names are replaced with "application A" for the cloud unless the user allowed sharing
-them, and restored locally after validation (as for diagnosis explanations).
+them, and restored locally after validation (as for diagnosis explanations). That covers every text field,
+the user's description included (a red alert's description names its busiest app), through the shared
+``alias_names``: known names (with their bare ``.exe`` name and script detail) and any other ``*.exe`` label.
+A field that cannot be made safe is replaced by a neutral text (the description by its category only).
 """
 
 from __future__ import annotations
@@ -19,8 +22,9 @@ from collections.abc import Callable
 from typing import Any
 
 from app.ai.base import OVERCLAIM, AIProviderError, AIValidationError, _numbers, _unsupported_numbers
-from app.ai.sanitize import SubjectAliaser, redact_text
+from app.ai.sanitize import SubjectAliaser, alias_names, cloud_text, strict_local_text
 from app.config import AIProvider, Settings
+from app.i18n import MESSAGES
 from app.tickets.content import CATEGORY_LABEL
 from app.tickets.models import TicketFacts
 
@@ -53,23 +57,79 @@ def ai_writer_available(settings: Settings) -> bool:
     return settings.gemini_available and settings.ai_provider in (AIProvider.AUTO, AIProvider.GEMINI)
 
 
+# Sent instead of a fact text whose app names could not be aliased safely.
+WITHHELD = "(not sent: it names an app)"
+# Sent instead of the description, factor and limitations of an AI agent's diagnosis saved before Unstuck
+# recorded its app names (``TicketFacts.app_names_unknown``): they may name apps nothing here can recognise.
+WITHHELD_UNRECORDED = "(not sent: saved before Unstuck recorded the app names in it)"
+# Sent instead of a text the local AI model (Ollama) wrote that could not be checked word by word
+# (``strict_local_text``): Ollama saw the real names, so it may have written one in a form nothing recognises.
+WITHHELD_LOCAL = "(not sent: written by the local AI model and could not be checked for app names)"
+
+# Words any English sentence may use, besides Unstuck's own wording (``_vocabulary``).
+_COMMON_WORDS = frozenset("""
+a an the and or but if then so because of to in on at by for with from as is are was were be been being it its
+this that these those there here which who whom what when where why how not no nor can could may might will would
+should must do does did done has have had having more most less least very much many some any all each every other
+than too also only just about into over under up down out off after before while during again still even such own
+same both few per your you we our ours they their them he she his her i my me us isn aren wasn weren don doesn didn
+can't couldn won wouldn shouldn hasn haven hadn ll ve re s t d m one two three four five six seven eight nine ten
+first second third once twice new old high low large small big little long short slow slower fast faster now
+currently recently likely possibly probably seems seem seemed appear appears appeared using used use uses
+application path link email number ip network
+""".split())
+
+
+def _vocabulary() -> frozenset[str]:
+    """The English words Unstuck's own messages use (no app names among them), plus common function words: the
+    only words a local model's text may contain before it is sent to Gemini."""
+    global _VOCABULARY
+    if _VOCABULARY is None:
+        words = set(_COMMON_WORDS)
+        for entry in MESSAGES.values():
+            words |= {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9+&_]*",
+                                                     re.sub(r"\{[^}]*\}", " ", entry.get("en") or ""))}
+        words |= {w.lower() for label in CATEGORY_LABEL.values() for w in re.findall(r"[A-Za-z]+", label)}
+        _VOCABULARY = frozenset(words)
+    return _VOCABULARY
+
+
+_VOCABULARY: frozenset[str] | None = None
+
+
 def _payload(facts: TicketFacts, alias: SubjectAliaser) -> dict[str, Any]:
+    # Evidence subjects, plus every real name the diagnosis knew (an AI agent's diagnosis stores its tools' names,
+    # startup apps included, already restored in the factor and limitations): all aliased, never sent.
+    names = [*(e.subject for e in facts.evidence if e.subject), *(facts.app_names or [])]
+    category = CATEGORY_LABEL.get(facts.category, facts.category)
+    # Fail closed for an older agent diagnosis while names are protected: its free texts are not sent (the
+    # measured evidence, ruled-out checks, fixes and verdict are rules-written and still are).
+    unrecorded = alias.enabled and facts.app_names_unknown
+    # A diagnosis worded by the local model (Ollama saw real names): its factor, ruled-out notes and limitations
+    # are checked word by word before Gemini may see them, else withheld (fail closed).
+    local = alias.enabled and facts.diagnosis_source == "ollama"
+
     def a(text: str) -> str:
-        for name in sorted({e.subject for e in facts.evidence if e.subject}, key=len, reverse=True):
-            text = re.sub(re.escape(name), alias(name), text, flags=re.IGNORECASE)
-        return text
+        return alias_names(text, names, alias, fallback=WITHHELD)
+
+    def worded(text: str) -> str:
+        if not local:
+            return a(text)
+        return strict_local_text(text, names, alias, vocabulary=_vocabulary(), fallback=WITHHELD_LOCAL)
 
     return {
-        "user_description": redact_text(facts.problem),
-        "category": CATEGORY_LABEL.get(facts.category, facts.category),
+        "user_description": f"{category}." if unrecorded else cloud_text(facts.problem, names, alias,
+                                                                          fallback=f"{category}."),
+        "category": category,
         "severity": facts.severity,
-        "likely_contributing_factor": a(facts.factor),
+        "likely_contributing_factor": WITHHELD_UNRECORDED if unrecorded else worded(facts.factor),
         "evidence": [{"kind": e.kind, "fact": a(e.text)} for e in facts.evidence],
-        "ruled_out": [a(r) for r in facts.ruled_out],
+        "ruled_out": [worded(r) for r in facts.ruled_out],
         "actions": [{"title": a(x.title), "decision": x.decision, "execution": x.result_status, "verdict": x.verdict,
                      "verification": a(x.verification or "")} for x in facts.attempts],
         "overall_verdict": facts.verdict or "not verified",
-        "limitations": [a(x) for x in facts.limitations],
+        "limitations": ([WITHHELD_UNRECORDED] if facts.limitations else []) if unrecorded
+        else [worded(x) for x in facts.limitations],
     }
 
 

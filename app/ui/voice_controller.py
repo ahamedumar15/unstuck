@@ -8,17 +8,22 @@ on a worker thread; a language without a voice is shown as text only (and said o
 
 from __future__ import annotations
 
+import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QPushButton
 
+from app.ai.sanitize import neutral_names
+from app.i18n import t
 from app.ui.components.voice_bar import VoiceBar
 from app.ui.icons import icon
 from app.ui.services import UiServices
 from app.ui.workers import run_in_background
 from app.voice.models import SpeakResult, VoiceState
+
+logger = logging.getLogger(__name__)
 
 
 class VoiceController(QObject):
@@ -60,12 +65,26 @@ class VoiceController(QObject):
             self.on_mic()
 
     # ------------------------------------------------------------------ output
-    def speak(self, text: str, lang: str) -> None:
+    def live_text(self, text: str, lang: str, names: Iterable[str] = ()) -> str | None:
+        """What Gemini Live may be asked to say. Sharing process names allowed: ``text`` as it is. Otherwise every
+        real app name in it (``names``, and any ``*.exe`` label) is replaced by "the app shown on screen" in the
+        reply's language, the name itself staying on screen. None (say nothing; the reply stays on screen) if that
+        cannot be done safely."""
+        if self.services.ctx.settings.share_process_names_with_cloud_ai:
+            return text
+        safe = neutral_names(text, names, t("voice.app_phrase", lang))
+        if safe is None:
+            logger.info("Voice mode: a reply naming an app is shown but not spoken (process names are not shared)")
+        return safe
+
+    def speak(self, text: str, lang: str, names: Iterable[str] = ()) -> None:
         """Read a reply aloud: through Gemini Live in Voice mode, else with a Windows voice if "Speak replies"
-        is on. Without a voice, the text on screen is the reply."""
+        is on. Without a voice, the text on screen is the reply. ``names``: real app names ``text`` may contain
+        (Gemini Live is a cloud AI: see ``live_text``)."""
         if self.live_say is not None:
-            if text.strip():
-                self.live_say(text)
+            safe = self.live_text(text, lang, names) if text.strip() else None
+            if safe:
+                self.live_say(safe)
             return
         if not self.services.ctx.settings.voice_speak_replies or not text.strip():
             return

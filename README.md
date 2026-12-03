@@ -125,8 +125,9 @@ key can only be set in the environment or `.env`.
 - **Device Health** shows live charts, disks, network verdicts, processes (by CPU or memory) and memory-growth findings. Select a process and use **Close selected app…** to preview a graceful close.
 - **Voice:** press the microphone in the chat popup's text box (or `Ctrl+M`) to open **Voice mode**, a hands-free
   conversation with an animated orb, on Gemini Live. Pick English, Sinhala or Tamil in the popup's ⋮ menu first.
-  The first time it asks "Turn on Voice mode?" (it streams your voice to Google while open; the setting is under
-  Settings → Voice). Just talk: Unstuck answers out loud with a short summary, and the fix card and APPROVE FIX
+  The first time it asks "Turn on Voice mode?" (it streams your voice, and the replies it reads out, to Google
+  while open; the setting is under Settings → Voice). Unless you share process names, it says "the app shown on
+  screen" instead of an app's name. Just talk: Unstuck answers out loud with a short summary, and the fix card and APPROVE FIX
   button appear in the chat as usual. "Fix it" shows the suggested fix again; only the APPROVE FIX button runs
   it. **Speak replies** also reads replies to typed messages (`pip install -r requirements-voice.txt`).
 - **Instant fixes** (Overview): problems measured right now, each with its dry run on the card. **Approve fix** is
@@ -156,7 +157,8 @@ key can only be set in the environment or `.env`.
   memory use, drive free space, network verdicts), history only as statistics, startup apps, update KB numbers
   and dates, and uptime. App and startup-program names are replaced by "application A/B…" unless you turn on
   Settings → "Share process names with cloud AI"; drives are sent as letters. It also sends your problem description, with emails, links,
-  paths, IP addresses and phone-like numbers redacted and cut to 500 characters; your answers to the agent's
+  paths, IP addresses and phone-like numbers redacted and cut to 500 characters (app names you type in it are
+  replaced by the same aliases: names Unstuck knows and anything ending in ".exe"); your answers to the agent's
   questions; and a one-line recap of the previous finding. Never PIDs, paths, user or computer names, or network
   endpoints. The exact list is in docs/DIAGNOSIS.md. It is capped per message and per day, and each turn is
   audited by model, tool names and token count, never text.
@@ -167,6 +169,53 @@ key can only be set in the environment or `.env`.
   busiest app is named only as "application A" unless you allowed sharing app names, and if that can't be done
   safely only the numbers are sent), and never a question for you. At most one per red episode, within the same daily token budget. Off, a red alert
   makes no cloud request until you open the chat.
+- **The same rule holds for every request to Google**, not only the agent's: the Gemini wording added to a
+  diagnosis (including a red alert's prepared card, whose text names the busiest app), AI ticket summaries
+  (every field, the description included) and Voice mode. While "Share process names with cloud AI" is off,
+  app names are sent only as "application A/B…" and are put back on this laptop; if a name can't be replaced
+  safely, only the measurements (or a neutral sentence) are sent instead. In Voice mode, Gemini Live says
+  "the app shown on screen" in place of an app name (in English, Sinhala or Tamil), and the name stays on
+  screen; a reply whose names can't be hidden is shown but not spoken.
+- **Limits of that protection** (it recognises the app names Unstuck measured or was told about, and any
+  single word ending in ".exe", even inside a file path, plus that word's bare name elsewhere in the same
+  text; it can't understand your words):
+  - an app name Unstuck hasn't measured, typed without ".exe" (for example "Slack" when Slack isn't running),
+    is not recognised, so it is sent as you typed it;
+  - a measured app's short, plain name without ".exe" ("Teams" for Teams.exe) is recognised only written as
+    measured, so "teams" in lower case is sent as typed (that keeps "my teams meeting" intact); longer or
+    distinctive names ("chrome", "MsMpEng") are recognised in any case. A generic name that is an everyday
+    word ("Update" for Update.exe, "Code", "Setup") is recognised only with ".exe", so "Windows Update" or
+    "Code 43" are sent as written, and so is the bare word if it really meant that app;
+  - a startup app's name of fewer than 3 letters ("Go") is not recognised, and a startup app's bracketed
+    suffix ("Personal" in "Microsoft OneDrive (Personal)") is not treated as a name on its own;
+  - an unknown app name of several words may be only partly replaced ("Adobe Desktop Service.exe" can reach
+    Google as "Adobe Desktop application A"); a measured one is replaced whole even with extra spaces or a
+    line break inside it, but a name spelled differently (a typo, a different word order) is not recognised;
+  - a script's name in brackets after "python.exe" is replaced with it, including one level of brackets
+    inside ("report (1).py"), but not deeper nesting, a detail that doesn't look like a file name, or the
+    script's name without its extension ("leaky" for leaky.py);
+  - a known app written inside a longer word ("slow.Teams.exe", "My-Teams.exe") is replaced whole but under
+    its own alias, so one app can appear as two aliases; a few unusual letters (the Turkish dotted "İ") can
+    stop a name from being recognised in another case;
+  - file paths are removed before names are replaced: "C:\..." or "C:/..." paths (folders with spaces
+    included, such as "C:\Program Files\..."), "%LOCALAPPDATA%\..." and "\\server\share\..." paths. A path
+    in another form (no drive letter, e.g. "Users\bob\AppData"), a folder name of more than five words, a
+    folder name containing a comma ("C:\Users\Smith, John\..."), or a last part with a space in it
+    ("C:\Docs\my report.txt" leaves "report.txt", "C:\Users\John Smith" leaves "Smith") is not removed
+    whole; other
+    personal details are only removed in the forms Unstuck recognises (emails, links, IP addresses,
+    phone-like numbers);
+  - a ticket summary made from a diagnosis the local AI model (Ollama) worded is checked strictly: Ollama saw
+    the real names, so after full-width letters are folded to plain ones, a sentence is sent only if no
+    measured app's name remains in any case, it has no letters outside A-Z (so a Sinhala, Tamil or
+    look-alike spelling is withheld), no word is spelled out letter by letter ("S l a c k"), and every word
+    is one of Unstuck's own English words; otherwise that sentence is replaced by a note. This withholds many
+    harmless sentences too, by design, and an app whose name is made only of words Unstuck itself uses
+    (for example "Fast Copy") would still pass;
+  - in Voice mode your own voice is sent to Google as audio, by design: only the replies it reads out are
+    protected;
+  - if a message has to be withheld because a name couldn't be replaced safely, the numbers in it are
+    withheld with it.
 - No action runs without explicit approval. Actions come from a fixed allow-list, never from AI-generated commands.
 - Every action is written to an append-only audit log that the database itself enforces.
 - API keys are read from the environment only and are redacted from logs.

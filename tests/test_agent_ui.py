@@ -78,7 +78,7 @@ def window(qtbot, ctx: AppContext, client: ScriptedClient) -> Iterator:
 def _page(window, spoken: list | None = None):  # noqa: ANN001, ANN202
     page = _assistant(window)
     if spoken is not None:
-        page.voice.speak = lambda text, lang: spoken.append((lang, text))
+        page.voice.speak = lambda text, lang, names=(): spoken.append((lang, text))
     return page
 
 
@@ -395,6 +395,22 @@ def test_question_shows_real_app_names(qtbot, window, ctx: AppContext, fake_back
     assert "Do you need Teams.exe open right now?" in _texts(page)
     assert ("en", "Do you need Teams.exe open right now?") in spoken
     assert "application A" not in " ".join(_texts(page))
+
+
+def test_voice_mode_question_never_says_the_real_name(qtbot, window, ctx: AppContext, fake_backend,
+                                                    client: ScriptedClient) -> None:
+    # Voice mode: the agent's question (de-aliased on screen) reaches Gemini Live with the app named neutrally.
+    _cpu_backend(ctx, fake_backend)
+    client.outcomes = [reply(call("get_top_processes", sort_by="cpu", limit=3)),
+                       reply(call("ask_user", question="Do you need application A open right now?"))]
+    page = _page(window)
+    said: list[str] = []
+    page.voice.live_say = lambda text: said.append(text) or True
+    page.send("My laptop is very slow")
+    qtbot.waitUntil(lambda: not page.busy, timeout=15000)
+    assert "Do you need Teams.exe open right now?" in _texts(page)  # the real name on screen
+    assert f"Do you need {t('voice.app_phrase', 'en')} open right now?" in said
+    assert all("Teams" not in text for text in said)
 
 
 def test_reset_during_running_turn_drops_the_result(qtbot, window, ctx: AppContext,

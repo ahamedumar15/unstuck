@@ -64,6 +64,7 @@ def compose(rules: Diagnosis, finished: Finished, *, model_label: str, aliases: 
         "limitations": _dedupe(rules.limitations + [real(x) for x in finish.get("limitations") or [] if x.strip()]),
         "source": DiagnosisSource.GEMINI_AGENT,
         "agent_steps": list(finished.steps), "agent_summary": real(finish["summary"]),
+        "agent_app_names": sorted(set(aliases.values())),
         "ai_notes": rules.ai_notes + [f"Investigated by {model_label}; severity, confidence and allowed fixes "
                                       "come from Unstuck's rules."],
     }

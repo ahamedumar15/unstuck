@@ -308,6 +308,23 @@ class ToolBox:
         """The session's aliaser (``.reverse`` maps alias -> real name; local use only)."""
         return self._alias
 
+    def known_app_names(self) -> list[str]:
+        """Real app names this conversation may mention (local use only): those already aliased (startup apps
+        included), and the ``.exe`` processes monitoring sees now. Used to alias the user's own words with the same
+        aliases before Gemini sees them. Monitoring names without ``.exe`` ("System", "Registry", "Memory
+        Compression") are Windows' own pseudo-processes, not private, and common words: they are left out here,
+        and ``app.ai.sanitize`` also ignores them when a tool has already aliased one, so "my system is slow"
+        reaches Gemini as written."""
+        names = list(self._alias.reverse.values())
+        try:
+            snap = self._snapshot()
+        except Exception:  # noqa: BLE001 - no measurements: the names already aliased (and *.exe) still apply
+            snap = None
+        if snap is not None:
+            names += [p.label for p in [*snap.top_processes, *snap.top_memory_processes, *snap.memory_growth]
+                      if p.name.lower().endswith(".exe")]
+        return names
+
     def new_investigation(self) -> None:
         """Forget this investigation's readings before the next problem: results (and so the numbers and
         evidence ids the guardrails accept), listed processes and the disk scan. The aliaser is kept (an
