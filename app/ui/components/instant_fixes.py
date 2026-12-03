@@ -15,6 +15,7 @@ import time
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
+from app.core.red_alert import ASK_TEXT
 from app.diagnosis.engine import InstantFixes
 from app.ui.action_flow import ActionFlow
 from app.ui.components.badges import DemoBadge, Pill
@@ -32,9 +33,8 @@ AUTO_RESCAN_S = 60.0  # re-measure when the Overview is shown again after this l
 CATEGORY_LABEL = {"high_cpu": "High CPU use", "high_memory": "High memory use", "low_disk": "Low disk space",
                   "network": "Network problem"}
 SEVERITY_COLOR = {"high": PALETTE.error, "medium": PALETTE.warning, "low": PALETTE.accent}
-# What "Ask Unstuck about this" sends to the assistant (it is diagnosed like any message).
-ASK_TEXT = {"high_cpu": "My laptop is very slow", "high_memory": "My laptop is running out of memory",
-            "low_disk": "I'm running out of disk space", "network": "My internet connection is slow"}
+# What "Ask Unstuck about this" sends to the assistant: ``ASK_TEXT``, defined Qt-free in app.core.red_alert
+# (imported above, so ``instant_fixes.ASK_TEXT`` keeps working).
 
 
 class InstantFixesCard(Card):

@@ -233,6 +233,47 @@ answer. A ticket for a session the agent investigated includes the line "Investi
 Gemini agent: ...", listing the English labels of the checks it ran in that investigation (such
 as "Looked at the busiest apps"), not tool names (TICKETS.md).
 
+### Background agent (red alerts, `background.py`)
+
+When a problem stays in the red (CPU >= 90 %, memory >= 92 % used or a drive >= 95 % full for 3 s; see
+ARCHITECTURE.md), the same agent can investigate it **before you open the chat**, so the chat opens with
+its result ready.
+
+- **Opt-in, off by default:** Settings → Google Gemini → "Let the Gemini agent investigate red alerts in
+  the background (sends redacted measurements to Google)" (`UNSTUCK_BACKGROUND_AGENT`, default `false`).
+  It also needs everything in [When it runs](#when-it-runs) (the switch is greyed out while the Gemini
+  agent switch is off). Off: no background cloud call; the offline rules prepare the card as before.
+- **What it is told:** a system-written problem, "The laptop has been in the red for a few seconds:
+  <the alert's message>", redacted like any message. The alert's busiest app follows the
+  process-name setting: unless you allowed sharing app names with cloud AI, it is replaced by the same
+  alias its tools use ("application A"); if that fails, or any part of the real name would remain, only
+  the measurements are sent (for example "The CPU is at 96%."). Its rules guardrail is the rules' diagnosis of the
+  alert's question (the Overview's "Ask Unstuck" sentence for that problem).
+- **Non-interactive:** `ask_user` is not offered, so it never asks you anything.
+- **Limits:** 6 tool calls, 4 model calls (on the last one Gemini may only call `finish`), and **30 s**
+  from the start of the investigation, including the wait for the rules' measurements. Tokens count
+  against the same daily budget as the chat.
+- **Held to the red kind:** its category must be the alert's own (CPU → `high_cpu`, memory →
+  `high_memory`, disk → `low_disk`). A different finding, even a valid one, is not used.
+- **One per red episode:** only the first preparation of an episode may use the agent; the retries made
+  while the rules don't see the problem yet use the rules only, and so does a preparation after critical
+  alerts are switched off and on again during the same episode. Episodes are numbered: a result that
+  arrives after its episode ended (an investigation may take 30 s) is ignored, so it can never appear as,
+  or change, a later episode's card.
+- **Fallback:** any other ending (limit, timeout, Gemini error, failed checks, a different category, no
+  budget) silently gives today's rules-prepared card; the reason is only logged. The card reuses the
+  rules' diagnosis the investigation already computed for its guardrail when it finished; only if it had
+  not (or it failed) are the rules run once more.
+- **Its own thread:** an investigation runs on a dedicated daemon thread, not Qt's shared thread pool, so
+  the UI's short background jobs never queue behind it, and it never delays quitting.
+- **The card:** its accepted `finish` and `propose_fix` are composed exactly as in the chat (severity,
+  confidence and evidence from the rules), recorded as a session and dry-run. Opening the chat shows
+  Unstuck's message, "While the laptop was in the red, the Gemini agent looked into it:" with the finished
+  step list and the agent's summary, then the diagnosis and fix cards. **Opening the chat makes no new
+  Gemini call** (the card is not re-worded). Nothing runs until you press APPROVE FIX.
+- **Audit:** `agent.turn` with `background: true`, the model, tool names, tokens and the outcome
+  (`finished`, `fallback`, `mismatch` for a different category, or `error`); never any text.
+
 ## Languages
 
 Rule text comes from `app/i18n/catalog.py`, where every key exists in en/si/ta with the same

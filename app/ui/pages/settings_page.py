@@ -150,7 +150,7 @@ class SettingsPage(Page):
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
                        self.network_toggle, self.speak_replies_toggle,
                        self.startup_toggle, self.background_toggle, self.alerts_toggle,
-                       self.voice_mode_toggle, self.agent_toggle):
+                       self.voice_mode_toggle, self.agent_toggle, self.background_agent_toggle):
             toggle.toggled.connect(self._update_dirty)
         self._health_started = False
 
@@ -206,6 +206,16 @@ class SettingsPage(Page):
             "aliased; no paths, user or computer names), never runs anything itself, and every fix still needs "
             "your approval. Needs the key above; off, offline or out of budget means the built-in rules answer.",
             self.agent_toggle))
+        self.background_agent_toggle = ToggleSwitch()
+        background_agent_title = ("Let the Gemini agent investigate red alerts in the background (sends redacted "
+                                  "measurements to Google)")
+        self.background_agent_toggle.setAccessibleName(background_agent_title)
+        card.body.addWidget(setting_row(
+            background_agent_title,
+            "When the floating icon glows red, the agent looks into it on its own (no questions), so the chat "
+            "opens with its findings and a fix ready for your approval. Off: the built-in rules prepare the card "
+            "and nothing is sent until you open the chat. Needs the Gemini agent switch above.",
+            self.background_agent_toggle))
         self.agent_budget_spin = QSpinBox()
         self.agent_budget_spin.setRange(MIN_AGENT_DAILY_TOKENS, MAX_AGENT_DAILY_TOKENS)
         self.agent_budget_spin.setSingleStep(10_000)
@@ -479,6 +489,7 @@ class SettingsPage(Page):
             "gemini_voice_mode_enabled": self.voice_mode_toggle.isChecked(),
             "agent_enabled": self.agent_toggle.isChecked(),
             "agent_daily_token_budget": self.agent_budget_spin.value(),
+            "background_agent_enabled": self.background_agent_toggle.isChecked(),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -492,7 +503,8 @@ class SettingsPage(Page):
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.speak_replies_toggle, self.launcher_combo, self.startup_toggle, self.background_toggle,
-                   self.alerts_toggle, self.voice_mode_toggle, self.agent_toggle, self.agent_budget_spin)
+                   self.alerts_toggle, self.voice_mode_toggle, self.agent_toggle, self.agent_budget_spin,
+                   self.background_agent_toggle)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -518,6 +530,7 @@ class SettingsPage(Page):
         self.voice_mode_toggle.setChecked(s.gemini_voice_mode_enabled)
         self.agent_toggle.setChecked(s.agent_enabled)
         self.agent_budget_spin.setValue(s.agent_daily_token_budget)
+        self.background_agent_toggle.setChecked(s.background_agent_enabled)
         for w in widgets:
             w.blockSignals(False)
         self.agent_used_label.setText(f"Used today: {self.services.ctx.agent_budget.used_today():,} tokens")
@@ -544,6 +557,8 @@ class SettingsPage(Page):
         self.gemini_test_button.setEnabled(not self.offline_toggle.isChecked() and self._has_gemini_key())
         self.network_host_edit.setEnabled(self.network_toggle.isChecked())
         self.network_port_spin.setEnabled(self.network_toggle.isChecked())
+        # The background agent is the Gemini agent run on its own: greyed out (value kept) while that is off.
+        self.background_agent_toggle.setEnabled(self.agent_toggle.isChecked())
 
     def _has_gemini_key(self) -> bool:
         key = self.services.ctx.settings.gemini_api_key

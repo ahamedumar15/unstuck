@@ -965,6 +965,33 @@ def test_settings_gemini_agent_switch_and_budget_persist(qtbot, window, ctx: App
     assert not page.save_button.isEnabled()
 
 
+BACKGROUND_AGENT_WORDING = ("Let the Gemini agent investigate red alerts in the background (sends redacted "
+                            "measurements to Google)")
+
+
+def test_settings_background_agent_switch_persists(qtbot, window, ctx: AppContext) -> None:
+    page = _settings(window)
+    toggle = page.background_agent_toggle
+    assert toggle.accessibleName() == BACKGROUND_AGENT_WORDING
+    assert not toggle.isChecked() and toggle.isEnabled()  # off by default; usable while the agent is on
+    assert not page.save_button.isEnabled()
+    toggle.click()
+    assert page.save_button.isEnabled()
+    qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
+    assert ctx.settings.background_agent_enabled is True
+    assert ctx.repos.preferences.get_all()["background_agent_enabled"] is True
+    page.refresh()
+    assert page.background_agent_toggle.isChecked() and not page.save_button.isEnabled()
+
+
+def test_settings_background_agent_switch_greys_out_without_the_agent(window, ctx: AppContext) -> None:
+    page = _settings(window)
+    page.agent_toggle.click()  # the Gemini agent switch off (not saved yet)
+    assert not page.background_agent_toggle.isEnabled()
+    page.agent_toggle.click()
+    assert page.background_agent_toggle.isEnabled()
+
+
 def test_settings_shows_tokens_used_today_and_refreshes(window, ctx: AppContext) -> None:
     page = _settings(window)
     assert page.agent_used_label.text() == "Used today: 0 tokens"

@@ -84,6 +84,7 @@ variables take precedence. See [.env.example](.env.example).
 | `GEMINI_AGENT_MODEL` | *(empty)* | Model for the investigation agent (empty = `GEMINI_MODEL`) |
 | `UNSTUCK_AGENT_ENABLED` | `true` | Let Gemini investigate with read-only tools (needs a Gemini key) |
 | `UNSTUCK_AGENT_DAILY_TOKENS` | `300000` | Daily token budget for the agent (10 000–5 000 000); resets at local midnight |
+| `UNSTUCK_BACKGROUND_AGENT` | `false` | Let the agent investigate red alerts in the background (opt-in; sends redacted measurements to Google) |
 | `OLLAMA_ENABLED` | `false` | Use a local Ollama server |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint |
 | `OLLAMA_MODEL` | `gemma3:4b` | Local model name |
@@ -110,7 +111,7 @@ key can only be set in the environment or `.env`.
 
 ## Using the app
 
-- **Floating icon and tray.** Unstuck keeps a small round "AI" icon on your desktop (drag it to any screen edge; it remembers where) and a tray icon. Click either to open the chat popup from any app. Right-click for Open chat, Open dashboard, Settings and **Quit Unstuck**. Closing the dashboard only hides it; the app keeps running until you quit from that menu. The health dot reacts at once, from a single reading: amber from 70% CPU, 80% memory or an 85% full drive, red from 90%, 92% or 95% (so a short spike can flash it). When CPU stays at 90% or more, memory at 92% or more used, or any drive 95% or more full **for 3 seconds**, the icon also **glows red** (pulsing gently until you open the chat, then steady until the problem clears) and Unstuck quietly prepares a diagnosis and a fix card in the background using its offline rules (it retries for up to about 45 seconds if the rules don't see the problem yet). **Click the icon and the chat opens as a fresh conversation with that card already there**, ready to Approve or Reject (nothing is fixed without your approval; the Gemini wording is added when you open it). **Settings → Desktop** sets floating icon + tray, tray only, or off (then closing the dashboard quits), turns the red glow and the prepared fix on or off, and optionally starts Unstuck with Windows. Run with `--background` to start with only the icon and tray. A second launch just opens the running copy's chat.
+- **Floating icon and tray.** Unstuck keeps a small round "AI" icon on your desktop (drag it to any screen edge; it remembers where) and a tray icon. Click either to open the chat popup from any app. Right-click for Open chat, Open dashboard, Settings and **Quit Unstuck**. Closing the dashboard only hides it; the app keeps running until you quit from that menu. The health dot reacts at once, from a single reading: amber from 70% CPU, 80% memory or an 85% full drive, red from 90%, 92% or 95% (so a short spike can flash it). When CPU stays at 90% or more, memory at 92% or more used, or any drive 95% or more full **for 3 seconds**, the icon also **glows red** (pulsing gently until you open the chat, then steady until the problem clears) and Unstuck quietly prepares a diagnosis and a fix card in the background using its offline rules (it retries for up to about 45 seconds if the rules don't see the problem yet). **Click the icon and the chat opens as a fresh conversation with that card already there**, ready to Approve or Reject (nothing is fixed without your approval; the Gemini wording is added when you open it). If you turn on **Settings → Google Gemini → "Let the Gemini agent investigate red alerts in the background"** (off by default), the Gemini agent investigates the red problem on its own instead, without asking you anything, so the chat opens with its finished step list, its summary and its fix card; if it can't finish, the offline rules prepare the card as usual. **Settings → Desktop** sets floating icon + tray, tray only, or off (then closing the dashboard quits), turns the red glow and the prepared fix on or off, and optionally starts Unstuck with Windows. Run with `--background` to start with only the icon and tray. A second launch just opens the running copy's chat.
 - **Navigate** the dashboard with the sidebar or `Ctrl+1` … `Ctrl+6`. Below 1100 px the sidebar collapses to icons. **Ask Unstuck** (top of the sidebar) opens the chat.
 - **Diagnose my laptop** (Overview) opens the chat popup. Press Enter to send, Shift+Enter for a new line. Diagnosis takes a few seconds (it waits for at least 10 s of measurements). Hover over the confidence badge to see how it was computed.
 - **Gemini agent.** With a Gemini key, the provider on Automatic or Gemini, and Offline mode off, a message
@@ -159,6 +160,13 @@ key can only be set in the environment or `.env`.
   questions; and a one-line recap of the previous finding. Never PIDs, paths, user or computer names, or network
   endpoints. The exact list is in docs/DIAGNOSIS.md. It is capped per message and per day, and each turn is
   audited by model, tool names and token count, never text.
+- **Background investigations are off by default.** Only if you turn on "Let the Gemini agent investigate red
+  alerts in the background", a red alert (CPU, memory or a drive staying in the red) starts one agent
+  investigation without you opening the chat. It sends the same kind of results as above, plus a short
+  system-written problem ("The laptop has been in the red for a few seconds: …" with the alert's readings; the
+  busiest app is named only as "application A" unless you allowed sharing app names, and if that can't be done
+  safely only the numbers are sent), and never a question for you. At most one per red episode, within the same daily token budget. Off, a red alert
+  makes no cloud request until you open the chat.
 - No action runs without explicit approval. Actions come from a fixed allow-list, never from AI-generated commands.
 - Every action is written to an append-only audit log that the database itself enforces.
 - API keys are read from the environment only and are redacted from logs.

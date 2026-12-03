@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -114,3 +115,25 @@ def run_with_progress(
     relay = _Relay(on_done, on_error, receiver, on_progress)
     _pending.add(relay)
     QThreadPool.globalInstance().start(_Task(lambda: fn(lambda value: _Task._emit(relay.progress, value)), relay))
+
+
+def run_in_thread(
+    fn: Callable[[], Any],
+    on_done: Callable[[Any], None],
+    on_error: Callable[[Exception], None] | None = None,
+    *,
+    receiver: QObject | None = None,
+    name: str = "unstuck-worker",
+) -> threading.Thread:
+    """Like ``run_in_background``, but ``fn`` runs on its own daemon thread, NOT the shared Qt pool.
+
+    For long, network-bound work (a background Gemini investigation may take 30 s) that must not hold one of
+    the few pool workers the UI's short jobs need. Results still reach the UI thread through the same relay;
+    if ``receiver`` is destroyed first they are dropped, and a result that arrives after the app is gone is
+    dropped too (``_Task._emit``). Daemon, like ``RulesJob``: it never keeps the app from quitting, and Qt
+    does not wait for it on exit. Must be called from the UI thread."""
+    relay = _Relay(on_done, on_error, receiver)
+    _pending.add(relay)
+    thread = threading.Thread(target=_Task(fn, relay).run, name=name, daemon=True)
+    thread.start()
+    return thread
