@@ -9,8 +9,16 @@ from typing import Any
 
 import pytest
 
-from app.agent.background import MAX_MODEL_CALLS, MAX_TOOL_CALLS, BackgroundResult, alert_message, investigate_alert
+from app.agent.background import (
+    MAX_MODEL_CALLS,
+    MAX_TOOL_CALLS,
+    BackgroundResult,
+    agent_message,
+    alert_message,
+    investigate_alert,
+)
 from app.ai.gemini import GeminiProvider
+from app.ai.sanitize import SubjectAliaser
 from app.core.orchestrator import AppContext
 from app.core.red_alert import RedKind, RedProblem
 from app.diagnosis.schema import DiagnosisSource, IssueCategory
@@ -19,6 +27,11 @@ from tests.test_agent_loop import ScriptedClient, call, reply
 SECRET = "AIzaSy-background-secret"
 CPU_ALERT = RedProblem(RedKind.CPU, "CPU usage is very high", "The processor has been at 96% for a while.")
 MEMORY_ALERT = RedProblem(RedKind.MEMORY, "Memory is almost full", "Memory has been at 95% used for a while.")
+TEAMS = "Teams.exe (Microsoft Teams)"
+# What red_problems() builds when Teams is the busiest app: its real name is in the message.
+NAMED_CPU_ALERT = RedProblem(RedKind.CPU, "CPU usage is very high",
+                             f"The CPU is at 96%. {TEAMS} is using the most.", subject=TEAMS,
+                             measurement="The CPU is at 96%.")
 
 FINISH_CPU = {"category": "high_cpu", "summary": "application A is keeping the processor busy.",
               "factor": "A busy app is keeping the processor busy.",
@@ -204,3 +217,68 @@ def test_never_raises(ctx: AppContext, client: ScriptedClient) -> None:
     ctx.agent_provider_factory = no_provider
     result = investigate_alert(ctx, CPU_ALERT)
     assert result.diagnosis is None and result.reason == "internal error"
+
+
+# ---------------------------------------------------------------- the process-name setting (review finding 1)
+def test_alert_naming_an_app_is_aliased_when_sharing_is_off() -> None:
+    aliaser = SubjectAliaser(enabled=True)
+    text = agent_message(NAMED_CPU_ALERT, aliaser)
+    assert text == alert_message(NAMED_CPU_ALERT, "The CPU is at 96%. application A is using the most.")
+    assert aliaser.reverse == {"application A": TEAMS}  # the same alias the tools will use for Teams
+
+
+def test_alert_keeps_the_real_name_when_sharing_is_on() -> None:
+    assert agent_message(NAMED_CPU_ALERT, SubjectAliaser(enabled=False)) == alert_message(NAMED_CPU_ALERT)
+
+
+class BrokenAliaser(SubjectAliaser):
+    def __call__(self, name: str | None) -> str:
+        raise RuntimeError("alias failed")
+
+
+class LeakyAliaser(SubjectAliaser):
+    def __call__(self, name: str | None) -> str:
+        return "Microsoft Teams helper"  # an "alias" that still contains part of the real name
+
+
+@pytest.mark.parametrize("aliaser", [BrokenAliaser(enabled=True), LeakyAliaser(enabled=True)])
+def test_alias_failure_or_leak_sends_numbers_only(aliaser: SubjectAliaser) -> None:
+    text = agent_message(NAMED_CPU_ALERT, aliaser)
+    assert text == "The laptop has been in the red for a few seconds: The CPU is at 96%."
+    assert "Teams" not in text
+
+
+def test_name_without_a_subject_sends_numbers_only() -> None:
+    # A message that names an app the alert did not record as its subject: never sent while sharing is off.
+    alert = RedProblem(RedKind.CPU, "CPU usage is very high", "The CPU is at 96%. chrome.exe is using the most.")
+    text = agent_message(alert, SubjectAliaser(enabled=True))
+    assert "chrome" not in text and text.endswith("CPU usage is very high")
+
+
+def test_red_problems_record_the_subject_and_the_numbers() -> None:
+    from app.core.red_alert import red_problems
+    from tests.test_red_alert import snap
+
+    found = red_problems(snap(cpu=97.0, free_gb=0.5))
+    cpu, memory = found[RedKind.CPU], found[RedKind.MEMORY]
+    assert cpu.subject == "Hog.exe" and cpu.measurement == "The CPU is at 97%." and "Hog.exe" in cpu.message
+    assert memory.subject == "Chrome.exe" and "Chrome.exe" not in memory.measurement
+    disk = red_problems(snap(disk_free_gb=1.0))[RedKind.DISK]
+    assert disk.subject is None and disk.measurement == disk.message
+
+
+def test_real_app_name_never_reaches_gemini_when_sharing_is_off(ctx: AppContext, client: ScriptedClient) -> None:
+    assert ctx.settings.share_process_names_with_cloud_ai is False
+    client.outcomes = [reply(call("get_top_processes", sort_by="cpu", limit=3), call("run_rules")),
+                       reply(call("finish", **FINISH_CPU))]
+    result = investigate_alert(ctx, NAMED_CPU_ALERT)
+    sent = json.dumps([str(c["contents"]) for c in client.calls])
+    assert "Teams" not in sent and "application A is using the most" in sent
+    assert result.diagnosis is not None and result.diagnosis.agent_summary == f"{TEAMS} is keeping the processor busy."
+
+
+def test_real_app_name_is_sent_when_sharing_is_on(ctx: AppContext, client: ScriptedClient) -> None:
+    ctx.settings = ctx.settings.model_copy(update={"share_process_names_with_cloud_ai": True})
+    client.outcomes = [reply(call("run_rules")), reply(call("finish", **FINISH_CPU))]
+    investigate_alert(ctx, NAMED_CPU_ALERT)
+    assert f"{TEAMS} is using the most" in str(client.calls[0]["contents"][0])

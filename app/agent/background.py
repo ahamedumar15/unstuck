@@ -10,6 +10,8 @@ phase 1's agent with tighter limits and nobody to answer questions:
   chat's (``ctx.agent_budget``);
 - the same guardrails (``run_turn`` -> ``check_fix`` / ``check_finish``), the same composed card;
 - held to the red kind: the finish category must be ``ASK_CATEGORY[problem.kind]``, else no agent card.
+- held to the process-name setting: unless the user allowed sharing names, the alert's busiest app reaches
+  Gemini only as the tools' alias ("application A"), else the measurements only (``agent_message``).
 
 Any other ending (fallback, timeout, error, a different category, no budget) gives ``diagnosis=None`` and the
 caller prepares today's rules card. Never raises. Each investigation is audited as ``agent.turn`` with
@@ -58,9 +60,49 @@ class BackgroundResult:
     summary_en: str | None = None
 
 
-def alert_message(problem: RedProblem) -> str:
-    """What the agent is told (``run_turn`` redacts it like any message)."""
-    return f"The laptop has been in the red for a few seconds: {problem.message}"
+ALERT_PREFIX = "The laptop has been in the red for a few seconds: "
+
+
+def alert_message(problem: RedProblem, text: str | None = None) -> str:
+    """The sentence the agent is told: the spec wording around ``text`` (default: the alert's own message)."""
+    return f"{ALERT_PREFIX}{problem.message if text is None else text}"
+
+
+def _numbers_only(problem: RedProblem) -> str:
+    """The alert without any app name: its measurements, else its title (never a process name)."""
+    return problem.measurement or problem.title
+
+
+def _name_parts(subject: str) -> list[str]:
+    """``"Teams.exe (Microsoft Teams)"`` -> the label, ``Teams.exe`` and ``Microsoft Teams``: none may be sent."""
+    parts = [subject]
+    name, _, detail = subject.partition(" (")
+    parts += [name, detail.rstrip(")")]
+    return [p.strip() for p in parts if len(p.strip()) >= 2]
+
+
+def agent_message(problem: RedProblem, aliaser: SubjectAliaser) -> str:
+    """What the background agent is told about ``problem``, held to the process-name setting.
+
+    Sharing names allowed (``aliaser.enabled`` False): the alert's message as it is. Otherwise the busiest app
+    is replaced by the SAME alias the tools use ("application A"); an alert naming no subject, an aliaser that
+    fails, or any part of the real name still present: fail closed, the measurements only. ``run_turn`` also
+    runs ``redact_text`` on it, like any message."""
+    if not aliaser.enabled:
+        return alert_message(problem)
+    subject = problem.subject
+    if not subject or subject not in problem.message:
+        return alert_message(problem, _numbers_only(problem))
+    try:
+        alias = aliaser(subject)
+        text = problem.message.replace(subject, alias)
+    except Exception:  # noqa: BLE001 - never risk the real name: numbers only
+        logger.warning("Could not alias the alert's app name; sending the measurements only")
+        return alert_message(problem, _numbers_only(problem))
+    lowered = text.lower()
+    if not alias or any(part.lower() in lowered for part in _name_parts(subject)):
+        return alert_message(problem, _numbers_only(problem))
+    return alert_message(problem, text)
 
 
 def investigate_alert(ctx: AppContext, problem: RedProblem, *, clock: Callable[[], float] = time.monotonic,
@@ -96,7 +138,7 @@ def _investigate(ctx: AppContext, problem: RedProblem, *, clock: Callable[[], fl
 
     model = settings.agent_model
     provider = ctx.agent_provider()
-    outcome = run_turn(AgentSession(lang, interactive=False), alert_message(problem), provider=provider,
+    outcome = run_turn(AgentSession(lang, interactive=False), agent_message(problem, aliaser), provider=provider,
                        box=box, rules=job.wait, budget=ctx.agent_budget, deadline=deadline, clock=clock,
                        max_tool_calls=MAX_TOOL_CALLS, max_model_calls=MAX_MODEL_CALLS)
     model = getattr(provider, "last_model", None) or model
@@ -139,5 +181,5 @@ def _audit(ctx: AppContext, model: str, outcome: Finished | Asked | Fallback, ki
         logger.warning("Could not audit the background agent turn", exc_info=True)
 
 
-__all__ = ["DEADLINE_S", "MAX_MODEL_CALLS", "MAX_TOOL_CALLS", "BackgroundResult", "alert_message",
-           "investigate_alert"]
+__all__ = ["DEADLINE_S", "MAX_MODEL_CALLS", "MAX_TOOL_CALLS", "BackgroundResult", "agent_message",
+           "alert_message", "investigate_alert"]

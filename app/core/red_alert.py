@@ -42,6 +42,11 @@ class RedProblem:
     title: str
     message: str  # one or two plain sentences
     mount: str | None = None  # disk only: the drive's mount (e.g. "C:\\"), to match a ticket about that drive
+    # The busiest app's label as it appears in ``message`` (CPU / memory), or None. A cloud AI must see it only
+    # through the user's process-name setting (see app.agent.background.agent_message).
+    subject: str | None = None
+    # ``message`` without any app name: the measurements only (what a cloud AI may always be told).
+    measurement: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,21 +66,22 @@ def red_problems(s: SystemSnapshot) -> dict[RedKind, RedProblem]:
     if s.cpu.percent >= CPU_HIGH:
         top = s.top_processes[0] if s.top_processes else None
         cause = f" {top.label} is using the most." if top else ""
-        found[RedKind.CPU] = RedProblem(RedKind.CPU, "CPU usage is very high",
-                                        f"The CPU is at {s.cpu.percent:.0f}%.{cause}")
+        measured = f"The CPU is at {s.cpu.percent:.0f}%."
+        found[RedKind.CPU] = RedProblem(RedKind.CPU, "CPU usage is very high", f"{measured}{cause}",
+                                        subject=top.label if top else None, measurement=measured)
     if s.memory.percent >= MEMORY_HIGH:
         top = s.top_memory_processes[0] if s.top_memory_processes else None
         cause = f" {top.label} is using the most ({_size(top.memory_mb / 1024)})." if top else ""
-        found[RedKind.MEMORY] = RedProblem(
-            RedKind.MEMORY, "Memory is almost full",
-            f"Memory is {s.memory.percent:.0f}% used, {_size(s.memory.available_gb)} left.{cause}")
+        measured = f"Memory is {s.memory.percent:.0f}% used, {_size(s.memory.available_gb)} left."
+        found[RedKind.MEMORY] = RedProblem(RedKind.MEMORY, "Memory is almost full", f"{measured}{cause}",
+                                           subject=top.label if top else None, measurement=measured)
     full = [d for d in s.disks if d.percent >= DISK_HIGH]
     if full:
         disk = max(full, key=lambda d: d.percent)
         drive = disk.mount.rstrip("\\/")
-        found[RedKind.DISK] = RedProblem(
-            RedKind.DISK, f"Drive {drive} is almost full",
-            f"Drive {drive} is {disk.percent:.0f}% full, {_size(disk.available_gb)} free.", disk.mount)
+        measured = f"Drive {drive} is {disk.percent:.0f}% full, {_size(disk.available_gb)} free."
+        found[RedKind.DISK] = RedProblem(RedKind.DISK, f"Drive {drive} is almost full", measured, disk.mount,
+                                         measurement=measured)
     return found
 
 
