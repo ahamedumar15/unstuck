@@ -12,6 +12,7 @@ import app.ui.prepared_alert as prepared_alert
 import app.ui.shell as shell_module
 from app.agent.background import BackgroundResult
 from app.ai.gemini import GeminiProvider
+from app.core.models import ProcessInfo
 from app.core.orchestrator import AppContext
 from app.core.red_alert import RedKind
 from app.diagnosis.schema import DiagnosisSource
@@ -19,6 +20,7 @@ from app.i18n import t
 from app.ui.components.action_card import CardState
 from app.ui.components.agent_steps import AgentSteps
 from tests.test_agent_loop import ScriptedClient, call, reply
+from tests.test_red_alert import snap
 from tests.test_shell import (  # noqa: F401 - fixtures used by name
     MAXED,
     Feed,
@@ -39,6 +41,10 @@ FINISH_CPU = {"category": "high_cpu", "summary": "application A is keeping the p
               "factor": "A busy app is keeping the processor busy.",
               "explanation": "The busiest app was using a large share of total CPU in the latest readings.",
               "evidence_ids": ["t1"]}
+# The red reading as monitoring sees it in busy_teams(): Teams.exe is the busiest app, so the alert names it (and
+# the agent is told "application A", the same alias its tools give Teams.exe).
+MAXED_TEAMS = MAXED.model_copy(update={"top_processes": [
+    ProcessInfo(pid=10, name="Teams.exe", cpu_percent=96.0, memory_mb=900.0)]})
 
 
 @pytest.fixture
@@ -91,7 +97,7 @@ def test_agent_prepares_card_when_on(qtbot, alerts, feed: Feed, ctx: AppContext,
                                      client: ScriptedClient) -> None:
     busy_teams(ctx, fake_backend)
     _agent_script(client)
-    run(alerts, feed, MAXED, 12)
+    run(alerts, feed, MAXED_TEAMS, 12)
     prepared = prepared_for(alerts, qtbot, RedKind.CPU)
     d = prepared.diagnosis
     assert d.source is DiagnosisSource.GEMINI_AGENT and d.issue_category.value == "high_cpu"
@@ -148,7 +154,7 @@ def test_present_agent_card_skips_refine(qtbot, alerts, feed: Feed, ctx: AppCont
                                          client: ScriptedClient, monkeypatch: pytest.MonkeyPatch) -> None:
     busy_teams(ctx, fake_backend)
     _agent_script(client)
-    run(alerts, feed, MAXED, 12)
+    run(alerts, feed, MAXED_TEAMS, 12)
     prepared = prepared_for(alerts, qtbot, RedKind.CPU)
     calls_before = len(client.calls)
     refined: list = []
@@ -188,3 +194,76 @@ def test_present_rules_card_unchanged(qtbot, alerts, feed: Feed, ctx: AppContext
     assert chat.column_widget.findChildren(AgentSteps) == []
     [card] = chat.diagnosis_cards
     assert card.diagnosis.source is DiagnosisSource.RULES
+
+
+# ---------------------------------------------------------------- red episodes (review findings 2 and 5)
+CALM = snap()
+
+
+class HeldPrepare:
+    """Stands in for ``prepare``: records each call and lets the test finish it whenever it likes."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, Any, bool]] = []  # (problem, done, use_agent)
+
+    def __call__(self, ctx: AppContext, problem: Any, done: Any, *, receiver: Any, use_agent: bool = False) -> None:
+        self.calls.append((problem, done, use_agent))
+
+    @property
+    def flags(self) -> list[bool]:
+        return [use_agent for _, _, use_agent in self.calls]
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> HeldPrepare:
+    fake = HeldPrepare()
+    monkeypatch.setattr(shell_module, "prepare", fake)
+    return fake
+
+
+def _two_episodes(alerts: Any, feed: Feed, held: HeldPrepare) -> None:
+    run(alerts, feed, MAXED, 12)  # episode 1 starts preparing
+    run(alerts, feed, CALM, 12)  # it clears while that preparation is still running
+    run(alerts, feed, MAXED, 12)  # episode 2 starts its own
+    assert len(held.calls) == 2 and held.flags == [True, True]  # a new episode may use the agent again
+
+
+def test_stale_result_from_an_earlier_episode_is_ignored(alerts, feed: Feed, held: HeldPrepare) -> None:
+    _two_episodes(alerts, feed, held)
+    old_card, new_card = object(), object()
+    held.calls[0][1](old_card)  # episode 1's (agent) result arrives late
+    assert RedKind.CPU not in alerts._prepared  # noqa: SLF001 - never shown as episode 2's card
+    assert RedKind.CPU in alerts._preparing  # noqa: SLF001 - episode 2 is still preparing
+    held.calls[1][1](new_card)
+    assert alerts._prepared[RedKind.CPU] is new_card  # noqa: SLF001
+    assert RedKind.CPU not in alerts._preparing  # noqa: SLF001
+
+
+def test_stale_failure_from_an_earlier_episode_is_ignored(alerts, feed: Feed, held: HeldPrepare) -> None:
+    _two_episodes(alerts, feed, held)
+    attempts = dict(alerts._attempts)  # noqa: SLF001
+    held.calls[0][1](None)  # episode 1 found nothing (or failed)
+    assert RedKind.CPU in alerts._preparing  # noqa: SLF001 - episode 2's running state is untouched
+    assert RedKind.CPU not in alerts._retry_at and alerts._attempts == attempts  # noqa: SLF001 - no retry for it
+
+
+def test_toggling_critical_alerts_never_runs_the_agent_twice_in_one_episode(alerts, feed: Feed, ctx: AppContext,
+                                                                            held: HeldPrepare) -> None:
+    run(alerts, feed, MAXED, 12)
+    held.calls[0][1](None)  # the agent's card did not come through
+    ctx.update_preferences({"critical_alerts_enabled": False})
+    ctx.update_preferences({"critical_alerts_enabled": True})  # the same problem is still red
+    assert held.flags == [True, False]  # prepared again, with the rules only
+    held.calls[1][1](None)
+    run(alerts, feed, CALM, 12)
+    run(alerts, feed, MAXED, 12)  # a new episode
+    assert held.flags[-1] is True
+
+
+def test_alerts_switched_on_mid_episode_may_still_use_the_agent(alerts, feed: Feed, ctx: AppContext,
+                                                                held: HeldPrepare) -> None:
+    ctx.update_preferences({"critical_alerts_enabled": False})
+    run(alerts, feed, MAXED, 12)  # red, but alerts are off: nothing prepared, no agent run yet
+    assert held.calls == []
+    ctx.update_preferences({"critical_alerts_enabled": True})
+    assert held.flags == [True]

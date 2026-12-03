@@ -123,6 +123,13 @@ class AppShell(QObject):
         self._preparing: set[RedKind] = set()
         self._shown: set[RedKind] = set()  # its card was already shown in the chat during this episode
         self._attempts: dict[RedKind, int] = {}  # tries to prepare a card in this episode
+        # Red episodes are numbered per kind (each time ``state.new`` reports it, alerts on or off): a preparation
+        # carries the number it started in, so a result that arrives after its episode ended (an agent run may
+        # last 30 s) never touches a later episode's state.
+        self._episode: dict[RedKind, int] = {}
+        # The episode in which the background agent was already offered: once per red episode, whatever happens
+        # to the retry counter (switching critical alerts off and on resets it).
+        self._agent_episode: dict[RedKind, int] = {}
         self._retry_at: dict[RedKind, int] = {}  # the poll at which to try again
         self._polls = 0
         self._acknowledged = False  # the chat has been opened since the glow began (pulse -> steady)
@@ -299,6 +306,7 @@ class AppShell(QObject):
         for kind in state.resolved:  # gone: whatever was prepared for it is stale
             self._forget(kind)
         for problem in state.new:  # logged on watched tickets even with alerts off: they only stop the glow
+            self._episode[problem.kind] = self._episode.get(problem.kind, 0) + 1
             self._note_recurrence(problem)
         if self._alerts_enabled():
             for problem in state.new:  # once per episode: ``new`` only reports a problem that has stayed red
@@ -346,11 +354,18 @@ class AppShell(QObject):
         self._preparing.add(kind)
         self._attempts[kind] = self._attempts.get(kind, 0) + 1
         self._retry_at.pop(kind, None)
-        # Only an episode's first attempt may use the background agent: the retries use the rules only.
-        prepare(self.ctx, problem, lambda prepared, k=kind: self._prepared_ready(k, prepared), receiver=self,
-                use_agent=self._attempts[kind] == 1)
+        # Only an episode's first preparation may use the background agent: the retries (and a preparation after
+        # critical alerts were switched off and on) use the rules only.
+        episode = self._episode.get(kind, 0)
+        use_agent = self._agent_episode.get(kind) != episode
+        if use_agent:
+            self._agent_episode[kind] = episode
+        prepare(self.ctx, problem, lambda prepared, k=kind, ep=episode: self._prepared_ready(k, ep, prepared),
+                receiver=self, use_agent=use_agent)
 
-    def _prepared_ready(self, kind: RedKind, prepared: PreparedAlert | None) -> None:
+    def _prepared_ready(self, kind: RedKind, episode: int, prepared: PreparedAlert | None) -> None:
+        if episode != self._episode.get(kind, 0):  # from an episode that has ended: ignore it entirely
+            return
         self._preparing.discard(kind)
         if (self._quitting or not self._alerts_enabled()
                 or not any(p.kind is kind for p in self.red.active)):  # it cleared while we prepared
