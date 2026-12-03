@@ -3,9 +3,11 @@ fake Gemini client - no network)."""
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import pytest
+from PySide6.QtCore import QThreadPool
 from PySide6.QtWidgets import QLabel
 
 import app.ui.prepared_alert as prepared_alert
@@ -19,6 +21,7 @@ from app.diagnosis.schema import DiagnosisSource
 from app.i18n import t
 from app.ui.components.action_card import CardState
 from app.ui.components.agent_steps import AgentSteps
+from app.ui.workers import run_in_background
 from tests.test_agent_loop import ScriptedClient, call, reply
 from tests.test_red_alert import snap
 from tests.test_shell import (  # noqa: F401 - fixtures used by name
@@ -328,3 +331,29 @@ def test_prepare_diagnoses_once_when_no_rules_came_back(qtbot, alerts, ctx: AppC
     prepared = _prepare_now(qtbot, ctx, alerts)
     assert prepared is not None and prepared.diagnosis.source is DiagnosisSource.RULES
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------- not on the shared Qt pool (review finding 3)
+def test_investigation_does_not_occupy_the_shared_pool(qtbot, alerts, ctx: AppContext,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = QThreadPool.globalInstance()
+    old = pool.maxThreadCount()
+    block = threading.Event()
+    seen: list[tuple[str, int]] = []
+
+    def fake_investigate(ctx_: AppContext, problem: Any, **kwargs: Any) -> BackgroundResult:
+        seen.append((threading.current_thread().name, pool.activeThreadCount()))
+        return BackgroundResult(None, "fallback")
+
+    monkeypatch.setattr(prepared_alert, "investigate_alert", fake_investigate)
+    pool.setMaxThreadCount(1)
+    try:
+        run_in_background(lambda: block.wait(10), lambda v: None)  # other UI work holds the only pool worker
+        qtbot.waitUntil(lambda: pool.activeThreadCount() == 1, timeout=5000)
+        prepared_alert.prepare(ctx, CPU_PROBLEM, lambda p: None, receiver=alerts, use_agent=True)
+        qtbot.waitUntil(lambda: bool(seen), timeout=5000)  # it ran although the pool is fully occupied
+        assert seen == [("unstuck-background-agent", 1)]
+    finally:
+        block.set()
+        pool.waitForDone(10000)
+        pool.setMaxThreadCount(old)

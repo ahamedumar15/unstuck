@@ -23,7 +23,7 @@ from app.agent.background import BackgroundResult, investigate_alert
 from app.core.orchestrator import AppContext
 from app.core.red_alert import ASK_CATEGORY, ASK_TEXT, RedProblem
 from app.diagnosis.schema import Diagnosis
-from app.ui.workers import run_in_background
+from app.ui.workers import run_in_background, run_in_thread
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,9 @@ def prepare(ctx: AppContext, problem: RedProblem, done: Callable[[PreparedAlert 
             logger.warning("Background agent failed; preparing the rules card: %s", type(exc).__name__)
             with_rules()
 
-        run_in_background(lambda: investigate_alert(ctx, problem), investigated, investigation_failed,
-                          receiver=receiver)
+        # Its own daemon thread, not the shared Qt pool: an investigation may take 30 s, and the UI's short jobs
+        # (the dry run, the chat's diagnosis, tickets) must not queue behind it.
+        run_in_thread(lambda: investigate_alert(ctx, problem), investigated, investigation_failed,
+                      receiver=receiver, name="unstuck-background-agent")
         return
     with_rules()
