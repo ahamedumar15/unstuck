@@ -86,7 +86,7 @@ described in [ACTIONS.md](ACTIONS.md).
 
 | Provider | Where | Sees |
 | --- | --- | --- |
-| Gemini (`google-genai`, free-tier key in `GEMINI_API_KEY`) | Cloud | Redacted description; English facts with process names replaced by "application A/B…" unless you allow sharing them; candidate categories and allowed actions |
+| Gemini (`google-genai`, free-tier key in `GEMINI_API_KEY`) | Cloud | Redacted description (app names in it aliased like the facts, including every `.exe` app monitoring measured when the rules diagnosed, or only the measurements if that can't be done safely); English facts with process names replaced by "application A/B…" unless you allow sharing them; candidate categories and allowed actions |
 | Ollama / Gemma (`OLLAMA_ENABLED=true`, e.g. `gemma3:1b` or `gemma3:4b`) | This laptop | The same request, with process names |
 
 Never sent: PIDs, hostname, username, file paths, screenshots, raw process lists. The
@@ -149,7 +149,33 @@ contain a PID, path, host name or user name. Process and startup-app names are r
 "application A/B…" (the same alias throughout a conversation) unless `UNSTUCK_SHARE_PROCESS_NAMES`
 allows names. Your problem description is redacted (emails, links, paths, IP addresses,
 phone-like numbers) and cut to 500 characters; your answers to the agent's questions are
-redacted the same way. After a finished investigation, the next message also carries a one-line
+redacted the same way. Redaction comes first (drive-letter paths with backslashes or forward slashes,
+folders with spaces such as "C:\Program Files\" included, "%VARIABLE%\..." and "\\server\share" paths:
+the user name inside goes with them), then app names in your own words get the same aliases, then the text
+is cut (`app.ai.sanitize.cloud_text`). The names it knows: those the conversation already aliased (startup
+apps included), the `.exe` processes monitoring sees now, and any single word ending in ".exe", whatever
+characters it uses ("Notepad++.exe", "AT&T.exe"; a script interpreter's whole label, e.g.
+"python.exe (leaky.py)", also unspaced or with one level of brackets inside the script name). Once such a
+word is found, its bare name and script name are known for the rest of the text ("Spotify.exe … Spotify"),
+with the same alias. A known
+name of several words is matched across any whitespace ("GitHub  Desktop.exe", a line break, a
+non-breaking space), invisible characters inside it are removed first, and ASCII word boundaries mean a Sinhala
+or Tamil suffix can't hide one. A measured `.exe` name's stem ("Teams") is matched too: in any case if
+it is long or distinctive ("chrome", "MsMpEng"), otherwise only as measured, so "my teams meeting" is
+left alone; a generic stem that is an everyday word ("Update", "Code", "Setup") is never a name without
+".exe", so "Windows Update" stays as written. A startup app's bracketed suffix is not a name on its own,
+and a startup name shorter than 3 letters is not treated as one. An ".exe" word inside a path is noted
+before the path is redacted, so its bare name is still replaced elsewhere. Windows' own pseudo-processes ("System", "Registry",
+"Memory Compression") are never treated as app names in your words, even after a tool aliased one. If
+the text can't be made safe, a neutral sentence is sent instead of your message, and the numbers in it
+with it (`alias_names`, shared by every cloud path). Limits: an app Unstuck hasn't measured, typed
+without ".exe", is not recognised; a short measured stem typed in another case ("teams") is not
+recognised; an unknown name of several words may be only partly replaced ("Adobe Desktop
+application A"); deeper nesting in a script name, or a script's name without its extension, is not
+recognised; a generic stem ("Update") written without ".exe" is sent as written; a known app inside a longer
+word ("My-Teams.exe") gets its own alias; a path without a drive letter, or whose last part contains a space
+("C:\Users\John Smith"), is not removed whole. After a finished
+investigation, the next message also carries a one-line
 recap of the previous finding ("Previous finding: …"). Nothing else is sent.
 
 Each new problem is investigated on fresh readings: when an investigation ends, either with

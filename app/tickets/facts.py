@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from app.ai.context import app_names as diagnosis_app_names
 from app.database.db import Database
 from app.i18n import MESSAGES, t
 from app.tickets.content import next_steps, ticket_severity
@@ -68,6 +69,18 @@ def _finish(base: dict[str, Any], attempts: list[ActionAttempt], *, user_report:
 
 
 # ---- saved sessions ----------------------------------------------------------------------------------------
+def _saved_app_names(diag: dict[str, Any], fixes: list[Any]) -> list[str] | None:
+    """The real app names a saved diagnosis knew, plus the apps its fixes named. None for an AI agent's diagnosis
+    saved before Unstuck recorded them (its texts may name startup apps that can't be recognised: fail closed)."""
+    fix_names = [str(p["name"]) for f in fixes
+                 if (p := json.loads(f["action_params_json"] or "{}")).get("name")]
+    if "app_names" in diag:
+        return [str(n) for n in diag.get("app_names") or []] + fix_names
+    if diag.get("source") == "gemini_agent" or diag.get("agent_steps"):
+        return None
+    return fix_names  # a rules diagnosis: its texts name only the evidence's and the fixes' apps
+
+
 def facts_from_db(db: Database, session_id: str, ticket_id: str, created_at: datetime, *,
                   user_report: dict[str, str] | None = None, triage_version: int = 1) -> TicketFacts:
     with db.connect() as conn:
@@ -114,6 +127,7 @@ def facts_from_db(db: Database, session_id: str, ticket_id: str, created_at: dat
         ruled_out=list(english.get("ruled_out") or (diag.get("ruled_out") if lang == "en" else []) or []),
         limitations=list(english.get("limitations") or (diag.get("limitations") if lang == "en" else []) or []),
         agent_steps=list(diag.get("agent_steps") or []),
+        app_names=_saved_app_names(diag, fixes),
     )
     if lang != "en" and not english:  # older session without an English rendering: keep the original text
         base.update(ruled_out=list(diag.get("ruled_out") or []), limitations=list(diag.get("limitations") or []))
@@ -168,5 +182,6 @@ def facts_from_memory(problem: str, diagnosis: Any, flows: Iterable[FlowRecord],
         ruled_out=list(english.get("ruled_out") or diagnosis.ruled_out),
         limitations=list(english.get("limitations") or diagnosis.limitations),
         agent_steps=list(diagnosis.agent_steps),
+        app_names=diagnosis_app_names(diagnosis),
     )
     return _finish(base, attempts, user_report=user_report, triage_version=triage_version)

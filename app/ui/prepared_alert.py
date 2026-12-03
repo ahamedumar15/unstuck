@@ -49,6 +49,17 @@ class PreparedAlert:
     def intro(self) -> str:
         return f"I noticed a serious problem: {self.problem_text}"
 
+    @property
+    def app_names(self) -> tuple[str, ...]:
+        """The app the alert names (its busiest app), for aliasing ``problem_text`` before a cloud AI sees it."""
+        return (self.problem.subject,) if self.problem.subject else ()
+
+    @property
+    def numbers_text(self) -> str:
+        """``problem_text`` without any app name: what a cloud AI is sent if the name can't be aliased safely."""
+        measured = f" {self.problem.measurement}" if self.problem.measurement else ""
+        return f"{self.problem.title}.{measured}"
+
 
 def _runnable(diagnosis: Diagnosis) -> bool:
     action_id = diagnosis.recommended_action_id

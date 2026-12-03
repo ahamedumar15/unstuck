@@ -115,6 +115,13 @@ class Diagnosis(BaseModel):
     # Gemini investigation agent: the tools it ran (names) and its one-paragraph summary (user's language).
     agent_steps: list[str] = Field(default_factory=list)
     agent_summary: str | None = None
+    # The real app names behind the agent's aliases (its text was de-aliased with them). Local only, never sent:
+    # lets cloud speech (Voice mode) replace them while process-name sharing is off.
+    agent_app_names: list[str] = Field(default_factory=list)
+    # Every *.exe app monitoring measured when the rules diagnosed (busiest, largest, growing): local only, never
+    # sent. Lets the problem text, the card's wording, the saved session's ticket and speech alias a measured app
+    # the user names even if no evidence item names it.
+    measured_app_names: list[str] = Field(default_factory=list)
 
     def summary_dict(self) -> dict[str, Any]:
         """Compact, language-independent record for storage."""

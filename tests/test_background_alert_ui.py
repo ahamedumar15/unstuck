@@ -164,7 +164,7 @@ def test_present_agent_card_skips_refine(qtbot, alerts, feed: Feed, ctx: AppCont
     monkeypatch.setattr(ctx.engine, "refine", lambda *a, **k: refined.append(a))
     chat = alerts.popup.assistant
     spoken: list = []
-    chat.voice.speak = lambda text, lang: spoken.append(text)
+    chat.voice.speak = lambda text, lang, names=(): spoken.append(text)
     alerts.launcher.clicked.emit()  # opening the chat
 
     shown = texts(chat)

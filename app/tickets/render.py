@@ -235,7 +235,7 @@ def export_json(facts: TicketFacts, *, title_text: str, status: str, severity: s
                    "created_at": facts.created_at.isoformat(), "summary": summary_text, "ai_summary": ai_summary,
                    "written_by": writer, "submitted_to_helpdesk": False, "simulated": facts.simulated,
                    "notice": NOT_SUBMITTED},
-        "facts": facts.model_dump(mode="json"),
+        "facts": facts.model_dump(mode="json", exclude={"app_names"}),  # an internal list, not ticket content
         "completeness": completeness(facts),
         "events": list(events),
         "reference_focus": reference_focus,

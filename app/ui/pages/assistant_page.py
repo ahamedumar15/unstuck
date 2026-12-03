@@ -33,6 +33,7 @@ from app.agent.compose import compose
 from app.agent.loop import AgentSession, Asked, Fallback, Finished, run_turn
 from app.agent.rules_job import RulesJob
 from app.agent.tools import ToolBox, step_key
+from app.ai.context import app_names as diagnosis_app_names
 from app.ai.sanitize import SubjectAliaser
 from app.diagnosis.engine import SharedDiskScan, dealias_text
 from app.config import Language
@@ -634,7 +635,8 @@ class AssistantPage(Page):
             self._clear_thinking()
             question = result.question or outcome.question
             self._append(MessageRow(Sender.ASSISTANT, question, compact=self.compact))
-            self.voice.speak(question, lang)
+            names = chat.box.aliaser.reverse.values() if chat.box is not None else ()  # de-aliased in the question
+            self.voice.speak(question, lang, names)
             return
         self._end_steps(steps, row, failed=True)
         reason = _fallback_reason_key(outcome.reason if isinstance(outcome, Fallback) else "")
@@ -733,8 +735,10 @@ class AssistantPage(Page):
             self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id,
                             preview=preview, finish_turn=False, refine="none", spoken=summary)
             return
+        # The user's own diagnosis, if one is running, is still running. The alert's text names its busiest app:
+        # a cloud AI wording the card sees it aliased (or only the measurements), never the real name.
         self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id, preview=preview,
-                        finish_turn=False)  # the user's own diagnosis, if one is running, is still running
+                        finish_turn=False, app_names=prepared.app_names, fallback=prepared.numbers_text)
 
     def _show_background_investigation(self, prepared: PreparedAlert) -> str:
         """The background agent's reply, as the chat shows its own: "the agent looked into it", the finished step
@@ -765,10 +769,12 @@ class AssistantPage(Page):
 
     def _diagnosed(self, problem: str, diagnosis: Diagnosis, *, session_id: str | None = None,
                    preview: ActionPreview | None = None, finish_turn: bool = True, refine: str = "all",
-                   spoken: str | None = None) -> None:
+                   spoken: str | None = None, app_names: tuple[str, ...] = (), fallback: str | None = None) -> None:
         """Show a diagnosis card (and its fix). ``refine``: "all" asks every AI provider to word it (today's
         flow), "local" only local ones (after an agent fallback), "none" keeps it as it is (the agent's own).
-        ``spoken``: what to read aloud instead of the rule-based short answer."""
+        ``spoken``: what to read aloud instead of the rule-based short answer. ``app_names`` / ``fallback``: app
+        names ``problem`` may contain, and what a cloud AI is sent instead of it if they can't be aliased safely
+        (see ``build_request``)."""
         if finish_turn:  # the diagnosis the user is waiting for has arrived
             self._clear_thinking()
         ctx = self.services.ctx
@@ -784,7 +790,8 @@ class AssistantPage(Page):
                                     "started_at": self.tracker.started_at}
         self._show_fix(fix_slot, diagnosis, session_id, preview)
         self._append(reply)
-        self.voice.speak(spoken if spoken is not None else spoken_reply(diagnosis), diagnosis.language)
+        names = [*diagnosis_app_names(diagnosis), *diagnosis.agent_app_names, *app_names]  # for cloud speech
+        self.voice.speak(spoken if spoken is not None else spoken_reply(diagnosis), diagnosis.language, names)
 
         if refine == "none":
             return
@@ -795,8 +802,8 @@ class AssistantPage(Page):
             card.set_ai_status(f"Asking {names} to explain this in plain language…", busy=True)
             engine = ctx.engine
             run_in_background(
-                lambda: engine.refine(diagnosis, problem) if cloud else engine.refine(diagnosis, problem,
-                                                                                      cloud=False),
+                lambda: (engine.refine(diagnosis, problem, names=app_names, fallback=fallback) if cloud
+                         else engine.refine(diagnosis, problem, cloud=False)),
                 lambda refined: self._refined(card, fix_slot, refined, session_id, problem),
                 lambda exc: card.set_ai_status("AI explanation failed; showing the rule-based diagnosis.", busy=False),
                 receiver=card,

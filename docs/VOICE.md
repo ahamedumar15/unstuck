@@ -54,7 +54,11 @@ talk; Unstuck answers out loud; then it listens again.
   "I'm still checking your last problem. Please try again in a moment." (in writing and aloud, in the chat's
   language) instead of dropping what you said.
 - **Privacy:** while it is open, your voice (only while listening) and the text to be spoken are streamed
-  to Google Gemini, English included. Nothing is stored; the audit log records `voice.mode` started/ended
+  to Google Gemini, English included. Unless process names may be shared with cloud AI, every app name Unstuck
+  recognises in the text to be spoken (the names it measured or was told about, and any word ending in ".exe")
+  is replaced by `voice.app_phrase` ("the app shown on screen", in the reply's
+  language) before it is sent (`VoiceController.live_text`); a reply whose names can't be hidden is shown but
+  not spoken. Your own voice is sent as audio by design: anything you say, app names included, reaches Google. Nothing is stored; the audit log records `voice.mode` started/ended
   with `local: false`, never the words. It ends when you press end, hide the popup or quit, and is never
   used offline. The popup is kept open while it runs (pinned), then goes back.
 - **Failures:** a clear message on the orb ("Tap the orb to try again"): no key or access, microphone

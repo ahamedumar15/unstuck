@@ -1186,7 +1186,7 @@ def test_question_is_spoken(qtbot, window, ctx: AppContext, fake_backend) -> Non
 
     page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend, lang="si")
     spoken = []
-    page.voice.speak = lambda text, lang: spoken.append((text, lang))
+    page.voice.speak = lambda text, lang, names=(): spoken.append((text, lang))
     qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
     assert spoken == [(question_text("started", "si"), "si")]
     assert offer.answer_buttons["just_now"].text() == answer_text("started", "just_now", "si")
@@ -1199,7 +1199,7 @@ def test_each_question_stops_the_previous_speech(qtbot, window, ctx: AppContext,
 
     page, offer = _no_safe_fix_offer(qtbot, window, ctx, fake_backend)
     calls: list[str] = []
-    page.voice.speak = lambda text, lang: calls.append(f"speak:{text}")
+    page.voice.speak = lambda text, lang, names=(): calls.append(f"speak:{text}")
     page.voice.stop_speaking = lambda: calls.append("stop")
     qtbot.mouseClick(offer.create_button, Qt.MouseButton.LeftButton)
     qtbot.mouseClick(offer.skip_button, Qt.MouseButton.LeftButton)

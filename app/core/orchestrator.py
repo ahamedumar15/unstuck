@@ -25,6 +25,7 @@ from app.core.errors import ConfigError
 from app.core.events import EventBus, EventNames
 from app.core.health import run_health_checks
 from app.core.logging_config import configure_logging
+from app.ai.context import app_names
 from app.core.models import AuditActor, EvidenceSnapshot, HealthReport
 from app.actions.approvals import ApprovalManager
 from app.actions.executor import ActionExecutor
@@ -229,6 +230,9 @@ class AppContext:
             record["agent_steps"] = diagnosis.agent_steps
         if diagnosis.agent_summary:
             record["agent_summary"] = diagnosis.agent_summary
+        # Local only (never in the audit log's summary): the real app names the diagnosis knew, so a ticket's
+        # AI summary can alias them later (an agent's factor and limitations name startup apps, for example).
+        record["app_names"] = app_names(diagnosis)
         self.repos.sessions.save_diagnosis(session_id, record, [e.model_dump(mode="json") for e in diagnosis.evidence])
         return session_id
 
