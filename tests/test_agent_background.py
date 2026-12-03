@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 from typing import Any
 
 import pytest
@@ -282,3 +283,41 @@ def test_real_app_name_is_sent_when_sharing_is_on(ctx: AppContext, client: Scrip
     client.outcomes = [reply(call("run_rules")), reply(call("finish", **FINISH_CPU))]
     investigate_alert(ctx, NAMED_CPU_ALERT)
     assert f"{TEAMS} is using the most" in str(client.calls[0]["contents"][0])
+
+
+# ---------------------------------------------------------------- reusing the rules' diagnosis (review finding 4)
+def test_fallback_returns_the_finished_rules_diagnosis(ctx: AppContext, client: ScriptedClient) -> None:
+    client.outcomes = [reply(call("run_rules"))] + [reply(call("get_uptime")) for _ in range(3)]
+    result = investigate_alert(ctx, CPU_ALERT)
+    assert result.diagnosis is None and result.reason == "stopped after 4 model calls"
+    assert result.rules is not None and result.rules.source is DiagnosisSource.RULES
+    assert result.rules.issue_category is IssueCategory.HIGH_CPU
+
+
+def test_mismatch_returns_the_finished_rules_diagnosis(ctx: AppContext, client: ScriptedClient) -> None:
+    client.outcomes = [reply(call("run_rules")), reply(call("finish", **FINISH_CPU))]
+    result = investigate_alert(ctx, MEMORY_ALERT)
+    assert result.diagnosis is None and result.rules is not None
+
+
+def test_unfinished_rules_are_not_returned(ctx: AppContext, client: ScriptedClient) -> None:
+    release = threading.Event()
+    real = ctx.engine.diagnose
+
+    def slow_rules(*args: Any, **kwargs: Any) -> Any:
+        release.wait(5)
+        return real(*args, **kwargs)
+
+    ctx.engine.diagnose = slow_rules  # type: ignore[method-assign]
+    client.outcomes = [400, 400]  # Gemini refuses at once, before the rules are done
+    try:
+        result = investigate_alert(ctx, CPU_ALERT)
+    finally:
+        release.set()
+    assert result.diagnosis is None and result.rules is None  # the caller diagnoses once instead
+
+
+def test_agent_card_carries_no_rules_copy(ctx: AppContext, client: ScriptedClient) -> None:
+    client.outcomes = [reply(call("run_rules")), reply(call("finish", **FINISH_CPU))]
+    result = investigate_alert(ctx, CPU_ALERT)
+    assert result.diagnosis is not None and result.rules is None

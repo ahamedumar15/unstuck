@@ -14,7 +14,7 @@ from app.agent.background import BackgroundResult
 from app.ai.gemini import GeminiProvider
 from app.core.models import ProcessInfo
 from app.core.orchestrator import AppContext
-from app.core.red_alert import RedKind
+from app.core.red_alert import RedKind, RedProblem
 from app.diagnosis.schema import DiagnosisSource
 from app.i18n import t
 from app.ui.components.action_card import CardState
@@ -267,3 +267,64 @@ def test_alerts_switched_on_mid_episode_may_still_use_the_agent(alerts, feed: Fe
     assert held.calls == []
     ctx.update_preferences({"critical_alerts_enabled": True})
     assert held.flags == [True]
+
+
+# ---------------------------------------------------------------- the rules run once on fallback (review finding 4)
+def _count_diagnose(ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls: list[int] = []
+    real = ctx.engine.diagnose
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.engine, "diagnose", counting)
+    return calls
+
+
+def test_agent_fallback_reuses_the_rules_diagnosis(qtbot, alerts, feed: Feed, ctx: AppContext, fake_backend,
+                                                   client: ScriptedClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    busy_teams(ctx, fake_backend)
+    calls = _count_diagnose(ctx, monkeypatch)
+    # The agent asks for the rules (they finish), then Gemini refuses (agent model, then the fallback model).
+    client.outcomes = [reply(call("run_rules")), 400, 400]
+    run(alerts, feed, MAXED_TEAMS, 12)
+    prepared = prepared_for(alerts, qtbot, RedKind.CPU)
+    assert prepared.diagnosis.source is DiagnosisSource.RULES and prepared.preview is not None
+    assert len(calls) == 1  # the investigation's own rules diagnosis: not diagnosed (nor disk-scanned) again
+
+
+CPU_PROBLEM = RedProblem(RedKind.CPU, "CPU usage is very high", "The CPU is at 96%.")
+
+
+def _prepare_now(qtbot, ctx: AppContext, receiver: Any) -> Any:
+    results: list = []
+    prepared_alert.prepare(ctx, CPU_PROBLEM, results.append, receiver=receiver, use_agent=True)
+    qtbot.waitUntil(lambda: bool(results), timeout=8000)
+    return results[0]
+
+
+def test_prepare_uses_the_returned_rules_without_diagnosing(qtbot, alerts, ctx: AppContext, fake_backend,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    busy_teams(ctx, fake_backend)
+    for _ in range(8):
+        ctx.monitoring.tick()
+    rules = ctx.engine.diagnose("My laptop is very slow", "en")
+    calls = _count_diagnose(ctx, monkeypatch)
+    monkeypatch.setattr(prepared_alert, "investigate_alert",
+                        lambda c, p, **k: BackgroundResult(None, "fallback", rules=rules))
+    prepared = _prepare_now(qtbot, ctx, alerts)
+    assert prepared is not None and prepared.diagnosis is rules
+    assert calls == []
+
+
+def test_prepare_diagnoses_once_when_no_rules_came_back(qtbot, alerts, ctx: AppContext, fake_backend,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    busy_teams(ctx, fake_backend)
+    for _ in range(8):
+        ctx.monitoring.tick()
+    calls = _count_diagnose(ctx, monkeypatch)
+    monkeypatch.setattr(prepared_alert, "investigate_alert", lambda c, p, **k: BackgroundResult(None, "timed out"))
+    prepared = _prepare_now(qtbot, ctx, alerts)
+    assert prepared is not None and prepared.diagnosis.source is DiagnosisSource.RULES
+    assert len(calls) == 1

@@ -14,7 +14,8 @@ phase 1's agent with tighter limits and nobody to answer questions:
   Gemini only as the tools' alias ("application A"), else the measurements only (``agent_message``).
 
 Any other ending (fallback, timeout, error, a different category, no budget) gives ``diagnosis=None`` and the
-caller prepares today's rules card. Never raises. Each investigation is audited as ``agent.turn`` with
+caller prepares today's rules card: from ``rules``, the rules' diagnosis this investigation already computed for
+its guardrail, when it finished; else by diagnosing once. Never raises. Each investigation is audited as ``agent.turn`` with
 ``background: True`` (model, tool names, tokens, outcome; never any text).
 
 Qt-free and blocking: call it from a worker thread, never the UI thread.
@@ -53,11 +54,14 @@ class BackgroundResult:
     """``diagnosis``: the composed agent diagnosis (source ``gemini_agent``, ``agent_steps`` and
     ``agent_summary`` set, real app names), or None for the rules card. ``reason``: ``"ok"`` or a short
     internal reason, for the log only. ``summary_en``: the summary's English copy with real app names (shown
-    as the caption in Sinhala/Tamil, like the chat), or None."""
+    as the caption in Sinhala/Tamil, like the chat), or None. ``rules``: when ``diagnosis`` is None, the rules'
+    diagnosis of this same alert that the investigation already computed (its guardrail), if it finished in
+    time without an error; the caller reuses it instead of diagnosing (and scanning the disk) again."""
 
     diagnosis: Diagnosis | None
     reason: str
     summary_en: str | None = None
+    rules: Diagnosis | None = None
 
 
 ALERT_PREFIX = "The laptop has been in the red for a few seconds: "
@@ -144,10 +148,20 @@ def _investigate(ctx: AppContext, problem: RedProblem, *, clock: Callable[[], fl
     model = getattr(provider, "last_model", None) or model
 
     result, kind = _result(outcome, expected, job, box, model)
+    if result.diagnosis is None:
+        result.rules = _ready_rules(job)
     _audit(ctx, model, outcome, kind)
     if result.diagnosis is None:
         logger.info("Background agent: rules card instead", extra={"context": {"reason": result.reason[:160]}})
     return result
+
+
+def _ready_rules(job: RulesJob) -> Diagnosis | None:
+    """The rules' diagnosis if it is already done (never waits), else None (still running, or it failed)."""
+    try:
+        return job.wait(0)
+    except Exception:  # noqa: BLE001 - TimeoutError (not ready) or the rules' own error: diagnose afresh
+        return None
 
 
 def _result(outcome: Finished | Asked | Fallback, expected: str, job: RulesJob, box: ToolBox,

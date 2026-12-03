@@ -3,7 +3,8 @@
 By default Unstuck diagnoses with its own offline rules (no AI request is made: the Gemini wording is added
 only when the chat is opened). If the user opted in to the background agent (``background_agent_enabled``,
 off by default) and the agent may run, an episode's first attempt lets the Gemini agent investigate first
-(``app.agent.background``); any failure falls back to the rules. Either way it records the session and
+(``app.agent.background``); any failure falls back to the rules, reusing the rules' diagnosis that
+investigation already computed when it is ready (else diagnosing once). Either way it records the session and
 dry-runs the recommended fix, so the chat can show it at once. Nothing is executed and nothing is approved
 here.
 """
@@ -101,10 +102,14 @@ def prepare(ctx: AppContext, problem: RedProblem, done: Callable[[PreparedAlert 
 
     if use_agent and ctx.settings.background_agent_available and ctx.agent_available():
         def investigated(result: BackgroundResult) -> None:
-            if result.diagnosis is None:
-                with_rules()  # silently: today's rules-prepared card (the reason is logged by the agent)
-                return
-            diagnosed(result.diagnosis, result.summary_en)
+            if result.diagnosis is not None:
+                diagnosed(result.diagnosis, result.summary_en)
+            elif result.rules is not None:
+                # Silently today's rules card, from the rules' diagnosis this investigation already computed for
+                # this same alert (no second diagnosis or disk scan). The reason is logged by the agent.
+                diagnosed(result.rules)
+            else:
+                with_rules()  # the rules had not finished (or failed): diagnose once
 
         def investigation_failed(exc: Exception) -> None:  # investigate_alert never raises; belt and braces
             logger.warning("Background agent failed; preparing the rules card: %s", type(exc).__name__)
