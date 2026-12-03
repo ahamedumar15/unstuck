@@ -93,6 +93,10 @@ class SystemBackend(Protocol):
     # Optional: script file names for interpreter processes (python.exe → "leaky.py"); displayed only.
     def process_scripts(self, pids: list[int]) -> dict[int, str | None]: ...
 
+    # Optional: Unstuck's own PIDs (the app, its launcher, its helpers), left out of memory-growth findings.
+    # A backend without it (the demo simulator, test fakes) excludes nothing.
+    def own_pids(self) -> set[int]: ...
+
     def close(self) -> None: ...  # release helpers (e.g. the process-sampler helper process)
 
     def interfaces(self) -> list[RawInterface]: ...

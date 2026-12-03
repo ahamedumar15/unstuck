@@ -66,6 +66,10 @@ minutes:
 History is keyed by *(PID, name)*, so a reused PID never merges two programs. Findings are
 always phrased as observed growth, never as a proven leak.
 
+Unstuck's own processes (the app, the launcher that started it and its process-sampler helper) are not
+tracked: the app's memory rises steadily while it starts up, and that is not a problem with another program.
+They still appear in the process lists, so the numbers add up.
+
 ## Network verdicts
 
 The check opens and closes TCP connections (no data sent) to the test endpoint, by default

@@ -19,6 +19,7 @@ from types import ModuleType
 
 import psutil
 
+from app.core.own_process import own_process_ids
 from app.monitoring.backend import (
     RawDisk,
     RawDiskIo,
@@ -109,6 +110,9 @@ class PsutilBackend:
 
     def process_scripts(self, pids: list[int]) -> dict[int, str | None]:
         return self._reader.scripts(pids)
+
+    def own_pids(self) -> set[int]:
+        return own_process_ids()
 
     def close(self) -> None:
         if isinstance(self._reader, ProcessWorkerClient):

@@ -10,11 +10,14 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 import time
 
 from app.core.models import MemoryGrowth, ProcessInfo
 from app.monitoring.scripts import is_interpreter
 from app.monitoring.backend import RawProcess, SystemBackend
+
+logger = logging.getLogger(__name__)
 
 MB = 1024**2
 
@@ -120,7 +123,9 @@ class ProcessCollector:
 
     def collect(self) -> ProcessSample:
         raw = self._backend.processes()
-        self.growth.update(self._clock(), raw.processes)
+        # Unstuck's own memory rises while it starts up: not a problem to report about another program.
+        own = self._own_pids()
+        self.growth.update(self._clock(), [p for p in raw.processes if p.pid not in own])
         cores = max(1, self._logical_cores() or 1)
         infos = [self._to_info(p, cores) for p in raw.processes]
         by_cpu = sorted(infos, key=lambda p: (p.cpu_percent, p.memory_mb), reverse=True)[: self._top_n]
@@ -134,6 +139,17 @@ class ProcessCollector:
         by_mem = [p.model_copy(update={"status": statuses.get(p.pid), "detail": self.details.get(p.pid)})
                   for p in by_mem]
         return ProcessSample(by_cpu=by_cpu, by_memory=by_mem, total=len(raw.processes), restricted=raw.restricted)
+
+    def _own_pids(self) -> set[int]:
+        """Unstuck's own PIDs from the backend (optional: none for a backend without ``own_pids``)."""
+        reader = getattr(self._backend, "own_pids", None)
+        if reader is None:
+            return set()
+        try:
+            return set(reader())
+        except Exception:  # never fail process collection over it: report everything, as before
+            logger.debug("Could not read Unstuck's own process IDs", exc_info=True)
+            return set()
 
     def _update_details(self, shown: list[ProcessInfo]) -> None:
         """Script names for displayed interpreters, read once per process (cached by pid + name)."""

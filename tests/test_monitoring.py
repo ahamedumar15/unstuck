@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -9,6 +12,7 @@ import pytest
 
 from app.core.data_source import Metric
 from app.core.models import NetworkState
+from app.core.own_process import own_process_ids
 from app.monitoring.backend import RawDisk, RawDiskIo, RawInterface, RawMemory
 from app.monitoring.cpu import CpuCollector
 from app.monitoring.disk import DiskCollector
@@ -137,6 +141,41 @@ def test_memory_growth_keyed_by_pid_and_name_and_pruned() -> None:
     _feed(tracker, clock, [300 + 4 * i for i in range(20)], name="new.exe")  # PID reused
     assert tracker.findings() == []  # neither history alone is long enough
     assert tracker.tracked == 1  # old.exe ended and was pruned
+
+
+def _grow_both(backend: FakeBackend) -> ProcessCollector:
+    """Unstuck (pid 1, python.exe) and another app (pid 2) both rise steadily, as Unstuck does while it starts."""
+    clock = FakeClock()
+    collector = ProcessCollector(backend, lambda: 4, clock)
+    for i in range(40):  # +4 MB / 2 s for 78 s: well over every growth threshold
+        backend.procs = [proc(1, "python.exe", rss_mb=300 + 4 * i), proc(2, "leaky.exe", rss_mb=300 + 4 * i)]
+        collector.collect()
+        clock.advance(2.0)
+    return collector
+
+
+def test_unstuck_does_not_report_its_own_memory_growth() -> None:
+    backend = FakeBackend(own={1})
+    collector = _grow_both(backend)
+    assert [g.name for g in collector.growth.findings()] == ["leaky.exe"]
+    sample = collector.collect()
+    assert 1 in {p.pid for p in sample.by_memory}  # still listed, so the numbers add up
+
+
+def test_own_pids_failure_reports_everything_as_before() -> None:
+    backend = FakeBackend(own={1}, raise_on={"own_pids"})
+    collector = _grow_both(backend)
+    assert sorted(g.name for g in collector.growth.findings()) == ["leaky.exe", "python.exe"]
+
+
+def test_own_process_ids_include_this_process_and_its_helpers() -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        pids = own_process_ids()
+        assert os.getpid() in pids and child.pid in pids
+    finally:
+        child.kill()
+        child.wait()
 
 
 # --- network ----------------------------------------------------------------------------------------

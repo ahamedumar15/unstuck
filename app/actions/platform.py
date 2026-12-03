@@ -20,6 +20,7 @@ import psutil
 from app.actions import temp_cleanup
 from app.actions.models import ProcessIdentity
 from app.actions.temp_cleanup import CleanupStats, UnsafeRootError, validate_root
+from app.core.own_process import own_process_ids
 
 logger = logging.getLogger(__name__)
 
@@ -102,16 +103,7 @@ class WindowsOps:
 
     def own_pids(self) -> set[int]:
         """Unstuck itself, its launcher and its helper processes."""
-        me = psutil.Process(os.getpid())
-        pids = {me.pid}
-        try:
-            parent = me.parent()
-            if parent is not None and parent.name().lower().startswith(("python", "unstuck")):
-                pids.add(parent.pid)  # the venv launcher
-            pids.update(c.pid for c in me.children(recursive=True))
-        except psutil.Error:
-            pass
-        return pids
+        return own_process_ids()
 
     def process_memory_mb(self, pid: int) -> float | None:
         try:

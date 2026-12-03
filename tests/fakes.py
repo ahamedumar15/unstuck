@@ -58,6 +58,7 @@ class FakeBackend:
     restricted: int = 0
     statuses: dict[int, str] = field(default_factory=dict)
     scripts: dict[int, str] = field(default_factory=dict)  # pid → script file name (interpreters)
+    own: set[int] = field(default_factory=set)  # Unstuck's own PIDs (left out of memory-growth findings)
     ifaces: list[RawInterface] = field(default_factory=lambda: [
         RawInterface("Wi-Fi", True, 300.0, 0, 0, 0, 0),
     ])
@@ -105,6 +106,10 @@ class FakeBackend:
 
     def process_scripts(self, pids: list[int]) -> dict[int, str | None]:
         return {pid: self.scripts[pid] for pid in pids if pid in self.scripts}
+
+    def own_pids(self) -> set[int]:
+        self._maybe_raise("own_pids")
+        return set(self.own)
 
     def close(self) -> None:
         self.closed = True
