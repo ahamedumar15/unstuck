@@ -10,6 +10,25 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     "voice.lang.si": {"en": "Sinhala", "si": "සිංහල", "ta": "சிங்களம்"},
     "voice.lang.ta": {"en": "Tamil", "si": "දෙමළ", "ta": "தமிழ்"},
 
+    # ---------------------------------------------------------------- time-of-day greeting (app/core/greeting.py)
+    # Shown on screen only (the chat's welcome and the Overview title): never spoken and never sent to an AI.
+    "greet.morning": {"en": "Good morning", "si": "සුභ උදෑසනක්", "ta": "காலை வணக்கம்"},
+    "greet.afternoon": {"en": "Good afternoon", "si": "සුභ දහවලක්", "ta": "மதிய வணக்கம்"},
+    "greet.evening": {"en": "Good evening", "si": "සුභ සන්ධ්‍යාවක්", "ta": "மாலை வணக்கம்"},
+    "greet.morning.name": {"en": "Good morning, {name}", "si": "සුභ උදෑසනක්, {name}",
+                           "ta": "காலை வணக்கம், {name}"},
+    "greet.afternoon.name": {"en": "Good afternoon, {name}", "si": "සුභ දහවලක්, {name}",
+                             "ta": "மதிய வணக்கம், {name}"},
+    "greet.evening.name": {"en": "Good evening, {name}", "si": "සුභ සන්ධ්‍යාවක්, {name}",
+                           "ta": "மாலை வணக்கம், {name}"},
+    # The one-time question in the chat's welcome (until a name is saved or the user skips it).
+    "greet.ask_name": {"en": "What should I call you?", "si": "මම ඔබව හඳුන්වන්නේ කෙසේද?",
+                       "ta": "உங்களை நான் எப்படி அழைக்கட்டும்?"},
+    "greet.ask_name_hint": {"en": "Your name stays on this laptop. It is only used to greet you.",
+                            "si": "ඔබේ නම මෙම ලැප්ටොප් එකේ පමණක් තැබේ. එය ඔබට සුබපැතීමට පමණක් භාවිත වේ.",
+                            "ta": "உங்கள் பெயர் இந்த லேப்டாப்பில் மட்டுமே இருக்கும். உங்களை வாழ்த்த மட்டுமே "
+                                  "பயன்படுத்தப்படும்."},
+
     # ---------------------------------------------------------------- small talk (no diagnosis)
     "chat.greeting": {
         "en": "Hi! I'm Unstuck. Tell me what's wrong with your laptop, for example \"my laptop is slow\", and I'll "

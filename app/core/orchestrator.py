@@ -294,11 +294,14 @@ class AppContext:
                     logger.warning("Could not restore the Windows startup entry after a failed save", exc_info=True)
             raise
         self.settings = new_settings
+        details = dict(serialized)
+        if "user_name" in details:  # personal: the audit log records that it changed, never the name itself
+            details["user_name"] = "set" if details["user_name"] else "cleared"
         self.audit.append(
             "settings.changed",
             "Settings updated: " + ", ".join(sorted(changed)),
             actor=AuditActor.USER,
-            details=serialized,
+            details=details,
         )
         if self._monitoring_started:
             self.monitoring.apply(new_settings)  # switches live ↔ simulated, updates network checks

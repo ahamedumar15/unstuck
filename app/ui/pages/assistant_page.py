@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -38,6 +39,7 @@ from app.ai.sanitize import SubjectAliaser
 from app.diagnosis.engine import SharedDiskScan, dealias_text
 from app.config import Language
 from app.core.errors import ConfigError
+from app.core.greeting import MAX_NAME_LENGTH, clean_name, greeting
 from app.core.models import AuditActor
 from app.actions.registry import is_eligible
 from app.diagnosis.schema import Diagnosis, DiagnosisSource, IssueCategory
@@ -332,6 +334,7 @@ class AssistantPage(Page):
             self.language_combo.setCurrentIndex(index)
             self.language_combo.blockSignals(False)
         self._set_placeholder()
+        self._refresh_welcome()
         self.speak_toggle.blockSignals(True)
         self.speak_toggle.setChecked(settings.voice_speak_replies)
         self.speak_toggle.blockSignals(False)
@@ -352,6 +355,7 @@ class AssistantPage(Page):
 
     def _language_changed(self) -> None:
         self._set_placeholder()
+        self._refresh_welcome()
         try:
             self.services.ctx.update_preferences({"language": self.language})
         except ConfigError as exc:
@@ -405,6 +409,11 @@ class AssistantPage(Page):
         mark = logo_label(44 if self.compact else 52)
         self.welcome_logo = mark
         col.addWidget(mark, alignment=Qt.AlignmentFlag.AlignHCenter)
+        # "Good evening, Umar": on screen only (never spoken, never sent to an AI); see app/core/greeting.py.
+        self.greeting_label = label("", "muted", wrap=True)
+        self.greeting_label.setObjectName("welcomeGreeting")
+        self.greeting_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        col.addWidget(self.greeting_label)
         title = label("What's slowing you down?", "title", wrap=self.compact)
         title.setStyleSheet("font-size: 15pt;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -420,6 +429,12 @@ class AssistantPage(Page):
             col.addWidget(sub)  # full width: a centred item would shrink to a narrow column and clip the text
         else:
             col.addWidget(sub, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.name_prompt = self._build_name_prompt()
+        if self.compact:
+            col.addWidget(self.name_prompt)
+        else:
+            col.addWidget(self.name_prompt, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self._refresh_welcome()
         chips = ResponsiveGrid(min_column_width=210, max_columns=3, spacing=8)
         self.suggestion_buttons: list[QPushButton] = []
         for text in SUGGESTIONS:
@@ -434,6 +449,73 @@ class AssistantPage(Page):
         else:
             col.addWidget(chips, alignment=Qt.AlignmentFlag.AlignHCenter)
         return w
+
+    def _build_name_prompt(self) -> QFrame:
+        """Asked once, in the welcome: "What should I call you?" with Save and Skip."""
+        frame = QFrame()
+        frame.setObjectName("namePrompt")
+        frame.setMaximumWidth(520)
+        col = QVBoxLayout(frame)
+        col.setContentsMargins(0, 4, 0, 0)
+        col.setSpacing(6)
+        self.name_prompt_title = label("", wrap=True)
+        self.name_prompt_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        col.addWidget(self.name_prompt_title)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.name_edit = QLineEdit()
+        self.name_edit.setMaxLength(MAX_NAME_LENGTH)
+        self.name_edit.setPlaceholderText("Your name")
+        self.name_edit.setAccessibleName("Your name")
+        self.name_edit.returnPressed.connect(self._save_name)
+        self.name_edit.textChanged.connect(
+            lambda text: self.name_save_button.setEnabled(bool(clean_name(text))))
+        self.name_save_button = button("Save")
+        self.name_save_button.setEnabled(False)
+        self.name_save_button.clicked.connect(self._save_name)
+        self.name_skip_button = button("Skip", variant="ghost")
+        self.name_skip_button.clicked.connect(self._skip_name)
+        row.addWidget(self.name_edit, 1)
+        row.addWidget(self.name_save_button)
+        row.addWidget(self.name_skip_button)
+        col.addLayout(row)
+        self.name_prompt_hint = label("", "muted", wrap=True)
+        self.name_prompt_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        col.addWidget(self.name_prompt_hint)
+        return frame
+
+    def _refresh_welcome(self) -> None:
+        """The greeting for the time of day and the saved name, in the chat's language, and the name question
+        while it has not been answered or skipped."""
+        if getattr(self, "greeting_label", None) is None:
+            return
+        settings = self.services.ctx.settings
+        lang = self.language.value
+        try:
+            self.greeting_label.setText(greeting(settings.user_name, lang))
+            self.name_prompt_title.setText(t("greet.ask_name", lang))
+            self.name_prompt_hint.setText(t("greet.ask_name_hint", lang))
+            self.name_prompt.setVisible(not settings.user_name and not settings.name_prompt_done)
+        except RuntimeError:  # the welcome was deleted (a new conversation is being built)
+            pass
+
+    def _save_name(self) -> None:
+        name = clean_name(self.name_edit.text())
+        if not name:
+            return
+        self._update_name({"user_name": name, "name_prompt_done": True})
+
+    def _skip_name(self) -> None:
+        self._update_name({"name_prompt_done": True})
+
+    def _update_name(self, changes: dict[str, object]) -> None:
+        try:
+            self.services.ctx.update_preferences(changes)
+        except ConfigError as exc:
+            self.services.notify(f"Could not save your name: {exc}")
+            return
+        self._refresh_welcome()  # at once; SETTINGS_CHANGED also refreshes the other pages and the popup
+        self.input.setFocus()
 
     def send_current(self) -> None:
         self.send(self.input.toPlainText())

@@ -83,6 +83,8 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "agent_enabled",
         "agent_daily_token_budget",
         "background_agent_enabled",
+        "user_name",
+        "name_prompt_done",
     }
 )
 
@@ -165,6 +167,20 @@ class Settings(BaseModel):
     # Background agent (opt-in, off by default): on a red alert the agent investigates on its own, so the
     # chat opens with its card ready (see app/agent/background.py). Off: no background cloud call.
     background_agent_enabled: bool = False
+
+    # The user's name, for the greeting only ("Good evening, Umar"). Optional and local: shown on screen, never
+    # spoken, never sent to an AI service, never written to the audit log (see app/core/greeting.py).
+    user_name: str = ""
+    # The chat's welcome asked for the name once and the user answered or skipped: it does not ask again.
+    name_prompt_done: bool = False
+
+    @field_validator("user_name", mode="before")
+    @classmethod
+    def _clean_user_name(cls, value: object) -> str:
+        # Cleaned, never rejected: one bad saved value would make the app drop ALL saved preferences.
+        from app.core.greeting import clean_name
+
+        return clean_name(value)
 
     @field_validator("launcher_mode", mode="before")
     @classmethod

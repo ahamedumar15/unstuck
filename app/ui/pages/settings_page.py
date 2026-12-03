@@ -31,6 +31,7 @@ from app.config import (
     LauncherMode,
 )
 from app.core.errors import ConfigError
+from app.core.greeting import MAX_NAME_LENGTH, clean_name
 from app.core.health import check_ollama
 from app.core.models import HealthCheckResult, HealthState
 from app.ui.components.badges import Pill, StatusBadge
@@ -138,6 +139,7 @@ class SettingsPage(Page):
             self.ollama_url_edit.textChanged,
             self.ollama_model_edit.textChanged,
             self.language_combo.currentIndexChanged,
+            self.user_name_edit.textChanged,
             self.network_host_edit.textChanged,
             self.network_port_spin.valueChanged,
             self.verify_window_spin.valueChanged,
@@ -259,11 +261,18 @@ class SettingsPage(Page):
         return card
 
     def _build_language_card(self) -> Card:
-        card = Card("Language", icon_name="translate")
+        card = Card("Language and greeting", icon_name="translate")
         self.language_combo = _combo(LANGUAGE_OPTIONS)
         self.language_combo.setAccessibleName("Default language")
         card.body.addWidget(setting_row("Default language", "Used by the assistant and voice features.",
                                         self.language_combo))
+        self.user_name_edit = _line_edit()
+        self.user_name_edit.setMaxLength(MAX_NAME_LENGTH)
+        self.user_name_edit.setPlaceholderText("Optional")
+        self.user_name_edit.setAccessibleName("Your name")
+        card.body.addWidget(setting_row(
+            "Your name", "Used only to greet you (\"Good morning, …\"). It stays on this laptop: never spoken "
+            "and never sent to an AI service. Leave empty for a greeting without a name.", self.user_name_edit))
         card.body.addStretch(1)
         return card
 
@@ -490,6 +499,10 @@ class SettingsPage(Page):
             "agent_enabled": self.agent_toggle.isChecked(),
             "agent_daily_token_budget": self.agent_budget_spin.value(),
             "background_agent_enabled": self.background_agent_toggle.isChecked(),
+            "user_name": clean_name(self.user_name_edit.text()),
+            # A name given here answers the chat's one-time question too (clearing it later never re-asks).
+            "name_prompt_done": self.services.ctx.settings.name_prompt_done
+                                or bool(clean_name(self.user_name_edit.text())),
         }
 
     def changes(self) -> dict[str, Any]:
@@ -499,7 +512,8 @@ class SettingsPage(Page):
     def refresh(self) -> None:
         s = self.services.ctx.settings
         widgets = (self.provider_combo, self.gemini_model_edit, self.ollama_url_edit, self.ollama_model_edit,
-                   self.language_combo, self.offline_toggle, self.ollama_toggle, self.share_toggle,
+                   self.language_combo, self.user_name_edit, self.offline_toggle, self.ollama_toggle,
+                   self.share_toggle,
                    self.demo_toggle, self.network_toggle, self.network_host_edit, self.network_port_spin,
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.speak_replies_toggle, self.launcher_combo, self.startup_toggle, self.background_toggle,
@@ -514,6 +528,7 @@ class SettingsPage(Page):
         self.ollama_url_edit.setText(s.ollama_url)
         self.ollama_model_edit.setText(s.ollama_model)
         self.language_combo.setCurrentIndex(self.language_combo.findData(s.language))
+        self.user_name_edit.setText(s.user_name)
         self.share_toggle.setChecked(s.share_process_names_with_cloud_ai)
         self.demo_toggle.setChecked(s.demo_mode)
         self.network_toggle.setChecked(s.network_checks_enabled)

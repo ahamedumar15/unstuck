@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from app.core.assessment import NETWORK_TEXT, assess_snapshot
+from app.core.greeting import greeting
 from app.core.models import ActivityItem, DiskUsage, HealthState, NetworkState, SystemSnapshot, WeeklySummary
 from app.demo.data import demo_activity, demo_weekly_summary
 from app.ui.components.badges import DemoBadge, StatusBadge, verdict_pill
@@ -42,18 +41,9 @@ def system_disk(snapshot: SystemSnapshot) -> DiskUsage | None:
     return snapshot.disks[0] if snapshot.disks else None
 
 
-def greeting(now: datetime | None = None) -> str:
-    hour = (now or datetime.now()).hour
-    if hour < 12:
-        return "Good morning"
-    if hour < 18:
-        return "Good afternoon"
-    return "Good evening"
-
-
 class OverviewPage(Page):
     def __init__(self, services: UiServices) -> None:
-        super().__init__(greeting(), "Here's how your laptop is doing.")
+        super().__init__(greeting(services.ctx.settings.user_name), "Here's how your laptop is doing.")
         self.services = services
 
         self.diagnose_button = button("Diagnose my laptop", icon_name="sparkle")
@@ -124,7 +114,7 @@ class OverviewPage(Page):
 
     # ------------------------------------------------------------------ refresh
     def refresh(self) -> None:
-        self.title_label.setText(greeting())
+        self.title_label.setText(greeting(self.services.ctx.settings.user_name))  # the dashboard is in English
         self.instant_fixes.refresh()
         clear_layout(self.banner_slot)
         banner = data_source_banner(self.services)
