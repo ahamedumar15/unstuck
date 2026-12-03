@@ -57,7 +57,10 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
   the session and dry-runs the fix. If the user opted in to the background agent (`background_agent_enabled`, off
   by default) and the agent may run, the episode's first attempt asks `agent/background.py` first: one
   non-interactive Gemini agent investigation (6 tool calls, 4 model calls, 30 s, held to the red kind) whose card
-  is recorded and dry-run the same way; any failure falls back to the rules, and the retries use the rules only.
+  is recorded and dry-run the same way (on its own daemon thread, not the shared pool, with the alert's app name
+  aliased unless names may be shared); any failure falls back to the rules (reusing the rules' diagnosis it already
+  computed), and the retries use the rules only. Red episodes are numbered per kind: a result from an episode that
+  has ended is ignored, and the agent is offered once per episode even if critical alerts are switched off and on.
   `present_prepared` then shows its finished step list and summary and does not ask Gemini again. The rules judge the last 30 s, so right after the trigger they may not see the
   problem yet: the card is retried every 3 polls while the problem lasts, up to 5 tries (about 45 s). Opening the
   chat (icon, tray, "Open chat", "Ask Unstuck") presents it through `AssistantPage.present_prepared`: Unstuck's own

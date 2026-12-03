@@ -244,7 +244,10 @@ its result ready.
   It also needs everything in [When it runs](#when-it-runs) (the switch is greyed out while the Gemini
   agent switch is off). Off: no background cloud call; the offline rules prepare the card as before.
 - **What it is told:** a system-written problem, "The laptop has been in the red for a few seconds:
-  <the alert's message>", redacted like any message. Its rules guardrail is the rules' diagnosis of the
+  <the alert's message>", redacted like any message. The alert's busiest app follows the
+  process-name setting: unless you allowed sharing app names with cloud AI, it is replaced by the same
+  alias its tools use ("application A"); if that fails, or any part of the real name would remain, only
+  the measurements are sent (for example "The CPU is at 96%."). Its rules guardrail is the rules' diagnosis of the
   alert's question (the Overview's "Ask Unstuck" sentence for that problem).
 - **Non-interactive:** `ask_user` is not offered, so it never asks you anything.
 - **Limits:** 6 tool calls, 4 model calls (on the last one Gemini may only call `finish`), and **30 s**
@@ -252,10 +255,17 @@ its result ready.
   against the same daily budget as the chat.
 - **Held to the red kind:** its category must be the alert's own (CPU → `high_cpu`, memory →
   `high_memory`, disk → `low_disk`). A different finding, even a valid one, is not used.
-- **One per red episode:** only the first attempt for an episode may use the agent; the retries made
-  while the rules don't see the problem yet use the rules only.
+- **One per red episode:** only the first preparation of an episode may use the agent; the retries made
+  while the rules don't see the problem yet use the rules only, and so does a preparation after critical
+  alerts are switched off and on again during the same episode. Episodes are numbered: a result that
+  arrives after its episode ended (an investigation may take 30 s) is ignored, so it can never appear as,
+  or change, a later episode's card.
 - **Fallback:** any other ending (limit, timeout, Gemini error, failed checks, a different category, no
-  budget) silently gives today's rules-prepared card; the reason is only logged.
+  budget) silently gives today's rules-prepared card; the reason is only logged. The card reuses the
+  rules' diagnosis the investigation already computed for its guardrail when it finished; only if it had
+  not (or it failed) are the rules run once more.
+- **Its own thread:** an investigation runs on a dedicated daemon thread, not Qt's shared thread pool, so
+  the UI's short background jobs never queue behind it, and it never delays quitting.
 - **The card:** its accepted `finish` and `propose_fix` are composed exactly as in the chat (severity,
   confidence and evidence from the rules), recorded as a session and dry-run. Opening the chat shows
   Unstuck's message, "While the laptop was in the red, the Gemini agent looked into it:" with the finished

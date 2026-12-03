@@ -163,8 +163,9 @@ key can only be set in the environment or `.env`.
 - **Background investigations are off by default.** Only if you turn on "Let the Gemini agent investigate red
   alerts in the background", a red alert (CPU, memory or a drive staying in the red) starts one agent
   investigation without you opening the chat. It sends the same kind of results as above, plus a short
-  system-written problem ("The laptop has been in the red for a few seconds: …" with the alert's readings), and
-  never a question for you. At most one per red episode, within the same daily token budget. Off, a red alert
+  system-written problem ("The laptop has been in the red for a few seconds: …" with the alert's readings; the
+  busiest app is named only as "application A" unless you allowed sharing app names, and if that can't be done
+  safely only the numbers are sent), and never a question for you. At most one per red episode, within the same daily token budget. Off, a red alert
   makes no cloud request until you open the chat.
 - No action runs without explicit approval. Actions come from a fixed allow-list, never from AI-generated commands.
 - Every action is written to an append-only audit log that the database itself enforces.

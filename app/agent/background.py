@@ -14,9 +14,9 @@ phase 1's agent with tighter limits and nobody to answer questions:
   Gemini only as the tools' alias ("application A"), else the measurements only (``agent_message``).
 
 Any other ending (fallback, timeout, error, a different category, no budget) gives ``diagnosis=None`` and the
-caller prepares today's rules card: from ``rules``, the rules' diagnosis this investigation already computed for
-its guardrail, when it finished; else by diagnosing once. Never raises. Each investigation is audited as ``agent.turn`` with
-``background: True`` (model, tool names, tokens, outcome; never any text).
+caller prepares today's rules card: from ``rules``, the rules' diagnosis this investigation already computed
+for its guardrail, when it finished; else by diagnosing once. Never raises. Each investigation is audited as
+``agent.turn`` with ``background: True`` (model, tool names, tokens, outcome; never any text).
 
 Qt-free and blocking: call it from a worker thread, never the UI thread.
 """
