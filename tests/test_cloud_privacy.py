@@ -417,6 +417,29 @@ def test_agent_card_speech_hides_names_behind_the_agents_aliases(alerts, ctx: Ap
     assert said == [f"{t('voice.app_phrase', 'en')} starts with Windows."]
 
 
+def test_agent_card_speech_hides_the_alerts_busiest_app_missing_from_the_aliases(alerts, ctx: AppContext) -> None:
+    # PR #5 review: the background-agent card passes the alert's busiest app to speech too, so it is hidden from
+    # Gemini Live even if the agent's alias list lacks it (here: none at all) and the summary uses its bare name.
+    from app.agent.compose import compose
+    from app.core.red_alert import RedProblem
+    from app.ui.prepared_alert import PreparedAlert
+    from tests.test_agent_compose import _finish, _finished, _rules
+    from tests.test_agent_validate import _cpu
+
+    busiest = "Zq7Busy.exe"
+    diagnosis = compose(_rules(_cpu()), _finished(_finish(summary="Zq7Busy is keeping the processor busy.")),
+                        model_label="Gemini agent (test)", aliases={})
+    assert diagnosis.agent_app_names == [] and "Zq7Busy" in (diagnosis.agent_summary or "")
+    problem = RedProblem(RedKind.CPU, "CPU usage is very high", f"The CPU is at 96%. {busiest} is using the most.",
+                         subject=busiest, measurement="The CPU is at 96%.")
+    chat = alerts.popup.assistant
+    said: list[str] = []
+    chat.voice.live_say = lambda text: said.append(text) or True  # Voice mode is open
+    chat.present_prepared(PreparedAlert(problem, diagnosis, None, None))
+    assert said == [f"{t('voice.app_phrase', 'en')} is keeping the processor busy."]
+    assert all("zq7" not in text.lower() for text in said)
+
+
 def test_rules_wording_of_a_typed_message_sends_no_names(qtbot, alerts, ctx: AppContext, fake_backend,
                                                         gemini: RecordingGemini) -> None:
     # The agent is off: the rules diagnose the typed message and Gemini words the card (refine).

@@ -733,7 +733,8 @@ class AssistantPage(Page):
             # already passed the agent's checks, so opening the chat asks Gemini nothing more (refine="none").
             summary = self._show_background_investigation(prepared)
             self._diagnosed(prepared.problem_text, prepared.diagnosis, session_id=prepared.session_id,
-                            preview=preview, finish_turn=False, refine="none", spoken=summary)
+                            preview=preview, finish_turn=False, refine="none", spoken=summary,
+                            app_names=prepared.app_names)  # the alert's busiest app: hidden from cloud speech too
             return
         # The user's own diagnosis, if one is running, is still running. The alert's text names its busiest app:
         # a cloud AI wording the card sees it aliased (or only the measurements), never the real name.
