@@ -89,9 +89,9 @@ class ThemeManager(QObject):
             if mode is ThemeMode.SYSTEM:
                 self._hints.unsetColorScheme()  # report (and follow) what Windows uses
                 scheme = _SCHEME_NAMES.get(self._hints.colorScheme(), "unknown")
-                palette = effective_theme(mode.value, scheme)
+                palette = effective_theme(mode, scheme)
             else:
-                palette = effective_theme(mode.value, "unknown")
+                palette = effective_theme(mode, "unknown")
                 self._hints.setColorScheme(Qt.ColorScheme.Light if mode is ThemeMode.LIGHT else Qt.ColorScheme.Dark)
             if palette is self._applied and palette is active_palette():
                 return
@@ -120,9 +120,10 @@ class ThemeManager(QObject):
                 failed += 1
                 logger.exception("A widget could not be re-themed",
                                  extra={"context": {"widget": type(widget).__name__}})
-        if failed:
+        if failed:  # not marked as applied, so the next apply() (a save, a Windows change) walks again
             logger.warning("Theme applied, but %d widget(s) could not be re-themed", failed,
                            extra={"context": {"failed": failed}})
+            return
         self._applied = palette
 
     def dispose(self) -> None:

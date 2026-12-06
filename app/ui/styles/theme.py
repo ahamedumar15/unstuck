@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.config import ThemeMode
 from app.core.models import HealthState, VerificationVerdict
 
 
@@ -81,10 +82,13 @@ class ThemeColor(str):
     """A palette colour that remembers its role, so it always means the *active* palette's colour for that role.
 
     It is a ``str``, so it works anywhere a colour string does. Every Python operation on it uses the active
-    colour: ``str()``, f-strings, ``==``/``!=``/``<``, ``hash()``, ``+`` (either side), slicing, ``len``, ``in``
-    and every ``str`` method (``startswith``, ``lstrip``, ``join``...). A token kept from before a theme switch
-    (``STATE_COLORS``, a widget's stored colour) therefore never compares, hashes or concatenates as the old
-    colour.
+    colour: ``str()``, f-strings, ``==``/``!=``/``<``, ``+`` (either side), slicing, ``len``, ``in`` and every
+    ``str`` method (``startswith``, ``lstrip``, ``join``...). A token kept from before a theme switch
+    (``STATE_COLORS``, a widget's stored colour) therefore never compares or concatenates as the old colour.
+
+    It is **not hashable**: a token cannot be a set member or a dict key. Its value changes at a switch, and a
+    hash must not, so a stored token would silently go missing from its container. Use ``resolve(token)`` (a
+    plain string) or the role name as the key instead.
 
     One thing Python cannot redirect: code in C that reads a ``str``'s characters directly sees the colour from
     when the token was read. That is Qt (``QColor``, pens, ``setStyleSheet``), ``re``, ``json`` and the *items*
@@ -107,8 +111,7 @@ class ThemeColor(str):
     def __repr__(self) -> str:
         return f"ThemeColor({self.role!r}: {getattr(_active, self.role)!r})"
 
-    def __hash__(self) -> int:  # equal to the active colour, so it must hash like it (and does, after a switch)
-        return hash(getattr(_active, self.role))
+    __hash__ = None  # type: ignore[assignment]  # its value follows the palette; a hash must never change
 
     def __radd__(self, other: str) -> str:  # "x" + token: str has no __radd__, so this subclass method runs first
         return other + getattr(_active, self.role)
@@ -176,12 +179,12 @@ def resolve(color: str) -> str:
     return getattr(_active, role) if role else str(color)
 
 
-def effective_theme(mode: str, windows_scheme: str) -> Palette:
-    """The palette for the ``theme`` setting (``system``/``light``/``dark``) and the scheme Windows reports
+def effective_theme(mode: ThemeMode | str, windows_scheme: str) -> Palette:
+    """The palette for the ``theme`` setting (a ``ThemeMode``) and the scheme Windows reports
     (``light``/``dark``/``unknown``). Match Windows uses Light only when Windows says Light: Dark otherwise."""
-    if mode == "light":
+    if mode == ThemeMode.LIGHT:
         return LIGHT_PALETTE
-    if mode == "dark":
+    if mode == ThemeMode.DARK:
         return DARK_PALETTE
     return LIGHT_PALETTE if windows_scheme == "light" else DARK_PALETTE
 

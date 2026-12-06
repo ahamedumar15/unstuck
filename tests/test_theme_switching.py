@@ -15,7 +15,7 @@ from dataclasses import asdict
 import pytest
 import shiboken6
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QWidget
 
 from app.config import ThemeMode
 from app.core.orchestrator import AppContext
@@ -101,6 +101,25 @@ def _icon_keys(shell) -> dict[int, tuple[str, int]]:  # noqa: ANN001
     return keys
 
 
+# Images meant to look the same in both themes: the brand logo (the app icon file, as on the title bar).
+_SAME_IN_BOTH_THEMES = {"QLabel:Unstuck logo"}
+
+
+def _every_image(shell) -> dict[int, tuple[str, int, bool]]:  # noqa: ANN001
+    """Every button icon and label image, tagged for re-theming or not: (description, cache key, shared)."""
+    images = {}
+    for w in _widgets(shell):
+        if isinstance(w, QAbstractButton) and not w.icon().isNull():
+            key, color = w.icon().cacheKey(), w.property("themeIconColor")
+        elif isinstance(w, QLabel) and w.pixmap() is not None and not w.pixmap().isNull():
+            key, color = w.pixmap().cacheKey(), getattr(w, "_color", None)
+        else:
+            continue
+        name = w.property("themeIcon") or getattr(w, "_name", "") or w.objectName() or w.accessibleName()
+        images[id(w)] = (f"{type(w).__name__}:{name}", key, _same_in_both_themes(color))
+    return images
+
+
 @pytest.fixture
 def hints() -> FakeStyleHints:
     return FakeStyleHints()
@@ -180,6 +199,17 @@ def test_dark_to_light_and_back_updates_every_widget_in_place(qtbot, shell, ctx:
     assert _leftovers(shell, LIGHT_PALETTE, DARK_PALETTE) == []
     for chart in shell.dashboard.findChildren(LineChart):
         assert chart.getPlotItem().getAxis("left").pen().color().name() == DARK_PALETTE.border
+
+
+def test_every_icon_and_image_is_re_drawn_after_a_switch(shell, ctx: AppContext) -> None:  # noqa: ANN001
+    """Not only the icons tagged for re-theming: any button icon or label image anywhere that is still the
+    same picture after a switch is a missed conversion, unless its colour is one both themes share."""
+    before = _every_image(shell)
+    ctx.update_preferences({"theme": "light"})
+    after = _every_image(shell)
+    stale = sorted(desc for k, (desc, key, shared) in before.items()
+                   if k in after and after[k][1] == key and not shared and desc not in _SAME_IN_BOTH_THEMES)
+    assert len(before) > 20 and stale == [], stale
 
 
 def test_painted_widgets_repaint_in_the_new_theme(shell, ctx: AppContext) -> None:  # noqa: ANN001
@@ -325,6 +355,8 @@ def test_one_broken_widget_is_logged_and_every_other_widget_still_switches(
         assert "A widget could not be re-themed" in messages
         assert "Theme applied, but 1 widget(s) could not be re-themed" in messages
         assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records)
+        manager.apply()  # a failed walk is not marked done: the next apply (a save, Windows) walks again
+        assert good.themed == 2
     finally:
         manager.dispose()
         app.setStyleSheet(original_css)

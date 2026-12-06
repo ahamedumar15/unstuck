@@ -7,6 +7,7 @@ Secrets are never hard-coded; the Gemini key is held as a ``SecretStr``.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from collections.abc import Mapping
@@ -207,6 +208,8 @@ class Settings(BaseModel):
         try:
             return ThemeMode(value)
         except (ValueError, TypeError):
+            logging.getLogger(__name__).warning(
+                "Unknown theme setting; using Match Windows", extra={"context": {"theme": str(value)[:20]}})
             return ThemeMode.SYSTEM
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:

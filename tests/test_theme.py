@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import pickle
 from collections.abc import Callable
 from dataclasses import asdict, fields
+from pathlib import Path
 
 import pytest
 
+from app.config import ThemeMode
 from app.core.models import HealthState
 from app.ui.styles.theme import (
     DARK_PALETTE,
@@ -92,12 +95,13 @@ def test_light_buttons_pills_and_toggle_are_readable() -> None:
 
 def test_effective_theme_follows_windows_only_for_match_windows() -> None:
     """AC-6: Match Windows uses Light only when Windows says Light; explicit choices ignore Windows."""
-    assert effective_theme("system", "light") is LIGHT_PALETTE
-    assert effective_theme("system", "dark") is DARK_PALETTE
-    assert effective_theme("system", "unknown") is DARK_PALETTE
+    assert effective_theme(ThemeMode.SYSTEM, "light") is LIGHT_PALETTE
+    assert effective_theme(ThemeMode.SYSTEM, "dark") is DARK_PALETTE
+    assert effective_theme(ThemeMode.SYSTEM, "unknown") is DARK_PALETTE
     for scheme in ("light", "dark", "unknown"):
-        assert effective_theme("light", scheme) is LIGHT_PALETTE
-        assert effective_theme("dark", scheme) is DARK_PALETTE
+        assert effective_theme(ThemeMode.LIGHT, scheme) is LIGHT_PALETTE
+        assert effective_theme(ThemeMode.DARK, scheme) is DARK_PALETTE
+        assert effective_theme("light", scheme) is LIGHT_PALETTE  # the saved string value works the same
 
 
 def test_tokens_follow_the_active_palette() -> None:
@@ -125,9 +129,6 @@ _TOKEN_OPERATIONS: list[tuple[str, Callable[[str], object]]] = [
     ("f-string", lambda c: f"color: {c};"),
     ("== active colour", lambda c: c == LIGHT_PALETTE.ok),
     ("!= other theme's colour", lambda c: c != DARK_PALETTE.ok),
-    ("hash", hash),
-    ("dict lookup by colour", lambda c: {c: "hit"}.get(LIGHT_PALETTE.ok)),
-    ("set membership", lambda c: LIGHT_PALETTE.ok in {c}),
     ("token + str", lambda c: c + "80"),
     ("str + token", lambda c: "background: " + c),
     ("slice", lambda c: c[1:3]),
@@ -156,6 +157,20 @@ def test_a_stored_token_behaves_as_the_active_colour_after_a_switch(
     assert operation(stored) == expected_light, name
 
 
+def test_a_token_cannot_be_kept_in_a_set_or_dict_so_it_never_goes_missing() -> None:
+    """B4: a hash must not change, and a token's value does at a switch. So tokens refuse to be hashed, loudly,
+    at the moment someone tries to store one, instead of silently missing from the container after a switch."""
+    stored = PALETTE.ok  # read while Dark is active
+    for keep in (lambda c: {c}, lambda c: {c: "x"}, lambda c: frozenset([c]), hash):
+        with pytest.raises(TypeError):
+            keep(stored)
+    by_value, by_role = {resolve(stored): "x"}, {stored.role: "x"}  # the supported ways to key by a colour
+    set_active_palette(LIGHT_PALETTE)
+    assert by_value.get(DARK_PALETTE.ok) == "x" and by_role[stored.role] == "x"
+    with pytest.raises(TypeError):
+        _ = {stored}  # still refused after a switch
+
+
 def test_a_token_still_repr_s_its_role_and_resolves_for_qt() -> None:
     """The role stays visible in logs, and resolve() still hands Qt a plain string."""
     stored = PALETTE.accent
@@ -163,6 +178,65 @@ def test_a_token_still_repr_s_its_role_and_resolves_for_qt() -> None:
     assert repr(stored) == f"ThemeColor('accent': '{LIGHT_PALETTE.accent}')"
     resolved = resolve(stored)
     assert type(resolved) is str and resolved == LIGHT_PALETTE.accent
+
+
+# Qt reads a str's characters directly, so a *stored* token (a widget attribute, a dict entry, or a variable set
+# from one) reaches Qt with the colour from when it was read. These calls must get resolve(token) instead. A fresh
+# PALETTE.x read, a literal, or any function call (resolve, tint, QColor...) is current by construction.
+_QT_COLOUR_CALLS = {"QColor", "QPen", "QBrush", "mkColor", "mkPen", "mkBrush"}
+
+
+def _stored_token_shape(node: ast.expr, assigned: dict[str, ast.expr], seen: frozenset[str] = frozenset()) -> bool:
+    if isinstance(node, ast.Subscript):  # STATE_COLORS[state], self._colors[i]
+        return True
+    if isinstance(node, ast.Attribute):  # self._color, but not PALETTE.text or Qt.GlobalColor.red
+        root = node
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        return not (isinstance(root, ast.Name) and root.id in {"PALETTE", "Qt", "pg"})
+    if isinstance(node, ast.IfExp):
+        return _stored_token_shape(node.body, assigned, seen) or _stored_token_shape(node.orelse, assigned, seen)
+    if isinstance(node, ast.Name) and node.id in assigned and node.id not in seen:
+        return _stored_token_shape(assigned[node.id], assigned, seen | {node.id})
+    return False
+
+
+def unresolved_qt_colours(source: str) -> list[int]:
+    """Line numbers where a stored colour token is handed to a Qt colour call without resolve()."""
+    lines = []
+    for func in [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]:
+        assigned = {t.id: n.value for n in ast.walk(func) if isinstance(n, ast.Assign)
+                    for t in n.targets if isinstance(t, ast.Name)}
+        for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+            args = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "color")]
+            if name in _QT_COLOUR_CALLS and any(_stored_token_shape(a, assigned) for a in args):
+                lines.append(call.lineno)
+    return lines
+
+
+@pytest.mark.parametrize(("source", "flagged"), [
+    ("def f(self):\n    QColor(self._color)", True),
+    ("def f(state):\n    pg.mkPen(STATE_COLORS[state], width=2)", True),
+    ("def f(self):\n    c = self._color\n    QColor(c)", True),
+    ("def f(self, on):\n    c = self._a if on else PALETTE.b\n    QPen(c)", True),
+    ("def f(self):\n    pg.mkPen(color=self._color)", True),
+    ("def f(self):\n    QColor(resolve(self._color))", False),
+    ("def f(self):\n    c = resolve(self._color)\n    QColor(c)\n    pg.mkPen(c, width=2)", False),
+    ("def f(self, on):\n    c = PALETTE.a if on else PALETTE.b\n    QColor(c)", False),
+    ("def f():\n    QColor(PALETTE.text)\n    QColor(0, 0, 0, 11)\n    QPen(Qt.PenStyle.NoPen)", False),
+    ("def f(color: QColor):\n    QColor(color)", False),
+])
+def test_the_unresolved_qt_colour_check_finds_every_stored_token_shape(source: str, flagged: bool) -> None:
+    assert bool(unresolved_qt_colours(source)) is flagged
+
+
+def test_no_stored_token_reaches_qt_without_resolve() -> None:
+    """The one place a token cannot follow the palette by itself (C code reading the characters) is guarded."""
+    ui = Path(__file__).resolve().parent.parent / "app" / "ui"
+    offenders = [f"{path.relative_to(ui)}:{line}" for path in sorted(ui.rglob("*.py"))
+                 for line in unresolved_qt_colours(path.read_text(encoding="utf-8"))]
+    assert offenders == []
 
 
 def test_palette_view_is_read_only_and_rejects_unknown_tokens() -> None:

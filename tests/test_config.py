@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,15 @@ def test_theme_defaults_to_match_windows_and_tolerates_unknown_values(settings: 
     assert "theme" in USER_EDITABLE_FIELDS
     kept = settings.with_preferences({"theme": "purple", "language": "si"})
     assert kept.theme is ThemeMode.SYSTEM and kept.language is Language.SINHALA
+
+
+def test_an_unknown_theme_value_is_logged_when_it_falls_back(settings: Settings, caplog) -> None:  # noqa: ANN001
+    caplog.set_level(logging.WARNING, logger="app.config")
+    assert settings.with_preferences({"theme": "Dark"}).theme is ThemeMode.SYSTEM
+    assert "Unknown theme setting; using Match Windows" in [r.getMessage() for r in caplog.records]
+    caplog.clear()
+    assert settings.with_preferences({"theme": "dark"}).theme is ThemeMode.DARK
+    assert caplog.records == []  # a valid value is not reported
 
 
 def test_saved_theme_survives_a_restart(settings: Settings) -> None:
