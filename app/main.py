@@ -98,7 +98,7 @@ def run_gui(background: bool = False) -> int:
 
     ctx.start_monitoring()  # background threads; the UI only reads the results
     shell = AppShell(ctx)
-    instance_server.show_requested.connect(shell.open_chat)
+    instance_server.on_show(shell.open_chat)  # also replays a launch that came during startup
     stop_when_app_ends(app, shell)
     shell.start(background=background)
     try:

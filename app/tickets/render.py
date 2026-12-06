@@ -45,10 +45,21 @@ def _escape(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _one_line(text: str) -> str:
+    """The user's words on one line (they may type several with Shift+Enter): for a heading or a sentence."""
+    return " ".join(text.split())
+
+
+def _quoted(text: str) -> list[str]:
+    """Every line of the user's words inside the quote, so a line like "# ..." or "- ..." can't become a heading
+    or a list item of the ticket itself. Blank lines stay inside the quote as ">"."""
+    return [f"> {line}" if line.strip() else ">" for line in text.strip().splitlines()] or [">"]
+
+
 def title(facts: TicketFacts) -> str:
     label = CATEGORY_LABEL.get(facts.category, facts.category)
     detail = facts.factor.strip().rstrip(".") if facts.category not in ("no_issue_detected", "insufficient_data") \
-        else facts.problem.strip()
+        else _one_line(facts.problem)
     text = f"{label}: {detail}" if detail else label
     return text if len(text) <= 90 else text[:87].rstrip() + "…"
 
@@ -56,7 +67,7 @@ def title(facts: TicketFacts) -> str:
 def summary(facts: TicketFacts) -> str:
     """One-paragraph deterministic summary built only from the facts."""
     label = CATEGORY_LABEL.get(facts.category, facts.category).lower()
-    parts = [f'The user reported: "{facts.problem.strip()}".']
+    parts = [f'The user reported: "{_one_line(facts.problem)}".']
     if facts.category in ("no_issue_detected", "insufficient_data"):
         parts.append(f"Unstuck's measurements found {label}." if facts.category == "no_issue_detected"
                      else "Unstuck did not have enough measurements to diagnose it.")
@@ -155,7 +166,7 @@ def markdown(facts: TicketFacts, *, ai_summary: str | None = None, writer: str =
     if ai_summary:
         lines += [f"_Summary written by {writer} from the facts below. The facts themselves were not changed._", ""]
 
-    lines += ["## User's description", "", f"> {facts.problem.strip()}", ""]
+    lines += ["## User's description", "", *_quoted(facts.problem), ""]
     if facts.language != "en":
         lines += [f"_Original words in {LANGUAGE_NAME.get(facts.language, facts.language)}, unchanged. "
                   "Everything else in this ticket is rendered in English from the same measurements._", ""]

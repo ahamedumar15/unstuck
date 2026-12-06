@@ -18,11 +18,12 @@ C = IssueCategory
 # Sinhala/Tamil keywords are stems matched as substrings (suffixes attach to the stem).
 _KEYWORDS: dict[str, tuple[IssueCategory, ...]] = {
     # general slowness / hangs → check local resources
-    "slow": (C.HIGH_CPU, C.HIGH_MEMORY, C.LOW_DISK),
+    "slow*": (C.HIGH_CPU, C.HIGH_MEMORY, C.LOW_DISK),  # slow, slower, slowly, slowness, slowdown
     "sluggish": (C.HIGH_CPU, C.HIGH_MEMORY, C.LOW_DISK),
     "lag*": (C.HIGH_CPU, C.HIGH_MEMORY, C.NETWORK),
     "hang*": (C.HIGH_CPU, C.HIGH_MEMORY),
     "freez*": (C.HIGH_CPU, C.HIGH_MEMORY, C.NETWORK),
+    "froze*": (C.HIGH_CPU, C.HIGH_MEMORY, C.NETWORK),  # the irregular past: froze, frozen
     "unresponsive": (C.HIGH_CPU, C.HIGH_MEMORY, C.LOW_DISK),
     "not responding": (C.HIGH_CPU, C.HIGH_MEMORY),
     "stuck": (C.HIGH_CPU, C.HIGH_MEMORY),

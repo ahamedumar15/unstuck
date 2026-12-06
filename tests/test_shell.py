@@ -749,6 +749,30 @@ def test_second_launch_asks_the_running_copy_to_show(qtbot) -> None:
         qtbot.wait(50)
 
 
+def test_a_launch_during_startup_still_opens_the_chat(qtbot) -> None:
+    """The running copy listens before its slow startup (bootstrap, building the windows) and only reads once its
+    event loop runs. A second launch in that window used to write, disconnect and exit, and the request was lost."""
+    import time
+
+    name = _unique_name()
+    server = InstanceServer(name)
+    code = (
+        "import sys; from PySide6.QtCore import QCoreApplication; QCoreApplication([]); "
+        "from app.ui.single_instance import notify_running_instance as n; sys.exit(0 if n(sys.argv[1]) else 1)"
+    )
+    client = subprocess.Popen([sys.executable, "-c", code, name], cwd=Path(__file__).resolve().parent.parent)
+    try:
+        time.sleep(2.0)  # startup: no event loop yet, nothing can be read
+        opened: list[int] = []
+        server.on_show(lambda: opened.append(1))  # main.py: instance_server.on_show(shell.open_chat)
+        qtbot.waitUntil(lambda: opened == [1], timeout=15000)
+        assert client.wait(timeout=15) == 0
+    finally:
+        client.kill()
+        server.close()
+        qtbot.wait(50)
+
+
 def test_no_running_copy_means_a_normal_start(qtbot) -> None:
     assert notify_running_instance(_unique_name(), timeout_ms=100) is False
 

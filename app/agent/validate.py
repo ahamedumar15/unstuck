@@ -174,9 +174,10 @@ def _process_fix(action_id: str, target: str, found: list[RuleFinding], rules: D
                 continue
             params: dict[str, ParamValue] = {"pid": proc.pid, "name": proc.name}
         elif category is IssueCategory.HIGH_MEMORY and action_id == ActionId.END_LEAKING_PROCESS.value:
-            proc = box.heaviest(target, "memory")
-            assert proc is not None
-            if proc.label not in _growth_subjects(finding):
+            # The instance that is growing, not the app's heaviest one: ending a steady instance would be blocked
+            # at the dry run ("not leaking") and replace the rules' own runnable fix with a card that can't run.
+            proc = box.growing(target)
+            if proc is None or proc.label not in _growth_subjects(finding):
                 misses.append("for high_memory, end_leaking_process needs a memory-growth finding for this app "
                               "(the rules saw no steady memory growth for it)")
                 continue
