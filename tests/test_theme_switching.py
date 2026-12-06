@@ -7,11 +7,13 @@ widget's stylesheet may still carry a colour that only the other theme uses.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterator
 from dataclasses import asdict
 
 import pytest
+import shiboken6
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -23,6 +25,7 @@ from app.ui.components.toggle import ToggleSwitch
 from app.ui.icons import clear_icon_cache
 from app.ui.services import PageKey
 from app.ui.styles.theme import DARK_PALETTE, LIGHT_PALETTE, Palette, active_palette, build_stylesheet
+from app.ui.styles import theme_manager as theme_manager_module
 from app.ui.styles.theme_manager import ThemeManager
 
 pytestmark = pytest.mark.gui
@@ -256,12 +259,76 @@ def test_a_saved_theme_is_applied_at_start_before_any_window(qtbot, ctx: AppCont
         apply_chart_defaults()
 
 
+# A colour written in code: #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), or the names Qt code most often hard-codes.
+_COLOUR_LITERAL = re.compile(
+    r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\brgba?\(|[\"'](?:white|black)[\"']")
+
+
+@pytest.mark.parametrize(("line", "is_colour"), [
+    ("color: #fff;", True),
+    ('QColor("#1a2b3c")', True),
+    ("background: #1a2b3c80;", True),  # 8 digits (alpha): missed before the pattern was widened
+    ('pen = "#ABC"', True),  # 3 digits: missed before the pattern was widened
+    ("rgba(0, 0, 0, 0.5)", True),
+    ('fill("white")', True),
+    ("# a comment", False),
+    ("ticket #12", False),
+    ('"#abcd" four digits', False),
+    ('f"{PALETTE.text}"', False),
+])
+def test_the_colour_literal_pattern_catches_every_hex_form(line: str, is_colour: bool) -> None:
+    assert bool(_COLOUR_LITERAL.search(line)) is is_colour
+
+
 def test_no_colour_literals_outside_the_theme_module() -> None:
     """AC-9 / NFR-6: every colour in the UI comes from the palette, so both themes reach it."""
     from pathlib import Path
 
     ui = Path(__file__).resolve().parent.parent / "app" / "ui"
-    pattern = re.compile(r"#[0-9a-fA-F]{6}\b|\brgba?\(|[\"'](?:white|black)[\"']")
     offenders = [f"{path.relative_to(ui)}:{n}" for path in ui.rglob("*.py") if path.name != "theme.py"
-                 for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if pattern.search(line)]
+                 for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                 if _COLOUR_LITERAL.search(line)]
     assert offenders == []
+
+
+def test_one_broken_widget_is_logged_and_every_other_widget_still_switches(
+        qtbot, ctx: AppContext, monkeypatch, caplog) -> None:  # noqa: ANN001
+    """A deleted widget is skipped quietly; a component whose apply_theme() fails is logged and the walk goes
+    on, so one bug never leaves the rest of the UI in the old theme."""
+
+    class Broken(QWidget):
+        def apply_theme(self) -> None:
+            raise RuntimeError("component bug")
+
+    class Good(QWidget):
+        themed = 0
+
+        def apply_theme(self) -> None:
+            self.themed += 1
+
+    deleted, broken, good = QWidget(), Broken(), Good()
+    walk = [deleted, broken, good]
+    shiboken6.delete(deleted)  # gone on the C++ side, still in the list being walked
+    app = QApplication.instance()
+    original_css = app.styleSheet()
+    manager = ThemeManager(app, ctx, style_hints=FakeStyleHints())
+    applied: list[Palette] = []
+    manager.theme_applied.connect(applied.append)
+    only_these = type("OnlyTheseWidgets", (), {"allWidgets": staticmethod(lambda: walk)})
+    monkeypatch.setattr(theme_manager_module, "QApplication", only_these)
+    caplog.set_level(logging.WARNING, logger=theme_manager_module.__name__)
+    try:
+        ctx.update_preferences({"theme": "light"})
+        assert good.themed == 1  # the widget after the broken one was still re-themed
+        assert applied == [LIGHT_PALETTE] and active_palette() is LIGHT_PALETTE
+        messages = [r.getMessage() for r in caplog.records]
+        assert "A widget could not be re-themed" in messages
+        assert "Theme applied, but 1 widget(s) could not be re-themed" in messages
+        assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records)
+    finally:
+        manager.dispose()
+        app.setStyleSheet(original_css)
+        clear_icon_cache()
+        apply_chart_defaults()
+        broken.deleteLater()
+        good.deleteLater()

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+import pickle
+from collections.abc import Callable
 from dataclasses import asdict, fields
 
 import pytest
 
+from app.core.models import HealthState
 from app.ui.styles.theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
@@ -20,7 +24,6 @@ from app.ui.styles.theme import (
     set_active_palette,
     tint,
 )
-from app.core.models import HealthState
 
 # The original dark look, value by value (AC-7). Changing any of these changes Dark Mode.
 ORIGINAL_DARK = {
@@ -113,6 +116,53 @@ def test_tokens_follow_the_active_palette() -> None:
 
     set_active_palette(DARK_PALETTE)
     assert resolve(ok) == DARK_PALETTE.ok
+
+
+# Every way Python code can use a stored token (B4). Each must see the *active* colour after a switch; the
+# operations are picked so the Light and Dark answers differ, so a token frozen to Dark fails every row.
+_TOKEN_OPERATIONS: list[tuple[str, Callable[[str], object]]] = [
+    ("str()", str),
+    ("f-string", lambda c: f"color: {c};"),
+    ("== active colour", lambda c: c == LIGHT_PALETTE.ok),
+    ("!= other theme's colour", lambda c: c != DARK_PALETTE.ok),
+    ("hash", hash),
+    ("dict lookup by colour", lambda c: {c: "hit"}.get(LIGHT_PALETTE.ok)),
+    ("set membership", lambda c: LIGHT_PALETTE.ok in {c}),
+    ("token + str", lambda c: c + "80"),
+    ("str + token", lambda c: "background: " + c),
+    ("slice", lambda c: c[1:3]),
+    ("index", lambda c: c[2]),
+    ("lstrip", lambda c: c.lstrip("#")),
+    ("startswith", lambda c: c.startswith(LIGHT_PALETTE.ok[:3])),
+    ("upper", lambda c: c.upper()),
+    ("in", lambda c: LIGHT_PALETTE.ok[1:4] in c),
+    ("% format", lambda c: "%s" % c),
+    ("< ordering", lambda c: c < DARK_PALETTE.ok),
+    ("token.join", lambda c: c.join(["a", "b"])),
+    ("copy", lambda c: copy.copy(c) == LIGHT_PALETTE.ok),
+    ("pickle", lambda c: pickle.loads(pickle.dumps(c)) == LIGHT_PALETTE.ok),
+]
+
+
+@pytest.mark.parametrize(("name", "operation"), _TOKEN_OPERATIONS, ids=[n for n, _ in _TOKEN_OPERATIONS])
+def test_a_stored_token_behaves_as_the_active_colour_after_a_switch(
+        name: str, operation: Callable[[str], object]) -> None:
+    """B4: a token kept from before a switch has one value, the active one, for every Python operation."""
+    stored = PALETTE.ok  # read while Dark is active, like STATE_COLORS or a widget's stored colour
+    expected_dark = operation(DARK_PALETTE.ok)
+    set_active_palette(LIGHT_PALETTE)
+    expected_light = operation(LIGHT_PALETTE.ok)
+    assert expected_light != expected_dark, f"{name}: the row cannot tell the themes apart"
+    assert operation(stored) == expected_light, name
+
+
+def test_a_token_still_repr_s_its_role_and_resolves_for_qt() -> None:
+    """The role stays visible in logs, and resolve() still hands Qt a plain string."""
+    stored = PALETTE.accent
+    set_active_palette(LIGHT_PALETTE)
+    assert repr(stored) == f"ThemeColor('accent': '{LIGHT_PALETTE.accent}')"
+    resolved = resolve(stored)
+    assert type(resolved) is str and resolved == LIGHT_PALETTE.accent
 
 
 def test_palette_view_is_read_only_and_rejects_unknown_tokens() -> None:

@@ -78,15 +78,20 @@ _active: Palette = DARK_PALETTE
 
 
 class ThemeColor(str):
-    """A palette colour that remembers its role, so it can be re-resolved after a theme switch.
+    """A palette colour that remembers its role, so it always means the *active* palette's colour for that role.
 
-    It is a ``str`` (the colour of the palette that was active when it was read), so it works anywhere a colour
-    string does. Formatting it (``f"{c}"``, ``str(c)``) gives the *active* palette's colour for its role, so a
-    stylesheet built after a switch is always current; ``resolve(c)`` does the same for Qt calls (``QColor``,
-    pens, icons) that read the string's characters directly.
+    It is a ``str``, so it works anywhere a colour string does. Every Python operation on it uses the active
+    colour: ``str()``, f-strings, ``==``/``!=``/``<``, ``hash()``, ``+`` (either side), slicing, ``len``, ``in``
+    and every ``str`` method (``startswith``, ``lstrip``, ``join``...). A token kept from before a theme switch
+    (``STATE_COLORS``, a widget's stored colour) therefore never compares, hashes or concatenates as the old
+    colour.
+
+    One thing Python cannot redirect: code in C that reads a ``str``'s characters directly sees the colour from
+    when the token was read. That is Qt (``QColor``, pens, ``setStyleSheet``), ``re``, ``json`` and the *items*
+    of ``"sep".join(items)``. Pass stored tokens through ``resolve()`` (or an f-string) before those.
     """
 
-    role: str
+    __slots__ = ("role",)
 
     def __new__(cls, value: str, role: str) -> ThemeColor:
         color = super().__new__(cls, value)
@@ -98,6 +103,45 @@ class ThemeColor(str):
 
     def __format__(self, spec: str) -> str:
         return format(getattr(_active, self.role), spec)
+
+    def __repr__(self) -> str:
+        return f"ThemeColor({self.role!r}: {getattr(_active, self.role)!r})"
+
+    def __hash__(self) -> int:  # equal to the active colour, so it must hash like it (and does, after a switch)
+        return hash(getattr(_active, self.role))
+
+    def __radd__(self, other: str) -> str:  # "x" + token: str has no __radd__, so this subclass method runs first
+        return other + getattr(_active, self.role)
+
+    def __getnewargs__(self) -> tuple[str, str]:  # copy/pickle: rebuild with the active colour and the role
+        return getattr(_active, self.role), self.role
+
+
+def _current(value: object) -> object:
+    return getattr(_active, value.role) if isinstance(value, ThemeColor) else value
+
+
+def _on_active_colour(name: str):  # noqa: ANN202
+    method = getattr(str, name)
+
+    def call(self: ThemeColor, *args: object, **kwargs: object) -> object:
+        return method(getattr(_active, self.role), *map(_current, args), **kwargs)
+
+    call.__name__ = call.__qualname__ = name
+    call.__doc__ = method.__doc__
+    return call
+
+
+# Every other str operation (==, <, +, [i], len, in, iteration, %, and all methods) runs on the active colour.
+_NOT_REDIRECTED = {
+    "__new__", "__init__", "__init_subclass__", "__subclasshook__", "__class__", "__getattribute__", "__setattr__",
+    "__delattr__", "__dir__", "__sizeof__", "__reduce__", "__reduce_ex__", "__getstate__", "__getnewargs__",
+    "__str__", "__format__", "__repr__", "__hash__", "__radd__",
+}
+for _name in dir(str):
+    if _name not in _NOT_REDIRECTED and callable(getattr(str, _name)):
+        setattr(ThemeColor, _name, _on_active_colour(_name))
+del _name
 
 
 class _ActivePalette:

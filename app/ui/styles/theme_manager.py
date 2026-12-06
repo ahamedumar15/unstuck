@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import shiboken6
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
@@ -109,11 +110,19 @@ class ThemeManager(QObject):
         self._app.setStyleSheet(build_stylesheet(palette))
         clear_icon_cache()
         apply_chart_defaults()
+        failed = 0
         for widget in QApplication.allWidgets():
+            if not shiboken6.isValid(widget):  # deleted on the C++ side while we walked the list
+                continue
             try:
                 retheme_widget(widget)
-            except RuntimeError:  # deleted on the C++ side while we walked the list
-                continue
+            except Exception:  # one broken component must not leave the rest of the UI in the old theme
+                failed += 1
+                logger.exception("A widget could not be re-themed",
+                                 extra={"context": {"widget": type(widget).__name__}})
+        if failed:
+            logger.warning("Theme applied, but %d widget(s) could not be re-themed", failed,
+                           extra={"context": {"failed": failed}})
         self._applied = palette
 
     def dispose(self) -> None:
