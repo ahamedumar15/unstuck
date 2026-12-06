@@ -29,6 +29,9 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 
 def redact_text(text: str, max_chars: int = MAX_PROBLEM_CHARS) -> str:
+    # Invisible characters first: one inside an identifier ("john<U+200B>@contoso.com") would stop its pattern
+    # matching, and a later step that removes it would put the identifier back together unredacted.
+    text = strip_invisible(text)
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = re.sub(r"\s+", " ", text).strip()
@@ -84,6 +87,17 @@ def _found_labels(text: str) -> list[str]:
 # Characters that are invisible but would split a name ("Teams​.exe"): removed before matching, but only
 # between ASCII characters (inside a Latin-script name). Sinhala and Tamil need the zero-width joiners.
 _INVISIBLE = re.compile("(?<=[\x00-\x7f])[­​-‍⁠﻿]+(?=[\x00-\x7f])")
+_JOINERS = "‌‍"  # zero-width non-joiner / joiner: Sinhala conjuncts and emoji sequences need them
+
+
+def strip_invisible(text: str) -> str:
+    """``text`` without invisible formatting characters (Unicode category Cf: zero-width space, soft hyphen,
+    word joiner, BOM, direction marks, ...). The zero-width joiners are kept, except between ASCII characters,
+    where they can only split a Latin-script word or identifier."""
+    kept = "".join(ch for ch in text if ch in _JOINERS or unicodedata.category(ch) != "Cf")
+    return _INVISIBLE.sub("", kept)
+
+
 # Windows' own pseudo-processes: not private, and common words ("my system is slow"): never treated as app names
 # in free text (tool results still alias them like any process).
 PSEUDO_PROCESSES = frozenset({"system", "system idle process", "idle", "registry", "memory compression",
