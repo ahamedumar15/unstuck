@@ -115,14 +115,24 @@ class MonitoringService:
         logger.info("Monitoring started", extra={"context": {"simulated": self.backend.is_simulated}})
 
     def stop(self, timeout: float = 3.0) -> None:
+        """Stop and wait for the threads, then close the backend. Blocks for up to ``timeout`` per thread (a network
+        check in progress can't be interrupted), so the UI thread uses ``stop_in_background`` instead."""
         self._stop.set()
-        for thread in self._threads:
+        threads, self._threads = self._threads, []
+        for thread in threads:
             thread.join(timeout)
-        self._threads = []
         try:
             self.backend.close()
         except Exception:
             logger.warning("Closing the monitoring backend failed", exc_info=True)
+
+    def stop_in_background(self, timeout: float = 3.0) -> threading.Thread:
+        """Signal every thread to stop at once, and wait for them and close the backend on a helper thread, so the
+        caller (the UI switching demo mode) never waits for a slow network check. Returns that helper thread."""
+        self._stop.set()  # no new task starts from here, even before the helper thread runs
+        closer = threading.Thread(target=self.stop, args=(timeout,), name="unstuck-monitor-stop", daemon=True)
+        closer.start()
+        return closer
 
     def _loop(self, name: str, interval: float) -> None:
         while not self._stop.is_set():
