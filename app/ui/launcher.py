@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QWidget
 
 from app.core.models import HealthState
 from app.ui.components.ai_bubble import paint_ai_bubble
-from app.ui.styles.theme import PALETTE, tint
+from app.ui.styles.theme import PALETTE, resolve, tint
 
 LAUNCHER_SIZE = 56  # the circle; every position this class reports or accepts is the circle's
 GLOW_MARGIN = 14  # transparent room around the circle for the alert glow (the window is this much bigger)
@@ -182,7 +182,7 @@ class FloatingLauncher(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(PALETTE.bg))  # ring in the page colour so the dot reads on any wallpaper
             painter.drawEllipse(centre, radius + DOT_RING, radius + DOT_RING)
-            painter.setBrush(QColor(DOT_COLORS[self.state]))
+            painter.setBrush(QColor(resolve(DOT_COLORS[self.state])))
             painter.drawEllipse(centre, radius, radius)
         painter.end()
 

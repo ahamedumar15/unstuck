@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter
 
 from app.ui.icons import icon
+from app.ui.styles.theme import PALETTE, resolve
 
 GLYPH = 44
 # Measured on ph.chat-circle: the round body is centred in the glyph box, its inner opening is
@@ -25,7 +26,7 @@ def paint_ai_bubble(painter: QPainter, rect: QRectF) -> None:
     glyph.moveCenter(center)
     painter.save()
     painter.translate(BUBBLE_NUDGE_X, 0)  # QIcon.paint takes whole pixels; translate allows fractions
-    icon("assistant_bubble", "white").paint(painter, glyph.toRect())
+    icon("assistant_bubble", PALETTE.on_accent).paint(painter, glyph.toRect())
     painter.restore()
     font = painter.font()
     font.setBold(True)
@@ -36,7 +37,7 @@ def paint_ai_bubble(painter: QPainter, rect: QRectF) -> None:
         size -= 1
         font.setPixelSize(size)
     painter.setFont(font)
-    painter.setPen(QColor("white"))
+    painter.setPen(QColor(resolve(PALETTE.on_accent)))
     # Centre the letters' actual ink (not the font box, which sits low) on the bubble.
     ink = QFontMetricsF(font).tightBoundingRect("AI")
     painter.drawText(QPointF(center) - ink.center(), "AI")

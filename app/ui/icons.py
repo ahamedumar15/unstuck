@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Any
 
 import qtawesome as qta
 from PySide6.QtGui import QIcon
 
-from app.ui.styles.theme import PALETTE
+from app.ui.styles.theme import PALETTE, resolve
 
 ICONS: dict[str, str] = {
     "overview": "ph.house",
@@ -66,13 +67,41 @@ ICONS: dict[str, str] = {
     "open_dashboard": "ph.arrow-square-out",
     "new_chat": "ph.note-pencil",
     "check": "ph.check",
+    "theme": "ph.circle-half",
 }
 
 
-@lru_cache(maxsize=256)
 def icon(name: str, color: str | None = None) -> QIcon:
-    """Return a themed icon. Raises KeyError for an unknown logical name."""
-    return qta.icon(ICONS[name], color=color or PALETTE.text_muted)
+    """Return a themed icon in the active palette's colours. Raises KeyError for an unknown logical name."""
+    return _icon(name, resolve(color) if color else resolve(PALETTE.text_muted))
+
+
+@lru_cache(maxsize=256)
+def _icon(name: str, color: str) -> QIcon:
+    return qta.icon(ICONS[name], color=color)
+
+
+def clear_icon_cache() -> None:
+    """Forget rendered icons (after a theme switch the same token resolves to a different colour)."""
+    _icon.cache_clear()
+
+
+def set_themed_icon(widget: Any, name: str, color: str | None = None) -> None:
+    """``widget.setIcon(icon(name, color))``, remembered so a theme switch re-colours it.
+
+    A palette token (``PALETTE.x``) is remembered by role, a plain colour as itself, no colour as the default.
+    """
+    role = getattr(color, "role", None)
+    widget.setProperty("themeIcon", name)
+    widget.setProperty("themeIconColor", f"role:{role}" if role else (str(color) if color else ""))
+    widget.setIcon(icon(name, color))
+
+
+def reapply_themed_icon(widget: Any) -> None:
+    """Re-render an icon set with ``set_themed_icon`` in the active palette."""
+    stored = widget.property("themeIconColor") or ""
+    color = getattr(PALETTE, stored[5:]) if stored.startswith("role:") else (stored or None)
+    widget.setIcon(icon(widget.property("themeIcon"), color))
 
 
 def app_icon_path():  # noqa: ANN201

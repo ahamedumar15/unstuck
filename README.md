@@ -307,6 +307,12 @@ See [docs/TICKETS.md](docs/TICKETS.md).
 Demo mode switches to a simulation clearly marked **DEMO DATA**. Start and stop scenarios on Device Health.
 Nothing is executed or saved.
 
+### Appearance
+
+**Settings → Appearance → Theme** chooses **Light**, **Dark** or **Match Windows** (the default; Dark when
+Windows doesn't say). It applies to every Unstuck window as soon as you click **Save changes**, without a restart,
+and is remembered next time.
+
 ## Privacy and safety
 
 ### Core guarantees

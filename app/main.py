@@ -83,7 +83,7 @@ def run_gui(background: bool = False) -> int:
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
     app.setFont(application_font())
-    app.setStyleSheet(build_stylesheet())
+    app.setStyleSheet(build_stylesheet())  # Dark until the saved theme is known (a startup error dialog)
     from app.ui.icons import app_icon
 
     app.setWindowIcon(app_icon())  # window, title bar and taskbar (with the AppUserModelID above)
@@ -95,6 +95,12 @@ def run_gui(background: bool = False) -> int:
         logger.critical("Startup failed: %s", exc)
         QMessageBox.critical(None, APP_NAME, f"{exc.user_message}\n\n{exc}")
         return 2
+
+    from app.ui.styles.theme_manager import ThemeManager
+
+    theme = ThemeManager(app, ctx)  # Light/Dark from the saved setting (or Windows), before any window exists
+    theme.apply()
+    app.aboutToQuit.connect(theme.dispose)
 
     ctx.start_monitoring()  # background threads; the UI only reads the results
     shell = AppShell(ctx)

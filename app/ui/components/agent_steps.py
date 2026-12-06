@@ -72,7 +72,7 @@ class AgentSteps(QFrame):
         mark = QLabel()
         mark.setFixedWidth(16)
         mark.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        mark.setStyleSheet(f"color: {PALETTE.accent};")
+        self._color_mark(mark, PALETTE.accent)
         line = label(text, role, wrap=True)
         line.setTextFormat(Qt.TextFormat.PlainText)
         line.setAccessibleName(text)
@@ -81,10 +81,23 @@ class AgentSteps(QFrame):
         self._col.addLayout(row)
         return mark, line
 
-    @staticmethod
-    def _set_mark(mark: QLabel, text: str, color: str) -> None:
+    @classmethod
+    def _set_mark(cls, mark: QLabel, text: str, color: str) -> None:
         mark.setText(text)
+        cls._color_mark(mark, color)
+
+    @staticmethod
+    def _color_mark(mark: QLabel, color: str) -> None:
+        # A palette token is remembered by its role so a switch re-colours it; a plain colour stays as given.
+        role = getattr(color, "role", None)
+        mark.setProperty("markRole", role or "")
+        mark.setProperty("markColor", "" if role else str(color))
         mark.setStyleSheet(f"color: {color};")
+
+    def apply_theme(self) -> None:
+        for mark in [self.title_mark, *(m for m, _ in self._rows)]:
+            role = mark.property("markRole")
+            self._color_mark(mark, getattr(PALETTE, role) if role else mark.property("markColor"))
 
     def _active_mark(self) -> QLabel:
         return self._rows[-1][0] if self._rows else self.title_mark

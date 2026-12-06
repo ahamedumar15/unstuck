@@ -19,6 +19,15 @@ from tests.fakes import FakeActionOps, FakeBackend, FakeSynth
 from tests.fakes_autostart import FakeRunKey
 
 
+@pytest.fixture(autouse=True)
+def _dark_palette_after_each_test() -> Iterator[None]:
+    """The active theme palette is process-wide: a test that switches to Light must not leak it."""
+    yield
+    from app.ui.styles.theme import DARK_PALETTE, set_active_palette
+
+    set_active_palette(DARK_PALETTE)
+
+
 @pytest.fixture
 def env(tmp_path: Path) -> dict[str, str]:
     """An isolated environment: no real .env, all data under tmp_path, offline, test endpoint."""

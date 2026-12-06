@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
 
-from app.config import PROJECT_ROOT, Language, load_settings
+from app.config import PROJECT_ROOT, USER_EDITABLE_FIELDS, Language, Settings, ThemeMode, load_settings
 from app.core.errors import ConfigError
 
 
@@ -73,3 +74,40 @@ def test_relative_paths_resolve_against_project_root() -> None:
 def test_invalid_values_raise_config_error(env: dict[str, str]) -> None:
     with pytest.raises(ConfigError):
         load_settings(env)
+
+
+def test_theme_defaults_to_match_windows_and_tolerates_unknown_values(settings: Settings) -> None:
+    """AC-1: Match Windows by default; a bad saved value falls back instead of dropping every preference."""
+    assert settings.theme is ThemeMode.SYSTEM
+    assert "theme" in USER_EDITABLE_FIELDS
+    kept = settings.with_preferences({"theme": "purple", "language": "si"})
+    assert kept.theme is ThemeMode.SYSTEM and kept.language is Language.SINHALA
+
+
+def test_an_unknown_theme_value_is_logged_when_it_falls_back(settings: Settings, caplog) -> None:  # noqa: ANN001
+    caplog.set_level(logging.WARNING, logger="app.config")
+    assert settings.with_preferences({"theme": "Dark"}).theme is ThemeMode.SYSTEM
+    assert "Unknown theme setting; using Match Windows" in [r.getMessage() for r in caplog.records]
+    assert all("Dark" not in str(vars(r)) for r in caplog.records)  # the saved value itself is never logged
+    caplog.clear()
+    assert settings.with_preferences({"theme": "dark"}).theme is ThemeMode.DARK
+    assert caplog.records == []  # a valid value is not reported
+
+
+def test_saved_theme_survives_a_restart(settings: Settings) -> None:
+    """AC-2: the choice is persisted and a fresh start (same data folder) uses it."""
+    from app.core.logging_config import shutdown_logging
+    from app.core.orchestrator import bootstrap
+
+    first = bootstrap(settings, console_logging=False)
+    first.update_preferences({"theme": "light"})
+    assert first.repos.preferences.get_all()["theme"] == "light"
+    first.shutdown()
+    shutdown_logging()
+
+    restarted = bootstrap(settings, console_logging=False)
+    try:
+        assert restarted.settings.theme is ThemeMode.LIGHT
+    finally:
+        restarted.shutdown()
+        shutdown_logging()

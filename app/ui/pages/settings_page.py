@@ -29,6 +29,7 @@ from app.config import (
     AIProvider,
     Language,
     LauncherMode,
+    ThemeMode,
 )
 from app.core.errors import ConfigError
 from app.core.greeting import MAX_NAME_LENGTH, clean_name
@@ -58,6 +59,12 @@ LAUNCHER_OPTIONS: list[tuple[LauncherMode, str]] = [
     (LauncherMode.FLOATING, "Floating icon + tray"),
     (LauncherMode.TRAY, "Tray icon only"),
     (LauncherMode.OFF, "Off (closing the dashboard quits Unstuck)"),
+]
+
+THEME_OPTIONS: list[tuple[ThemeMode, str]] = [
+    (ThemeMode.SYSTEM, "Match Windows"),
+    (ThemeMode.LIGHT, "Light"),
+    (ThemeMode.DARK, "Dark"),
 ]
 
 NEVER_COLLECTED = ["Keystrokes", "Screenshots", "Browsing history", "Window titles", "Personal files"]
@@ -124,6 +131,7 @@ class SettingsPage(Page):
         grid.add(self._build_voice_card())
         grid.add(self._build_desktop_card())
         grid.add(self._build_demo_card())
+        grid.add(self._build_appearance_card())
         self.body.addWidget(grid)
 
         readiness = Card("System readiness", icon_name="shield")
@@ -147,6 +155,7 @@ class SettingsPage(Page):
             self.baseline_interactions_spin.valueChanged,
             self.agent_budget_spin.valueChanged,
             self.launcher_combo.currentIndexChanged,
+            self.theme_combo.currentIndexChanged,
         ):
             signal.connect(self._update_dirty)
         for toggle in (self.offline_toggle, self.ollama_toggle, self.share_toggle, self.demo_toggle,
@@ -453,6 +462,17 @@ class SettingsPage(Page):
         card.body.addStretch(1)
         return card
 
+    def _build_appearance_card(self) -> Card:
+        card = Card("Appearance", icon_name="theme")
+        self.theme_combo = _combo(THEME_OPTIONS)
+        self.theme_combo.setAccessibleName("Theme")
+        card.body.addWidget(setting_row(
+            "Theme",
+            "Light or Dark for every Unstuck window. Match Windows follows your Windows colour setting (Dark when "
+            "Windows doesn't say). Applied when you save.", self.theme_combo))
+        card.body.addStretch(1)
+        return card
+
     def _build_about_card(self) -> Card:
         card = Card("About", icon_name="info")
         row = QHBoxLayout()
@@ -492,6 +512,7 @@ class SettingsPage(Page):
             "manual_baseline_interactions": self.baseline_interactions_spin.value() or None,
             "voice_speak_replies": self.speak_replies_toggle.isChecked(),
             "launcher_mode": LauncherMode(self.launcher_combo.currentData()),
+            "theme": ThemeMode(self.theme_combo.currentData()),
             "start_with_windows": self.startup_toggle.isChecked(),
             "start_in_background": self.background_toggle.isChecked(),
             "critical_alerts_enabled": self.alerts_toggle.isChecked(),
@@ -518,7 +539,7 @@ class SettingsPage(Page):
                    self.verify_window_spin, self.baseline_minutes_spin, self.baseline_interactions_spin,
                    self.speak_replies_toggle, self.launcher_combo, self.startup_toggle, self.background_toggle,
                    self.alerts_toggle, self.voice_mode_toggle, self.agent_toggle, self.agent_budget_spin,
-                   self.background_agent_toggle)
+                   self.background_agent_toggle, self.theme_combo)
         for w in widgets:
             w.blockSignals(True)
         self.provider_combo.setCurrentIndex(self.provider_combo.findData(s.ai_provider))
@@ -539,6 +560,7 @@ class SettingsPage(Page):
         self.baseline_interactions_spin.setValue(s.manual_baseline_interactions or 0)
         self.speak_replies_toggle.setChecked(s.voice_speak_replies)
         self.launcher_combo.setCurrentIndex(self.launcher_combo.findData(s.launcher_mode))
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(s.theme))
         self.startup_toggle.setChecked(s.start_with_windows)
         self.background_toggle.setChecked(s.start_in_background)
         self.alerts_toggle.setChecked(s.critical_alerts_enabled)

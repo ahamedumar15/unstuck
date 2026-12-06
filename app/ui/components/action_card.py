@@ -55,10 +55,7 @@ class ActionCard(QFrame):
         self.preview: ActionPreview | None = None
         self.result: ExecutionResult | None = None
         self.setObjectName("ActionCard")
-        self.setStyleSheet(
-            f"QFrame#ActionCard {{ background: {PALETTE.surface_alt}; border: 1px solid {tint(PALETTE.accent, 0.4)};"
-            "border-radius: 10px; }"
-        )
+        self.apply_theme()
         self._col = QVBoxLayout(self)
         self._col.setContentsMargins(*((12, 10, 12, 12) if compact else (14, 12, 14, 14)))
         self._col.setSpacing(8)
@@ -67,6 +64,19 @@ class ActionCard(QFrame):
         self.approve_button.clicked.connect(self._approve)
         self.reject_button.clicked.connect(self._reject)
         self.set_loading()
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(
+            f"QFrame#ActionCard {{ background: {PALETTE.surface_alt}; border: 1px solid {tint(PALETTE.accent, 0.4)};"
+            "border-radius: 10px; }"
+        )
+        for box in self.findChildren(QFrame, "Blocked"):
+            self._style_blocked(box)
+
+    @staticmethod
+    def _style_blocked(box: QFrame) -> None:
+        box.setStyleSheet(f"QFrame#Blocked {{ background: {tint(PALETTE.error, 0.08)}; border: 1px solid "
+                          f"{tint(PALETTE.error, 0.35)}; border-radius: 8px; }}")
 
     # ------------------------------------------------------------------ states
     def _reset(self) -> None:
@@ -122,8 +132,7 @@ class ActionCard(QFrame):
         if preview.blocked_reasons:
             box = QFrame()
             box.setObjectName("Blocked")
-            box.setStyleSheet(f"QFrame#Blocked {{ background: {tint(PALETTE.error, 0.08)}; border: 1px solid "
-                              f"{tint(PALETTE.error, 0.35)}; border-radius: 8px; }}")
+            self._style_blocked(box)
             col = QVBoxLayout(box)
             col.setContentsMargins(10, 8, 10, 8)
             col.addWidget(label(t("ui.cannot_run", lang), "cardTitle", wrap=True))

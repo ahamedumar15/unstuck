@@ -48,7 +48,7 @@ from app.ui.components.toggle import ToggleSwitch
 from app.ui.pages.overview_page import NETWORK_COLORS
 from app.ui.pages.shared import data_source_banner, format_rate
 from app.ui.services import UiServices
-from app.ui.styles.theme import PALETTE
+from app.ui.styles.theme import PALETTE, resolve
 
 
 class _ChartCard(Card):
@@ -97,8 +97,19 @@ class _DiskRow(QWidget):
     def update_disk(self, disk: DiskUsage) -> None:
         self.usage_label.setText(f"{disk.used_gb:.0f} / {disk.total_gb:.0f} GB  ·  {disk.percent:.0f}%")
         self.bar.setValue(round(disk.percent))
-        self.bar.setStyleSheet(f"QProgressBar::chunk {{ background: {usage_color(disk.percent)}; }}")
+        self._percent = disk.percent
+        self.apply_theme()
         self.free_label.setText(f"{disk.available_gb:.1f} GB free")
+
+    def apply_theme(self) -> None:
+        self.bar.setStyleSheet(f"QProgressBar::chunk {{ background: {resolve(usage_color(self._percent))}; }}")
+
+
+class _CloseDialog(QDialog):
+    """The "Close selected app" dialog (its background follows the theme even if Windows switches meanwhile)."""
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(f"QDialog {{ background: {PALETTE.bg}; }}")
 
 
 def _growth_row(growth: MemoryGrowth) -> QWidget:
@@ -395,10 +406,10 @@ class DeviceHealthPage(Page):
             return
         pid, name = selected
         lang = self.services.ctx.settings.language.value
-        dialog = QDialog(self)
+        dialog = _CloseDialog(self)
         dialog.setWindowTitle(f"Close {name}")
         dialog.setMinimumWidth(560)
-        dialog.setStyleSheet(f"QDialog {{ background: {PALETTE.bg}; }}")
+        dialog.apply_theme()
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(16, 16, 16, 16)
         self.close_flow = ActionFlow(

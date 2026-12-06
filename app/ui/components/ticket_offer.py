@@ -61,8 +61,7 @@ class TicketOffer(QFrame):
         self._done = False  # the questions are over and the report was sent
         self.answer_buttons: dict[str, QPushButton] = {}  # answer key -> chip, for the question on screen
         self.setObjectName("TicketOffer")
-        self.setStyleSheet(f"QFrame#TicketOffer {{ background: {tint(PALETTE.violet, 0.07)}; border: 1px solid "
-                           f"{tint(PALETTE.violet, 0.35)}; border-radius: 10px; }}")
+        self.apply_theme()
         col = QVBoxLayout(self)
         col.setContentsMargins(14, 10, 14, 12)
         col.setSpacing(6)
@@ -92,6 +91,10 @@ class TicketOffer(QFrame):
         row.addWidget(self.view_button)
         row.addWidget(self.create_button)
         col.addLayout(row)
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(f"QFrame#TicketOffer {{ background: {tint(PALETTE.violet, 0.07)}; border: 1px solid "
+                           f"{tint(PALETTE.violet, 0.35)}; border-radius: 10px; }}")
 
     def _build_stepper(self) -> QWidget:
         self.stepper = QWidget()

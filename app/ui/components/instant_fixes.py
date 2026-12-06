@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import time
 
-from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
 from app.core.red_alert import ASK_TEXT
@@ -22,7 +21,6 @@ from app.ui.components.badges import DemoBadge, Pill
 from app.ui.components.card import Card
 from app.ui.components.common import button, clear_layout, icon_label, label
 from app.ui.components.state_view import Spinner
-from app.ui.icons import icon
 from app.ui.services import UiServices
 from app.ui.styles.theme import PALETTE
 from app.ui.workers import run_in_background
@@ -161,7 +159,7 @@ class InstantFixesCard(Card):
         self.spinner.setVisible(spinning)
         self.status_icon.setVisible(not spinning)
         if not spinning:
-            self.status_icon.setPixmap(icon(icon_name, color).pixmap(QSize(15, 15)))
+            self.status_icon.set_icon(icon_name, color)
         self.status_label.setText(text)
 
     @property

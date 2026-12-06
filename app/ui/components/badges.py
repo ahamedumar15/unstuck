@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from app.core.models import HealthState, VerificationVerdict
-from app.ui.styles.theme import PALETTE, STATE_COLORS, STATE_LABELS, VERDICT_STYLE, tint
+from app.ui.styles.theme import PALETTE, STATE_COLORS, STATE_LABELS, VERDICT_STYLE, resolve, tint
 
 
 class Pill(QLabel):
@@ -17,6 +17,11 @@ class Pill(QLabel):
         self.set_color(color)
 
     def set_color(self, color: str) -> None:
+        self._color = color
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        color = resolve(self._color)
         self.setStyleSheet(
             f"background: {tint(color, 0.16)}; color: {color}; border: 1px solid {tint(color, 0.35)};"
             "border-radius: 9px; padding: 1px 8px; font-size: 8.5pt; font-weight: 600;"
@@ -53,10 +58,13 @@ class StatusBadge(QWidget):
         self.set_state(state, text)
 
     def set_state(self, state: HealthState, text: str | None = None) -> None:
-        color = STATE_COLORS[state]
         self.state = state
-        self._dot.setStyleSheet(f"background: {color}; border-radius: 4px;")
         self._label.setText(text or STATE_LABELS[state])
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        color = resolve(STATE_COLORS[self.state])
+        self._dot.setStyleSheet(f"background: {color}; border-radius: 4px;")
         self._label.setStyleSheet(f"color: {color}; font-weight: 600;")
 
     @property

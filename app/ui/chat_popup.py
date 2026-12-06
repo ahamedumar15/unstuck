@@ -24,7 +24,7 @@ from app.ui.components.badges import DemoBadge
 from app.ui.components.common import button, label, logo_label
 from app.ui.components.toast import Toast
 from app.ui.components.voice_mode_panel import VoiceModePanel
-from app.ui.icons import icon
+from app.ui.icons import icon, set_themed_icon
 from app.ui.pages.assistant_page import LANGUAGE_OPTIONS, AssistantPage
 from app.ui.services import UiServices
 from app.ui.styles.theme import PALETTE
@@ -199,7 +199,10 @@ class ChatPopup(QWidget):
         self._pinned = pinned
         if self.pin_button.isChecked() != pinned:
             self.pin_button.setChecked(pinned)
-        self.pin_button.setIcon(icon("pin_fill", PALETTE.accent) if pinned else icon("pin"))
+        if pinned:
+            set_themed_icon(self.pin_button, "pin_fill", PALETTE.accent)
+        else:
+            set_themed_icon(self.pin_button, "pin")
         tip = "Unpin: hide when you click elsewhere" if pinned else "Keep open"
         self.pin_button.setToolTip(tip)
         self.pin_button.setAccessibleName("Unpin" if pinned else "Pin")
@@ -338,7 +341,7 @@ class ChatPopup(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 11))
+        painter.setBrush(QColor(PALETTE.shadow))
         panel = QRectF(self.rect()).adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
         for spread in range(SHADOW - 2, 0, -1):
             painter.drawRoundedRect(panel.adjusted(-spread, -spread + 2, spread, spread + 2), RADIUS + spread,

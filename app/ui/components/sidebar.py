@@ -12,8 +12,8 @@ from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushBu
 from app import APP_NAME
 from app.config import Settings
 from app.ui.components.badges import Pill
-from app.ui.components.common import icon_label, label
-from app.ui.icons import app_icon, icon
+from app.ui.components.common import IconLabel, icon_label, label
+from app.ui.icons import app_icon, set_themed_icon
 from app.ui.services import PageKey
 from app.ui.styles.theme import PALETTE, tint
 
@@ -91,7 +91,7 @@ class Sidebar(QFrame):
         # Not part of the nav list or its exclusive group: it opens the chat popup, it is never "current".
         self.ask_button = QPushButton(ASK_TEXT)
         self.ask_button.setObjectName("AskButton")
-        self.ask_button.setIcon(icon("assistant", "#ffffff"))
+        set_themed_icon(self.ask_button, "assistant", PALETTE.on_accent)
         self.ask_button.setIconSize(QSize(18, 18))
         self.ask_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.ask_button.setToolTip(ASK_TEXT)
@@ -106,7 +106,7 @@ class Sidebar(QFrame):
             btn = QPushButton(text)
             btn.setProperty("nav", True)
             btn.setCheckable(True)
-            btn.setIcon(icon(icon_name))
+            set_themed_icon(btn, icon_name)
             btn.setIconSize(QSize(18, 18))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(f"{text}  (Ctrl+{index + 1})")
@@ -130,14 +130,13 @@ class Sidebar(QFrame):
 
         status_row = QHBoxLayout()
         status_row.setSpacing(8)
-        self.status_icon = QLabel()
-        self.status_icon.setFixedSize(16, 16)
+        self.status_icon = IconLabel("globe", PALETTE.text_faint, 16)
         status_row.addWidget(self.status_icon)
         self.status_label = label("", "muted")
         status_row.addWidget(self.status_label, 1)
         self.settings_button = QPushButton()
         self.settings_button.setProperty("variant", "icon")
-        self.settings_button.setIcon(icon("settings"))
+        set_themed_icon(self.settings_button, "settings")
         self.settings_button.setIconSize(QSize(16, 16))
         self.settings_button.setToolTip("Settings")
         self.settings_button.setAccessibleName("Settings shortcut")
@@ -177,7 +176,7 @@ class Sidebar(QFrame):
         if settings.offline_mode:
             text += " · AI off"
         self.status_label.setText(text)
-        self.status_icon.setPixmap(icon(icon_name, color).pixmap(QSize(16, 16)))
+        self.status_icon.set_icon(icon_name, color)
         self.status_icon.setToolTip(text)
         self.online = online
 
