@@ -424,7 +424,9 @@ def _judge_network(before: MetricWindow, after: MetricWindow, ctx: Context) -> J
         return Judgement(VerificationVerdict.INCONCLUSIVE,
                          _insufficient_detail(t("metric.connectivity", lang), len(nb), len(na), Focus.NETWORK, lang),
                          [], rows(Outcome.INSUFFICIENT))
-    if all(healthy(s) for s in nb):
+    # The before window looks back 60 s, so it can hold a failure that had already cleared on its own. Like the disk
+    # judge, ask whether the problem was present just before the fix: the latest check must not be healthy.
+    if healthy(max(nb, key=lambda s: s.at)):
         return Judgement(VerificationVerdict.INCONCLUSIVE, t("exp.network.not_relevant", lang), [], rows(Outcome.INFO))
 
     offline_after = sum(not s.internet_ok for s in na)
