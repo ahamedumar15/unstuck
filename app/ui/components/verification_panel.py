@@ -49,12 +49,6 @@ class CompareTable(QFrame):
 
     GAP = 14
 
-    def apply_theme(self) -> None:
-        self.setStyleSheet(f"QFrame#CompareTable {{ background: {tint(PALETTE.accent, 0.04)}; "
-                           f"border: 1px solid {PALETTE.border}; border-radius: 8px; }}")
-        for delta, c in self._deltas:
-            delta.setStyleSheet(f"color: {_delta_color(c)}; font-weight: 600;")
-
     def __init__(self, comparisons: list[MetricComparison], lang: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("CompareTable")
@@ -86,6 +80,12 @@ class CompareTable(QFrame):
         numbers[0] = min(max(numbers[0], longest), 190)
         header = [h.sizeHint().width() for h in self.headers]
         self._wide_width = sum(max(n, h) for n, h in zip(numbers, header, strict=True)) + 3 * self.GAP + 20 + 2
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(f"QFrame#CompareTable {{ background: {tint(PALETTE.accent, 0.04)}; "
+                           f"border: 1px solid {PALETTE.border}; border-radius: 8px; }}")
+        for delta, c in self._deltas:
+            delta.setStyleSheet(f"color: {_delta_color(c)}; font-weight: 600;")
 
     def _arrange(self, narrow: bool) -> None:
         self.narrow = narrow

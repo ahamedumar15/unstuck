@@ -166,14 +166,14 @@ def test_tokens_passed_to_a_token_s_methods_follow_the_switch_positionally_and_b
 
 
 def test_design_rule_resolve_a_stored_token_before_giving_it_to_plain_strings() -> None:
-    """The documented limit of a str token (see ThemeColor): code that reads a token's characters itself,
-    rather than asking the token, sees the colour from when it was read. resolve() is the rule, and it works."""
+    """The design rule (see ThemeColor): before a stored token is handed to code that reads its characters itself
+    (a plain string's methods, join, Qt), it is passed through resolve(), which gives the active colour."""
     stored = PALETTE.ok  # read while Dark is active
     set_active_palette(LIGHT_PALETTE)
     css = f"color: {LIGHT_PALETTE.ok};"  # built now, so it holds the Light colour
-    assert css.replace(resolve(stored), "X") == "color: X;" and resolve(stored) in css  # the rule
-    assert css.replace(stored, "X") == css and stored not in css  # the limit the rule exists for
-    assert ",".join([resolve(stored)]) == LIGHT_PALETTE.ok and ",".join([stored]) == DARK_PALETTE.ok
+    assert css.replace(resolve(stored), "X") == "color: X;" and resolve(stored) in css
+    assert css.split(resolve(stored)) == ["color: ", ";"] and css.endswith(resolve(stored) + ";")
+    assert ",".join([resolve(stored)]) == LIGHT_PALETTE.ok and type(resolve(stored)) is str
 
 
 def test_a_token_cannot_be_kept_in_a_set_or_dict_so_it_never_goes_missing() -> None:
@@ -199,67 +199,134 @@ def test_a_token_still_repr_s_its_role_and_resolves_for_qt() -> None:
     assert type(resolved) is str and resolved == LIGHT_PALETTE.accent
 
 
-# Qt reads a str's characters directly, so a *stored* token (a widget attribute, a dict entry, or a variable set
-# from one) reaches Qt with the colour from when it was read. These calls must get resolve(token) instead. A fresh
-# PALETTE.x read, a literal, or any function call (resolve, tint, QColor...) is current by construction.
-_QT_COLOUR_CALLS = {"QColor", "QPen", "QBrush", "mkColor", "mkPen", "mkBrush"}
-
-
+# Qt reads a str's characters directly, so a colour handed to a Qt colour call must be *current*: a literal, an
+# f-string, a fresh PALETTE.x read, a Qt constant, or the result of resolve()/tint()/a Qt colour constructor. Any
+# other expression (a widget attribute, a dict entry, .get(), getattr(), a loop variable, an unannotated or str
+# parameter, or a name with any such assignment anywhere in the function) may be a stored token from before a
+# switch, so it is flagged.
+_QT_COLOUR_ARGS = {  # call name -> positions of its colour arguments
+    "QColor": (0,), "QPen": (0,), "QBrush": (0,), "mkColor": (0,), "mkPen": (0,), "mkBrush": (0,),
+    "setStyleSheet": (0,), "setColor": (0, 1), "setColorAt": (1,), "setForeground": (0,), "setBackground": (0,),
+}
+_CURRENT_CALLS = {"resolve", "tint", "usage_color", "build_stylesheet", "QColor", "QPen", "QBrush", "QLinearGradient",
+                  "QRadialGradient", "lighter", "darker", "_alpha", "format", "join", "str"}
 _RESOLVED_TYPES = {"QColor", "QPen", "QBrush", "QGradient", "QLinearGradient", "QRadialGradient"}
+_STORED = ast.Name(id="<stored>")  # stands for a value that may be a stored token
 
 
-def _stored_token_shape(node: ast.expr, assigned: dict[str, ast.expr | None],
-                        seen: frozenset[str] = frozenset()) -> bool:
-    if isinstance(node, ast.Subscript):  # STATE_COLORS[state], self._colors[i]
+def _call_name(call: ast.Call) -> str | None:
+    return getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+
+
+def _is_current(node: ast.expr, assigned: dict[str, list[ast.expr]], seen: frozenset[str] = frozenset()) -> bool:
+    if node is _STORED:
+        return False
+    if isinstance(node, ast.Constant | ast.JoinedStr):
         return True
-    if isinstance(node, ast.Attribute):  # self._color, but not PALETTE.text or Qt.GlobalColor.red
+    if isinstance(node, ast.Attribute):  # PALETTE.text, Qt.PenStyle.NoPen
         root = node
         while isinstance(root, ast.Attribute):
             root = root.value
-        return not (isinstance(root, ast.Name) and root.id in {"PALETTE", "Qt", "pg"})
+        return isinstance(root, ast.Name) and root.id in {"PALETTE", "Qt", "QtCore", "pg"}
+    if isinstance(node, ast.Call):
+        return _call_name(node) in _CURRENT_CALLS
     if isinstance(node, ast.IfExp):
-        return _stored_token_shape(node.body, assigned, seen) or _stored_token_shape(node.orelse, assigned, seen)
-    if isinstance(node, ast.Name) and node.id in assigned and node.id not in seen:
-        value = assigned[node.id]
-        return value is None or _stored_token_shape(value, assigned, seen | {node.id})  # None: a str parameter
-    return False
+        return _is_current(node.body, assigned, seen) and _is_current(node.orelse, assigned, seen)
+    if isinstance(node, ast.BinOp):  # "a" + f"..."
+        return _is_current(node.left, assigned, seen) and _is_current(node.right, assigned, seen)
+    if isinstance(node, ast.NamedExpr):
+        return _is_current(node.value, assigned, seen)
+    if isinstance(node, ast.Name):
+        if node.id in seen:
+            return True
+        values = assigned.get(node.id)
+        return values is not None and all(_is_current(v, assigned, seen | {node.id}) for v in values)
+    return False  # module-level names (a constant of stored tokens, say), subscripts, comprehensions, anything else
+
+
+def _assignments(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, list[ast.expr]]:
+    """Every value each local name can hold: parameters, =, :=, annotated =, +=, for targets, with ... as,
+    and tuple unpacking (an element of a stored value is stored)."""
+    out: dict[str, list[ast.expr]] = {}
+
+    def bind(target: ast.expr, value: ast.expr) -> None:
+        if isinstance(target, ast.Name):
+            out.setdefault(target.id, []).append(value)
+        elif isinstance(target, ast.Tuple | ast.List):
+            values = value.elts if isinstance(value, ast.Tuple | ast.List) and len(value.elts) == len(target.elts) \
+                else [_STORED] * len(target.elts)
+            for t, v in zip(target.elts, values, strict=True):
+                bind(t, v)
+        elif isinstance(target, ast.Starred):
+            bind(target.value, _STORED)
+
+    for node in ast.walk(func):
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                bind(t, node.value)
+        elif isinstance(node, ast.AnnAssign | ast.AugAssign) and node.value is not None:
+            bind(node.target, node.value if isinstance(node, ast.AnnAssign) else _STORED)
+        elif isinstance(node, ast.NamedExpr):
+            bind(node.target, node.value)
+        elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+            bind(node.target, _STORED)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            bind(node.optional_vars, node.context_expr)
+    # A parameter holds whatever the caller passed, unless it is annotated as a Qt colour object or the function
+    # replaces it (``color = resolve(color)``, the usual way to sanitise one).
+    for a in [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]:
+        if a.arg in {"self", "cls"} or a.arg in out:
+            continue
+        resolved = isinstance(a.annotation, ast.Name) and a.annotation.id in _RESOLVED_TYPES
+        out[a.arg] = [ast.Constant(value=0) if resolved else _STORED]
+    return out
 
 
 def unresolved_qt_colours(source: str) -> list[int]:
-    """Line numbers where a stored colour token is handed to a Qt colour call without resolve()."""
+    """Line numbers where something that may be a stored colour token reaches a Qt colour call unresolved."""
     lines = []
     for func in [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]:
-        params = [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]
-        # A parameter is only known to be resolved when it is annotated as a Qt colour object; a helper taking a
-        # colour string may be handed a stored token, so it must resolve() it itself.
-        assigned: dict[str, ast.expr | None] = {
-            a.arg: None for a in params
-            if a.arg not in {"self", "cls"} and not (isinstance(a.annotation, ast.Name) and a.annotation.id in _RESOLVED_TYPES)}
-        assigned.update({t.id: n.value for n in ast.walk(func) if isinstance(n, ast.Assign)
-                         for t in n.targets if isinstance(t, ast.Name)})
+        assigned = _assignments(func)
         for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
-            name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
-            args = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "color")]
-            if name in _QT_COLOUR_CALLS and any(_stored_token_shape(a, assigned) for a in args):
+            positions = _QT_COLOUR_ARGS.get(_call_name(call) or "")
+            if positions is None:
+                continue
+            args = [call.args[i] for i in positions if i < len(call.args)]
+            args += [k.value for k in call.keywords if k.arg in {"color", "styleSheet"}]
+            if any(not _is_current(a, assigned) for a in args):
                 lines.append(call.lineno)
     return lines
 
 
 @pytest.mark.parametrize(("source", "flagged"), [
+    # stored shapes
     ("def f(self):\n    QColor(self._color)", True),
     ("def f(state):\n    pg.mkPen(STATE_COLORS[state], width=2)", True),
+    ("def f(self, state):\n    QColor(STATE_COLORS.get(state))", True),
+    ("def f(self):\n    QColor(getattr(self, '_color'))", True),
     ("def f(self):\n    c = self._color\n    QColor(c)", True),
+    ("def f(self):\n    c: str = self._color\n    QColor(c)", True),
+    ("def f(self):\n    if (c := self._color):\n        QColor(c)", True),
+    ("def f(self):\n    a, b = self._colors\n    QColor(a)", True),
+    ("def f(self):\n    for c in self._colors:\n        QColor(c)", True),
+    ("def f(self):\n    c = self._color\n    QColor(c)\n    c = PALETTE.text", True),  # any assignment counts
     ("def f(self, on):\n    c = self._a if on else PALETTE.b\n    QPen(c)", True),
     ("def f(self):\n    pg.mkPen(color=self._color)", True),
+    ("def f(self, color):\n    QColor(color)", True),  # a helper that may be handed a stored token
+    ("def f(self, color: str):\n    pg.mkPen(color, width=2)", True),
+    ("def f(self):\n    w.setStyleSheet(self._css)", True),
+    ("def f(self, g):\n    g.setColorAt(0, self._color)", True),
+    ("def f(self, item):\n    item.setForeground(self._color)", True),
+    # current shapes
     ("def f(self):\n    QColor(resolve(self._color))", False),
     ("def f(self):\n    c = resolve(self._color)\n    QColor(c)\n    pg.mkPen(c, width=2)", False),
     ("def f(self, on):\n    c = PALETTE.a if on else PALETTE.b\n    QColor(c)", False),
     ("def f():\n    QColor(PALETTE.text)\n    QColor(0, 0, 0, 11)\n    QPen(Qt.PenStyle.NoPen)", False),
-    ("def f(color: QColor):\n    QColor(color)", False),
-    ("def f(self, color):\n    QColor(color)", True),  # a helper that may be handed a stored token
-    ("def f(self, color: str):\n    pg.mkPen(color, width=2)", True),
-    ("def f(self, color: str):\n    QColor(resolve(color))", False),
+    ("def f(color: QColor):\n    QColor(color)\n    QPen(color.lighter(130))", False),
     ("def f(self, color: str):\n    color = resolve(color)\n    QColor(color)", False),
+    ("def f(self):\n    self.setStyleSheet(f'color: {self._color};')\n    self.setStyleSheet('')", False),
+    ("def f(self):\n    css = f'color: {self._color};'\n    self.setStyleSheet(css)", False),
+    ("def f(self, g):\n    g.setColorAt(0, QColor(PALETTE.error))", False),
 ])
 def test_the_unresolved_qt_colour_check_finds_every_stored_token_shape(source: str, flagged: bool) -> None:
     assert bool(unresolved_qt_colours(source)) is flagged

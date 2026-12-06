@@ -88,12 +88,16 @@ class AgentSteps(QFrame):
 
     @staticmethod
     def _color_mark(mark: QLabel, color: str) -> None:
-        mark.setProperty("markRole", color.role)  # every mark colour is a palette token
+        # A palette token is remembered by its role so a switch re-colours it; a plain colour stays as given.
+        role = getattr(color, "role", None)
+        mark.setProperty("markRole", role or "")
+        mark.setProperty("markColor", "" if role else str(color))
         mark.setStyleSheet(f"color: {color};")
 
     def apply_theme(self) -> None:
         for mark in [self.title_mark, *(m for m, _ in self._rows)]:
-            self._color_mark(mark, getattr(PALETTE, mark.property("markRole")))
+            role = mark.property("markRole")
+            self._color_mark(mark, getattr(PALETTE, role) if role else mark.property("markColor"))
 
     def _active_mark(self) -> QLabel:
         return self._rows[-1][0] if self._rows else self.title_mark

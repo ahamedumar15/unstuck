@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLabel, QMenu, QWidget
 
 from app.config import ThemeMode
@@ -105,9 +107,24 @@ def _icon_keys(shell) -> dict[int, tuple[str, int]]:  # noqa: ANN001
 _SAME_IN_BOTH_THEMES = {"QLabel:Unstuck logo"}
 
 
-def _every_image(shell) -> dict[tuple[int, str], tuple[str, int, bool]]:  # noqa: ANN001
+def _ink(picture: QIcon | QPixmap) -> str | None:
+    """The colour a picture is drawn in: its most common fully opaque pixel, or None if it draws nothing opaque
+    (a blank spacer icon). Comparing ink, not cache keys, proves an icon was re-coloured, not merely set again."""
+    image = (picture.pixmap(QSize(24, 24)) if isinstance(picture, QIcon) else picture).toImage()
+    counts = Counter(c.name() for c in (image.pixelColor(x, y) for x in range(image.width())
+                                        for y in range(image.height())) if c.alpha() == 255)
+    return counts.most_common(1)[0][0] if counts else None
+
+
+def _role_of(color: object) -> str | None:
+    if isinstance(color, str) and color.startswith("role:"):
+        return color[5:]
+    return getattr(color, "role", None)
+
+
+def _every_image(shell) -> dict[tuple[int, str], tuple[str, str | None, str | None]]:  # noqa: ANN001
     """Every button icon, label image, combo-box item icon and action/menu icon, tagged for re-theming or not:
-    (description, cache key, shared). Menus are opened first (aboutToShow), as a user would see them."""
+    (description, ink colour, palette role if known). Menus are opened first (aboutToShow), as a user would."""
     images = {}
     widgets = _widgets(shell)
     for menu in [w for w in widgets if isinstance(w, QMenu)]:
@@ -115,18 +132,16 @@ def _every_image(shell) -> dict[tuple[int, str], tuple[str, int, bool]]:  # noqa
     for w in widgets:
         name = w.property("themeIcon") or getattr(w, "_name", "") or w.objectName() or w.accessibleName()
         if isinstance(w, QAbstractButton) and not w.icon().isNull():
-            images[(id(w), "")] = (f"{type(w).__name__}:{name}", w.icon().cacheKey(),
-                                   _same_in_both_themes(w.property("themeIconColor")))
+            images[(id(w), "")] = (f"{type(w).__name__}:{name}", _ink(w.icon()), _role_of(w.property("themeIconColor")))
         elif isinstance(w, QLabel) and w.pixmap() is not None and not w.pixmap().isNull():
-            images[(id(w), "")] = (f"{type(w).__name__}:{name}", w.pixmap().cacheKey(),
-                                   _same_in_both_themes(getattr(w, "_color", None)))
+            images[(id(w), "")] = (f"{type(w).__name__}:{name}", _ink(w.pixmap()), _role_of(getattr(w, "_color", None)))
         if isinstance(w, QComboBox):
             for i in range(w.count()):
                 if not w.itemIcon(i).isNull():
-                    images[(id(w), f"item{i}")] = (f"QComboBox:{name}:{w.itemText(i)}", w.itemIcon(i).cacheKey(), False)
+                    images[(id(w), f"item{i}")] = (f"QComboBox:{name}:{w.itemText(i)}", _ink(w.itemIcon(i)), None)
         for action in w.actions():
             if not action.icon().isNull():
-                images[(id(action), "")] = (f"QAction:{action.text()}", action.icon().cacheKey(), False)
+                images[(id(action), "")] = (f"QAction:{action.text()}", _ink(action.icon()), None)
     return images
 
 
@@ -217,9 +232,35 @@ def test_every_icon_and_image_is_re_drawn_after_a_switch(shell, ctx: AppContext)
     before = _every_image(shell)
     ctx.update_preferences({"theme": "light"})
     after = _every_image(shell)
-    stale = sorted(desc for k, (desc, key, shared) in before.items()
-                   if k in after and after[k][1] == key and not shared and desc not in _SAME_IN_BOTH_THEMES)
-    assert len(before) > 20 and stale == [], stale
+
+    def shared(role: str | None) -> bool:
+        return bool(role) and getattr(DARK_PALETTE, role) == getattr(LIGHT_PALETTE, role)
+
+    stale = sorted(desc for k, (desc, ink, role) in before.items()
+                   if k in after and ink is not None and after[k][1] == ink and not shared(role)
+                   and desc not in _SAME_IN_BOTH_THEMES)
+    wrong = sorted(f"{desc}: {ink} is not {role} {getattr(LIGHT_PALETTE, role)}"
+                   for desc, ink, role in after.values() if role and ink and ink != getattr(LIGHT_PALETTE, role))
+    assert len([v for v in before.values() if v[1]]) > 20 and stale == [], stale
+    assert wrong == [], wrong  # a tagged icon is drawn in exactly its role's Light colour
+
+
+def test_agent_step_marks_take_tokens_or_plain_colours(qtbot) -> None:  # noqa: ANN001
+    """A mark given a palette token follows a switch; one given a plain colour keeps it (and never crashes)."""
+    from app.ui.components.agent_steps import AgentSteps
+    from app.ui.styles.theme import PALETTE, resolve, set_active_palette
+
+    steps = AgentSteps("Investigating…")
+    qtbot.addWidget(steps)
+    AgentSteps._color_mark(steps.title_mark, PALETTE.ok)  # noqa: SLF001
+    set_active_palette(LIGHT_PALETTE)
+    steps.apply_theme()
+    assert steps.title_mark.styleSheet() == f"color: {LIGHT_PALETTE.ok};"  # a token follows the switch
+
+    AgentSteps._color_mark(steps.title_mark, resolve(PALETTE.violet))  # noqa: SLF001 -- a plain str
+    set_active_palette(DARK_PALETTE)
+    steps.apply_theme()
+    assert steps.title_mark.styleSheet() == f"color: {LIGHT_PALETTE.violet};"  # a plain colour is kept as given
 
 
 def test_painted_widgets_repaint_in_the_new_theme(shell, ctx: AppContext) -> None:  # noqa: ANN001
@@ -305,6 +346,9 @@ def test_a_saved_theme_is_applied_at_start_before_any_window(qtbot, ctx: AppCont
 _HEX_OR_FUNCTION = re.compile(
     r"#(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{9}|[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?)\(")
 _NOT_A_COLOUR = {"transparent"}
+_QCOLOR_FROM_NUMBERS = {"QColor", "fromRgb", "fromRgbF", "fromRgba", "fromRgba64", "fromHsv", "fromHsvF", "fromHsl",
+                        "fromHslF", "fromCmyk", "fromCmykF"}  # QColor(...), QtGui.QColor(...), QColor.fromX(...)
+_PG_COLOUR_CALLS = {"mkColor", "mkPen", "mkBrush"}  # pyqtgraph also takes (r, g, b) tuples and a number
 
 
 def colour_literals(source: str) -> list[int]:
@@ -314,16 +358,23 @@ def colour_literals(source: str) -> list[int]:
     from PySide6.QtGui import QColor
 
     names = {n.lower() for n in QColor.colorNames()} - _NOT_A_COLOUR
-    in_css = re.compile(r":[^;{}:]*\b(?:" + "|".join(sorted(names, key=len, reverse=True)) + r")\b[^;{}:]*[;}]",
-                        re.IGNORECASE)  # a colour name anywhere in a stylesheet value: "border: 1px solid gray;"
+    in_css = re.compile(  # a colour name in a colour property's value, the last declaration included: "color: gray"
+        r"(?:^|[;{\s])(?:[a-z-]*color|background|border(?:-[a-z]+)*|outline|selection-[a-z-]+)\s*:[^;{}:]*\b(?:"
+        + "|".join(sorted(names, key=len, reverse=True)) + r")\b[^;{}:]*(?:[;}]|$)", re.IGNORECASE)
     lines = {n for n, line in enumerate(source.splitlines(), 1) if _HEX_OR_FUNCTION.search(line)}
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if node.value.strip().lower() in names or in_css.search(node.value):
                 lines.add(node.lineno)
-        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "QColor" and node.args \
-                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, int | float):
-            lines.add(node.lineno)
+        elif isinstance(node, ast.Call) and node.args:
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            first = node.args[0]
+            numeric = isinstance(first, ast.Constant) and isinstance(first.value, int | float) \
+                and not isinstance(first.value, bool)
+            numbers = isinstance(first, ast.Tuple | ast.List) and first.elts and all(
+                isinstance(e, ast.Constant) and isinstance(e.value, int | float) for e in first.elts)
+            if (name in _QCOLOR_FROM_NUMBERS and numeric) or (name in _PG_COLOUR_CALLS and (numeric or numbers)):
+                lines.add(node.lineno)
         elif isinstance(node, ast.Attribute) and node.attr.lower() in names and (
                 ast.unparse(node.value) in {"Qt", "Qt.GlobalColor", "QtCore.Qt.GlobalColor"}):
             lines.add(node.lineno)
@@ -345,6 +396,15 @@ def colour_literals(source: str) -> list[int]:
     ("c = QColor(255, 255, 255)", True),
     ("c = QColor(0, 0, 0, 11)", True),
     ("pix.fill(Qt.GlobalColor.white)", True),
+    ('w.setStyleSheet("color: gray")', True),  # the last declaration, no ";"
+    ('css = f"background: {x}; border: 1px solid gray"', True),  # the tail of an f-string
+    ("c = QtGui.QColor(255, 255, 255)", True),
+    ("c = QColor.fromRgb(255, 0, 0)", True),
+    ("c = QColor.fromHsv(120, 255, 255)", True),
+    ("c = QColor.fromRgbF(1.0, 0.0, 0.0)", True),
+    ("pen = pg.mkPen((255, 0, 0))", True),
+    ("pen = pg.mkColor([255, 0, 0])", True),
+    ("pen = pg.mkPen(resolve(PALETTE.border), width=2)", False),
     ("pix.fill(Qt.GlobalColor.transparent)", False),  # not a colour
     ('css = "background: transparent;"', False),
     ("# a comment", False),
@@ -353,6 +413,7 @@ def colour_literals(source: str) -> list[int]:
     ('css = f"color: {PALETTE.text};"', False),
     ("c = QColor(PALETTE.shadow)", False),
     ('label = "Red alert"', False),  # a word in text, not a colour value
+    ('"""Poll the monitor: set the dot, and glow red when it stays red."""', False),  # prose with a colon
 ])
 def test_the_colour_literal_check_catches_every_form(source: str, is_colour: bool) -> None:
     assert bool(colour_literals(source)) is is_colour

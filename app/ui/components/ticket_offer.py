@@ -48,10 +48,6 @@ class TicketOffer(QFrame):
     create_clicked = Signal(dict)  # the user's report: question key -> answer key (skipped questions absent)
     view_clicked = Signal()
 
-    def apply_theme(self) -> None:
-        self.setStyleSheet(f"QFrame#TicketOffer {{ background: {tint(PALETTE.violet, 0.07)}; border: 1px solid "
-                           f"{tint(PALETTE.violet, 0.35)}; border-radius: 10px; }}")
-
     def __init__(self, reason: str, lang: str = "en", *, simulated: bool = False,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -95,6 +91,10 @@ class TicketOffer(QFrame):
         row.addWidget(self.view_button)
         row.addWidget(self.create_button)
         col.addLayout(row)
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(f"QFrame#TicketOffer {{ background: {tint(PALETTE.violet, 0.07)}; border: 1px solid "
+                           f"{tint(PALETTE.violet, 0.35)}; border-radius: 10px; }}")
 
     def _build_stepper(self) -> QWidget:
         self.stepper = QWidget()
