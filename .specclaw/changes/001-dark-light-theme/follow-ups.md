@@ -25,20 +25,20 @@ Deferred by the review loop: minors and pre-existing findings.
 
 ## Triage (2026-12-06, after round 7)
 
-Status of every finding above, and of the majors from rounds 3–7. Commit IDs are on `feature/dark-light-theme`.
+Status of every finding above, and of the majors from rounds 3–7. Commit IDs are on `feature/dark-light-theme`. The review records in `review/round-*.json` keep the commit IDs each round reviewed, from before the branch history was rewritten to replace the screenshots with neutral demo values.
 
 | Finding | Status |
 |---|---|
-| Round 3 major B4: token hash, eq and concatenation disagree | Fixed in 7966bf3 (redirected str operations), then 6110ce6 (tokens unhashable, redesign option A) |
-| Rounds 4–5 major B2: container test planted state | Fixed in 6110ce6 (the token is stored before the switch) |
-| Round 5 major B2: icon test sampled only tagged icons | Fixed in 6110ce6 (every button icon and label image, 108 of them) |
-| Minors B3/PY2: walk swallowed RuntimeError | Fixed in 7966bf3 (shiboken6.isValid, other errors logged) |
-| Minor B1: 3- and 8-digit hex not caught | Fixed in 7966bf3 |
-| Minors B10 and lint: import order | Fixed in 7966bf3 |
-| Minor B3: failed walk marked as applied | Fixed in 6110ce6 (retried on the next apply) |
-| Minor B6: unknown theme not logged | Fixed in 6110ce6 |
-| Minor B4: effective_theme compares strings | Fixed in 6110ce6 |
-| Minor B4: Qt reads the frozen payload | Fixed in 6110ce6 (AST guard test) |
+| Round 3 major B4: token hash, eq and concatenation disagree | Fixed in 2f88f03 (redirected str operations), then 1647054 (tokens unhashable, redesign option A) |
+| Rounds 4–5 major B2: container test planted state | Fixed in 1647054 (the token is stored before the switch) |
+| Round 5 major B2: icon test sampled only tagged icons | Fixed in 1647054 (every button icon and label image, 108 of them) |
+| Minors B3/PY2: walk swallowed RuntimeError | Fixed in 2f88f03 (shiboken6.isValid, other errors logged) |
+| Minor B1: 3- and 8-digit hex not caught | Fixed in 2f88f03 |
+| Minors B10 and lint: import order | Fixed in 2f88f03 |
+| Minor B3: failed walk marked as applied | Fixed in 1647054 (retried on the next apply) |
+| Minor B6: unknown theme not logged | Fixed in 1647054 |
+| Minor B4: effective_theme compares strings | Fixed in 1647054 |
+| Minor B4: Qt reads the frozen payload | Fixed in 1647054 (AST guard test) |
 | Minors B6/B3: `_DiskRow._percent` read before set | **False positive.** `__init__` calls `update_disk()`, which sets it |
 | Minor B3: setColorScheme needs PySide6 6.8 | **Already covered.** requirements.txt pins PySide6-Essentials==6.12.0 |
 | Minor B2: rich-text labels | Not applicable. No label HTML carries palette colours (the stylesheet leftover scan covers widgets) |
@@ -55,22 +55,22 @@ Status of every finding above, and of the majors from rounds 3–7. Commit IDs a
 
 ## Triage (2026-12-06, after rounds 8–11): the review loop ends here (developer decision)
 
-The developer chose one last bounded round (commit ab6fb3b) and then to stop, whatever the review said. Rounds
+The developer chose one last bounded round (commit 77e4503) and then to stop, whatever the review said. Rounds
 10 and 11 escalated again. None of their findings is a defect in the app today:
 
 | Finding (rounds 8–11) | Status |
 |---|---|
 | Token payload: a str token keeps its creation colour (raised 4 times) | **Accepted design rule** (developer, 2026-12-06). See design.md decision 1 and the ThemeColor docstring; tests/test_theme.py pins the rule |
-| Qt resolve() guard: more call shapes | Fixed in ab6fb3b (26 table rows) |
+| Qt resolve() guard: more call shapes | Fixed in 77e4503 (26 table rows) |
 | Qt resolve() guard: more sinks (painter setPen/setBrush, fill, setDefaultTextColor, text formats, QPalette) | **Deferred.** Every current call passes a fresh PALETTE read or resolve(); widen the guard if those APIs start taking stored tokens |
 | Qt resolve() guard: conditional `color = resolve(color)` hides the other path | **Deferred.** No such code exists; a real gap in the checker |
 | Colour-literal guard: names in gradients with ':' | **Deferred.** No gradient strings exist in app/ui |
-| Colour-literal guard: no-";" names, QColor factories, pg tuples | Fixed in ab6fb3b |
+| Colour-literal guard: no-";" names, QColor factories, pg tuples | Fixed in 77e4503 |
 | Icons: item views, tab and toolbox icons, tray icon and tray menu | **Accepted, not applicable.** The app has no item-view, tab or toolbox icons (grep); the tray icon is the fixed brand icon; tray menu actions have no icons |
-| Icons: cache key proves "set again", not "re-coloured" | Fixed in ab6fb3b (rendered ink colour compared; tagged icons checked against their role's Light colour) |
+| Icons: cache key proves "set again", not "re-coloured" | Fixed in 77e4503 (rendered ink colour compared; tagged icons checked against their role's Light colour) |
 | `_DiskRow._percent` read before set (raised 4 times, now as major) | **False positive.** `_DiskRow.__init__` calls `update_disk(disk)`, which sets `_percent`, before any walk can reach the row |
 | Cross-thread SETTINGS_CHANGED not tested | **Deferred.** Today every save happens on the UI thread; the queued signal is a safety net |
 | agent_steps / icons: two copies of "remember a token by role" | **Deferred** refactor (minor) |
-| agent_steps plain-colour crash; apply_theme order | Fixed in ab6fb3b |
+| agent_steps plain-colour crash; apply_theme order | Fixed in 77e4503 |
 
 Final verdict: **ESCALATE** after 11 rounds (sonnet/opus), with 0 blockers in every round.
