@@ -196,8 +196,17 @@ def validate_assessment(assessment: AIAssessment, request: AIRequest) -> AIAsses
     if category is not IssueCategory.NO_ISSUE_DETECTED and not assessment.supporting_evidence_ids:
         problems.append("no supporting evidence cited")
 
-    for field_name in ("likely_contributing_factor_en", "explanation_en"):
-        if match := OVERCLAIM.search(getattr(assessment, field_name)):
+    # Every field the user can see, not only the English ones: the diagnosis card shows the *_localized fields
+    # (English text for an English user), and the ruled-out and limitation lines. The terms are English, so
+    # Sinhala and Tamil wording is only caught where it uses them.
+    shown = {"likely_contributing_factor_en": assessment.likely_contributing_factor_en,
+             "explanation_en": assessment.explanation_en,
+             "likely_contributing_factor_localized": assessment.likely_contributing_factor_localized,
+             "explanation_localized": assessment.explanation_localized,
+             "ruled_out_localized": " ".join(assessment.ruled_out_localized),
+             "limitations_localized": " ".join(assessment.limitations_localized)}
+    for field_name, text in shown.items():
+        if match := OVERCLAIM.search(text):
             problems.append(f"overclaims certainty in {field_name}: {match.group(0)!r}")
 
     known_numbers = _numbers(request.payload())
