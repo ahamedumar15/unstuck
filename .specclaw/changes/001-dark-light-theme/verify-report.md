@@ -44,7 +44,7 @@ All 11 acceptance criteria pass, and no code defects were found. NFR-5 was chang
   - `test_no_colour_literals_outside_the_theme_module`.
   - A separate grep for `#rrggbb` and `rgb(` finds no matches outside `styles/theme.py`.
 - AC-10: pass
-  - Full suite: 1168 passed, 1 skipped, 1 failed. The failure is `tests/test_ui.py::test_device_health_shows_live_data`, which fails identically on unmodified `HEAD`. That is `faf8231`, the same commit as `origin/main`, so the failure was there before this change.
+  - Full suite at verify: 1168 passed, 1 skipped, 1 failed. After the review fixes (ab6fb3b): 1252 passed, 1 skipped, 1 failed, the same failure. The failure is `tests/test_ui.py::test_device_health_shows_live_data`, which fails identically on unmodified `HEAD`. That is `faf8231`, the same commit as `origin/main`, so the failure was there before this change.
   - `git diff HEAD --stat` on app/core, monitoring, ai, actions, tickets, privacy and voice logic is empty.
   - `git diff main` lists files only because the local `main` branch is behind `origin/main`.
 - AC-11: pass
@@ -77,7 +77,7 @@ All 11 acceptance criteria pass, and no code defects were found. NFR-5 was chang
 | Command | Exit |
 |---|---|
 | `.venv312/Scripts/python.exe -m pytest -q -p no:cacheprovider` (full suite) | 1 (only the failure that also happens on `HEAD`) |
-| `QT_QPA_PLATFORM=offscreen .venv312/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/test_theme.py tests/test_theme_switching.py tests/test_settings_appearance.py tests/test_config.py` | 0 (57 passed) |
+| `QT_QPA_PLATFORM=offscreen .venv312/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/test_theme.py tests/test_theme_switching.py tests/test_settings_appearance.py tests/test_config.py` | 0 (57 passed at verify; 141 after the review fixes) |
 | `.venv312/Scripts/python.exe -m compileall -q app tests` (ruff is not installed, so no style lint) | 0 |
 | Pre-existing failure check: the failing test run on clean worktrees of `HEAD` and of local `main` | 1 on both |
 | Switch timing: `shots/time_switch.py` (6 final runs, 60 switches, all under 2.5 s) | 0 |
@@ -85,7 +85,7 @@ All 11 acceptance criteria pass, and no code defects were found. NFR-5 was chang
 - Build: not configured.
 - E2E: not configured — no e2e evidence.
 - Code review (`workflow.code_review`): off.
-- Local review (`specclaw-review`): runs after the first commit (it reviews `merge-base..HEAD`). The result is appended below.
+- Local review (`specclaw-review`): ran after the first commit. The result is under *Local review* below.
 
 ## Screenshots
 - `.specclaw/changes/001-dark-light-theme/shots/dark/`: Dark after the change. It matches the pre-change baseline.
@@ -101,3 +101,16 @@ All 11 acceptance criteria pass, and no code defects were found. NFR-5 was chang
 **Passed:** 11/11 acceptance criteria, plus NFR-5 at the revised 2.5 s target
 **Failed:** 0
 **Verdict:** PASS
+
+## Local review (specclaw-review)
+
+**Review: ESCALATE — 11 rounds (Sonnet rounds, Opus final passes), 0 blockers in every round.**
+
+- **Fixes:** the review findings were fixed in four commits on this branch: 7966bf3, 6110ce6, 85d5054 and ab6fb3b. Each fix has a regression test that fails without it.
+- **Why the verdict is not clean:** the remaining findings are recorded in `follow-ups.md` (triage tables) and `design.md` decision 1. Each is one of:
+  - **an accepted design rule:** a `str` colour token keeps the colour it was created with underneath, so stored tokens are resolved before Qt or plain-string APIs;
+  - **deferred:** guard-test coverage for code shapes the app does not use;
+  - **not applicable:** icon surfaces the app does not have;
+  - **a false positive:** `_DiskRow._percent`.
+- **Decision:** the developer stopped the review loop after a final bounded round (2026-12-06). No remaining finding is a defect in the app as it runs today.
+- **After the fixes:** the full suite gives 1252 passed, 1 skipped, and the pre-existing failure. The theme tests give 141 passed. The real-desktop switch takes 1.42–1.59 s. Dark screenshots are pixel-identical outside time-dependent text.

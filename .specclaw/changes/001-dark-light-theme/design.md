@@ -118,6 +118,18 @@ No external API changes.
    - The cost is a rule: *components that keep a colour must `resolve()` it when they style*.
    - AC-4's "no Dark-only colour value left in any widget stylesheet after a switch" check enforces that
      rule across the whole live UI.
+   - **Review outcome (2026-12-06, approved by the developer).** The local review raised the token design as a
+     major three times: a `str` token keeps the colour it was created with underneath. Fixes made:
+     - every operation on the token itself, including its arguments and keyword arguments, uses the active
+       colour;
+     - tokens are unhashable, so a token can never sit in a set or dict and silently go missing after a
+       switch;
+     - an AST test fails when a stored token reaches a Qt colour call without `resolve()`.
+   - **Accepted as a design rule:** code that reads the token's characters itself still sees the old colour.
+     That is Qt, `re`, `json`, a plain string's methods (`css.replace(token, x)`, `token in css`) and the items
+     of `"sep".join(...)`. Such code must `resolve()` a stored token first; tests/test_theme.py pins the rule.
+   - **Rejected alternative:** a token that is not a `str` would remove the rule, but about 130 places that pass
+     tokens around would change. That reverses this decision, at a risk not justified by any current defect.
 2. **Walk `allWidgets()` on a switch, not a per-widget signal.** No connection lifetimes to manage, and
    deleted widgets are skipped. A switch is rare, so walking ~1–2k widgets once is cheap: the walk took
    under 0.1 s when measured.
