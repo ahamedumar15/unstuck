@@ -14,7 +14,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from app.ui.styles.theme import PALETTE
+from app.ui.styles.theme import PALETTE, resolve
 
 FRAME_MS = 33
 SMOOTHING = 0.25  # how quickly the shown loudness follows the real one (0..1 per frame)
@@ -104,7 +104,7 @@ class VoiceOrb(QWidget):
         centre = QPointF(self.width() / 2, self.height() / 2)
         base = min(self.width(), self.height()) * 0.5
         state, phase = self.state, self._phase
-        color = QColor(STATE_COLOR[state])
+        color = QColor(resolve(STATE_COLOR[state]))
 
         # size: breathing when idle, swelling with the voice when listening or speaking
         breathe = 0.04 * math.sin(phase * 2 * math.pi)

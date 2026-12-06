@@ -146,6 +146,7 @@ key can only be set in the environment or `.env`.
   Verification & productivity** to compare the measured time with it.
 - **Demo mode** switches to a simulation marked **DEMO DATA**. Start and stop scenarios on Device Health. Nothing is executed or saved.
 - **Settings → Test Gemini / Test connection** check your Gemini key and model, or a local Ollama server.
+- **Settings → Appearance → Theme** chooses **Light**, **Dark** or **Match Windows** (the default; Dark when Windows doesn't say). It applies to every Unstuck window as soon as you click **Save changes**, without a restart, and is remembered next time.
 - **Optional AI:** put `GEMINI_API_KEY` in `.env` (free key: https://aistudio.google.com/apikey), and/or install Ollama and run `ollama pull gemma3:1b` (or `gemma3:4b` with 8 GB+ RAM), then set `OLLAMA_ENABLED=true`.
 
 ## Privacy and safety

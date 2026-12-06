@@ -48,13 +48,16 @@ class MetricTile(QFrame):
         col.setSpacing(4)
         col.addWidget(label(metric.label.upper(), "section"))
         self.value_label = label(metric.display, "metric")
-        if metric.value is None:
-            self.value_label.setStyleSheet(f"color: {PALETTE.text_faint};")
+        self.apply_theme()
         col.addWidget(self.value_label)
         self.method_label = label(metric.method if metric.value is not None
                                   else "Not measured yet. " + metric.method, "faint", wrap=True)
         col.addWidget(self.method_label)
         self.setToolTip(metric.method)
+
+    def apply_theme(self) -> None:
+        if self.measurement.value is None:  # not measured: a faint dash, never a fake number
+            self.value_label.setStyleSheet(f"color: {PALETTE.text_faint};")
 
 
 class ProductivityPage(Page):

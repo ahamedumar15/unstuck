@@ -76,22 +76,27 @@ class MessageRow(QWidget):
         self.body = bubble_col  # extra content (cards) can be appended here
         self.bubble.setMaximumWidth(640)
 
+        self.apply_theme()
         if sender is Sender.USER:
+            row.addStretch(1)
+            row.addWidget(self.bubble)
+        else:
+            if not compact:  # the popup header already says who is talking; the width is better spent on content
+                row.addWidget(_avatar(), alignment=Qt.AlignmentFlag.AlignTop)
+            row.addWidget(self.bubble, 1)
+            row.addStretch(0)
+
+    def apply_theme(self) -> None:
+        if self.sender is Sender.USER:
             self.bubble.setStyleSheet(
                 f"QFrame#Bubble {{ background: {tint(PALETTE.accent, 0.18)}; border: 1px solid "
                 f"{tint(PALETTE.accent, 0.35)}; border-radius: 14px; border-top-right-radius: 4px; }}"
             )
-            row.addStretch(1)
-            row.addWidget(self.bubble)
         else:
             self.bubble.setStyleSheet(
                 f"QFrame#Bubble {{ background: {PALETTE.surface}; border: 1px solid {PALETTE.border};"
                 "border-radius: 14px; border-top-left-radius: 4px; }"
             )
-            if not compact:  # the popup header already says who is talking; the width is better spent on content
-                row.addWidget(_avatar(), alignment=Qt.AlignmentFlag.AlignTop)
-            row.addWidget(self.bubble, 1)
-            row.addStretch(0)
 
 
 class ThinkingIndicator(QWidget):

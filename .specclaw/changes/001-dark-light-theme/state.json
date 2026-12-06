@@ -1,0 +1,13 @@
+{
+  "change": "001-dark-light-theme",
+  "phase": "verify",
+  "branch": "",
+  "size": "architectural",
+  "phases": {
+    "proposal": {"status":"approved","at":"2026-12-06T05:59:01Z"},
+    "spec": {"status":"done","at":"2026-12-06T06:02:13Z"},
+    "design": {"status":"done","at":"2026-12-06T06:03:10Z"},
+    "tasks": {"status":"done","at":"2026-12-06T06:03:42Z"},
+    "verify": {"status":"done","at":"2026-12-06T10:58:43Z"}
+  }
+}

@@ -47,9 +47,16 @@ class VoiceBar(QFrame):
             row.addWidget(widget)
         return row
 
-    def set_speaking(self, voice: str, lang: str) -> None:
+    def apply_theme(self) -> None:
+        if self.styleSheet():  # styled once it has spoken
+            self._style()
+
+    def _style(self) -> None:
         self.setStyleSheet(f"QFrame#VoiceBar {{ background: {tint(PALETTE.violet, 0.08)}; border: 1px solid "
                            f"{tint(PALETTE.violet, 0.35)}; border-radius: 10px; }}")
+
+    def set_speaking(self, voice: str, lang: str) -> None:
+        self._style()
         clear_layout(self._col)
         self.show()
         self.state = VoiceState.SPEAKING

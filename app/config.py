@@ -55,6 +55,12 @@ class LauncherMode(StrEnum):
     OFF = "off"  # neither: the dashboard is the only surface and closing it quits
 
 
+class ThemeMode(StrEnum):
+    SYSTEM = "system"  # match Windows (Dark when Windows doesn't say)
+    LIGHT = "light"
+    DARK = "dark"
+
+
 # Non-secret settings the user may change from the Settings page. Saved preferences
 # override environment/.env values. Secrets (the API key) are never editable here.
 USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
@@ -76,6 +82,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "manual_baseline_interactions",
         "voice_speak_replies",
         "launcher_mode",
+        "theme",
         "start_with_windows",
         "start_in_background",
         "critical_alerts_enabled",
@@ -155,6 +162,8 @@ class Settings(BaseModel):
     # Desktop: floating launcher + tray. ``start_with_windows`` mirrors the HKCU Run value;
     # ``start_in_background`` skips the dashboard on start once the first run is done.
     launcher_mode: LauncherMode = LauncherMode.FLOATING
+    # Light or Dark look; "system" follows Windows. Applied by app/ui/styles/theme_manager.py.
+    theme: ThemeMode = ThemeMode.SYSTEM
     start_with_windows: bool = False
     start_in_background: bool = True
     # A bubble beside the floating icon when a crash or freeze is likely (see app/core/critical.py).
@@ -190,6 +199,15 @@ class Settings(BaseModel):
             return LauncherMode(value)
         except (ValueError, TypeError):
             return LauncherMode.FLOATING
+
+    @field_validator("theme", mode="before")
+    @classmethod
+    def _known_theme(cls, value: object) -> ThemeMode:
+        # Same reason as launcher_mode: an unknown saved value must not drop every saved preference.
+        try:
+            return ThemeMode(value)
+        except (ValueError, TypeError):
+            return ThemeMode.SYSTEM
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:
         """Return validated settings with user preferences applied.

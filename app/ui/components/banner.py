@@ -7,7 +7,7 @@ from collections.abc import Callable
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QWidget
 
 from app.ui.components.common import button, icon_label, label
-from app.ui.styles.theme import PALETTE, tint
+from app.ui.styles.theme import PALETTE, resolve, tint
 
 _KINDS: dict[str, tuple[str, str]] = {
     "info": ("info", PALETTE.accent),
@@ -33,10 +33,7 @@ class Banner(QFrame):
         self.kind = kind
         self.setProperty("role", "banner")
         self.setObjectName(f"Banner_{kind}")
-        self.setStyleSheet(
-            f"QFrame#Banner_{kind} {{ background: {tint(color, 0.08)}; border: 1px solid {tint(color, 0.3)};"
-            "border-radius: 10px; }"
-        )
+        self.apply_theme()
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 10, 10, 10)
         row.setSpacing(10)
@@ -51,3 +48,10 @@ class Banner(QFrame):
 
     def set_text(self, text: str) -> None:
         self.text_label.setText(text)
+
+    def apply_theme(self) -> None:
+        color = resolve(_KINDS[self.kind][1])
+        self.setStyleSheet(
+            f"QFrame#Banner_{self.kind} {{ background: {tint(color, 0.08)}; border: 1px solid {tint(color, 0.3)};"
+            "border-radius: 10px; }"
+        )

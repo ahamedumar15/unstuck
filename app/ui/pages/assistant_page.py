@@ -59,7 +59,7 @@ from app.ui.workers import run_in_background, run_with_progress
 from app.ui.components.common import button, clear_layout, icon_label, label, logo_label, repolish
 from app.ui.components.page import PAGE_MARGIN_X, PAGE_MARGIN_Y, Page
 from app.ui.components.responsive_grid import ResponsiveGrid
-from app.ui.icons import icon
+from app.ui.icons import icon, set_themed_icon
 from app.ui.services import PageKey, UiServices
 from app.ui.styles.theme import PALETTE, tint
 
@@ -257,13 +257,13 @@ class AssistantPage(Page):
         comp.addWidget(self.input, 1)
         self.mic_button = QPushButton()
         self.mic_button.setProperty("variant", "icon")
-        self.mic_button.setIcon(icon("mic"))
+        set_themed_icon(self.mic_button, "mic")
         self.mic_button.setIconSize(QSize(18, 18))
         self.mic_button.setAccessibleName("Voice input")
         self.mic_button.setCursor(Qt.CursorShape.PointingHandCursor)
         comp.addWidget(self.mic_button, alignment=Qt.AlignmentFlag.AlignBottom)
         self.send_button = QPushButton()
-        self.send_button.setIcon(icon("send", "#ffffff"))
+        set_themed_icon(self.send_button, "send", PALETTE.on_accent)
         self.send_button.setIconSize(QSize(16, 16))
         self.send_button.setToolTip("Send (Enter)")
         self.send_button.setAccessibleName("Send")
@@ -287,6 +287,10 @@ class AssistantPage(Page):
         self.reset_conversation()
 
     # ------------------------------------------------------------------ compact (chat popup)
+    def apply_theme(self) -> None:
+        for index in range(self.language_combo.count()):  # the conversation-language menu's icons
+            self.language_combo.setItemIcon(index, icon("translate"))
+
     def set_compact(self, compact: bool) -> None:
         """Narrow layout for the chat popup (fits 360px wide): no page header, the conversation uses the
         full width and every card and bar uses its compact form. Header widgets stay alive for

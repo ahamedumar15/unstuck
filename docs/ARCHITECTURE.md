@@ -84,6 +84,12 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
 - `ui/main_window.py`: sidebar + `QStackedWidget`, fade transitions, `Ctrl+1…6`
   shortcuts, toast notifications. The sidebar collapses to icons below 1100 px.
 - `ui/services.py`: `UiServices` (navigate, notify, set demo mode) is handed to every page.
+- `ui/styles/theme.py` + `ui/styles/theme_manager.py`: Light and Dark palettes with the same token names.
+  `PALETTE.x` reads the active palette; a component that keeps a colour re-resolves it in `apply_theme()`.
+  `ThemeManager` (created in `run_gui` before any window) applies the `theme` setting (Match Windows / Light /
+  Dark) on start, on `SETTINGS_CHANGED` and when Windows switches, updating every live widget in place.
+  A switch takes about 2 s with every page open (target: under 2.5 s). Most of that is Qt re-applying the
+  application-wide stylesheet to every widget. This was accepted because switching is rare and loses no state.
 - `ui/components/`: `Card`, `StatCard`, `StateView` (loading / empty / error /
   disconnected), `Banner`, `ResponsiveGrid`, `LineChart`, `ProcessTable`, `ToggleSwitch`,
   `HealthPanel`, chat widgets (`MessageRow`, `EvidenceCard`, `FixCard`, `ThinkingIndicator`).

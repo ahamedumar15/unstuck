@@ -49,11 +49,15 @@ class CompareTable(QFrame):
 
     GAP = 14
 
+    def apply_theme(self) -> None:
+        self.setStyleSheet(f"QFrame#CompareTable {{ background: {tint(PALETTE.accent, 0.04)}; "
+                           f"border: 1px solid {PALETTE.border}; border-radius: 8px; }}")
+        for delta, c in self._deltas:
+            delta.setStyleSheet(f"color: {_delta_color(c)}; font-weight: 600;")
+
     def __init__(self, comparisons: list[MetricComparison], lang: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("CompareTable")
-        self.setStyleSheet(f"QFrame#CompareTable {{ background: {tint(PALETTE.accent, 0.04)}; "
-                           f"border: 1px solid {PALETTE.border}; border-radius: 8px; }}")
         # Width comes from the parent; the table re-flows instead of forcing a minimum width.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._grid = QGridLayout(self)
@@ -64,14 +68,16 @@ class CompareTable(QFrame):
                         for key in ("verify.metric", "verify.before", "verify.after", "verify.difference")]
         self.rows: list[tuple[QWidget, QWidget, QWidget, QWidget]] = []
         self.cells: dict[str, tuple[str, str, str]] = {}
+        self._deltas: list[tuple[QWidget, MetricComparison]] = []
         for c in comparisons:
             name = label(c.label, wrap=True)
             if c.primary:
                 name.setStyleSheet("font-weight: 600;")
             delta = label(c.delta_text)
-            delta.setStyleSheet(f"color: {_delta_color(c)}; font-weight: 600;")
+            self._deltas.append((delta, c))
             self.rows.append((name, label(c.before_text), label(c.after_text), delta))
             self.cells[c.key] = (c.before_text, c.after_text, c.delta_text)
+        self.apply_theme()
         self.narrow = False
         self._arrange(narrow=False)
         # One line of the widest cells decides when four columns no longer fit.
@@ -132,10 +138,7 @@ class VerificationPanel(QFrame):
         self.events: list[TimelineEvent] = []
         self._executed_at: datetime | None = None
         self.setObjectName("VerificationPanel")
-        self.setStyleSheet(
-            f"QFrame#VerificationPanel {{ background: {PALETTE.surface_alt}; border: 1px solid {PALETTE.border};"
-            "border-radius: 10px; }"
-        )
+        self._style_panel()
         col = QVBoxLayout(self)
         col.setContentsMargins(14, 12, 14, 14)
         col.setSpacing(8)
@@ -155,8 +158,7 @@ class VerificationPanel(QFrame):
         self.progress.setRange(0, max(1, int(window_s)))
         self.progress.setTextVisible(False)
         self.progress.setAccessibleName("Verification progress")
-        # The panel background is surface_alt; give the track its own colour so progress is visible.
-        self.progress.setStyleSheet(f"QProgressBar {{ background: {PALETTE.border}; }}")
+        self._style_progress()
         col.addWidget(self.progress)
 
         self.result_box = QVBoxLayout()
@@ -202,6 +204,20 @@ class VerificationPanel(QFrame):
         row.addWidget(stamp, alignment=Qt.AlignmentFlag.AlignTop)
         row.addWidget(label(event.text, wrap=True), 1)
         self.timeline_box.addLayout(row)
+
+    def apply_theme(self) -> None:
+        self._style_panel()
+        self._style_progress()
+
+    def _style_panel(self) -> None:
+        self.setStyleSheet(
+            f"QFrame#VerificationPanel {{ background: {PALETTE.surface_alt}; border: 1px solid {PALETTE.border};"
+            "border-radius: 10px; }"
+        )
+
+    def _style_progress(self) -> None:
+        # The panel background is surface_alt; give the track its own colour so progress is visible.
+        self.progress.setStyleSheet(f"QProgressBar {{ background: {PALETTE.border}; }}")
 
     # ------------------------------------------------------------------ result
     def set_result(self, result: VerificationResult) -> None:

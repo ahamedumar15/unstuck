@@ -1,0 +1,267 @@
+"""Live theme switching across the whole running UI (AC-4, AC-5, AC-6), both directions, plus Match Windows.
+
+The app is built like the real one (AppShell: dashboard with every page, the chat popup, the launcher) with a
+real offline diagnosis and fix card in the popup. Switching must update every widget in place: afterwards no
+widget's stylesheet may still carry a colour that only the other theme uses.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import asdict
+
+import pytest
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import QApplication, QWidget
+
+from app.config import ThemeMode
+from app.core.orchestrator import AppContext
+from app.ui.components.chart import LineChart, apply_chart_defaults
+from app.ui.components.common import IconLabel
+from app.ui.components.toggle import ToggleSwitch
+from app.ui.icons import clear_icon_cache
+from app.ui.services import PageKey
+from app.ui.styles.theme import DARK_PALETTE, LIGHT_PALETTE, Palette, active_palette, build_stylesheet
+from app.ui.styles.theme_manager import ThemeManager
+
+pytestmark = pytest.mark.gui
+
+
+class FakeStyleHints(QObject):
+    """Stands in for QStyleHints: what Windows reports, and the app's override (setColorScheme)."""
+
+    colorSchemeChanged = Signal(Qt.ColorScheme)  # noqa: N815 — Qt's name
+
+    def __init__(self, windows: Qt.ColorScheme = Qt.ColorScheme.Unknown) -> None:
+        super().__init__()
+        self.windows = windows
+        self.override: Qt.ColorScheme | None = None
+
+    def colorScheme(self) -> Qt.ColorScheme:  # noqa: N802
+        return self.override if self.override is not None else self.windows
+
+    def setColorScheme(self, scheme: Qt.ColorScheme) -> None:  # noqa: N802
+        self.override = scheme
+
+    def unsetColorScheme(self) -> None:  # noqa: N802
+        self.override = None
+
+    def windows_switches_to(self, scheme: Qt.ColorScheme) -> None:
+        self.windows = scheme
+        self.colorSchemeChanged.emit(scheme)
+
+
+def _only_in(palette: Palette, other: Palette) -> list[str]:
+    """Colour strings (as they appear in stylesheets) that ``palette`` uses and ``other`` doesn't."""
+    theirs = set(asdict(other).values())
+    out: list[str] = []
+    for value in asdict(palette).values():
+        if value in theirs:
+            continue
+        if value.startswith("#"):
+            r, g, b = (int(value[i:i + 2], 16) for i in (1, 3, 5))
+            out += [value.lower(), f"rgba({r}, {g}, {b},"]  # the colour itself and any tint() of it
+        else:
+            out.append(value[: value.rindex(",") + 1])  # an rgba token, without its alpha
+    return out
+
+
+def _widgets(shell) -> list[QWidget]:  # noqa: ANN001
+    tops = [shell.dashboard, shell.popup, shell.launcher]
+    return [w for top in tops for w in (top, *top.findChildren(QWidget))]
+
+
+def _leftovers(shell, stale: Palette, current: Palette) -> list[str]:  # noqa: ANN001
+    needles = _only_in(stale, current)
+    found = []
+    for w in _widgets(shell):
+        css = re.sub(r"\s+", " ", w.styleSheet().lower())
+        found += [f"{type(w).__name__}#{w.objectName()}: {n}" for n in needles if n in css]
+    return found
+
+
+def _same_in_both_themes(color: object) -> bool:
+    """An icon colour both palettes share (on_accent white): nothing to re-colour, so Qt may reuse it."""
+    role = color[5:] if isinstance(color, str) and color.startswith("role:") else getattr(color, "role", None)
+    return bool(role) and getattr(DARK_PALETTE, role) == getattr(LIGHT_PALETTE, role)
+
+
+def _icon_keys(shell) -> dict[int, tuple[str, int]]:  # noqa: ANN001
+    """Icons whose colour differs between the themes, by widget: (description, rendered icon's cache key)."""
+    keys = {}
+    for w in _widgets(shell):
+        if w.property("themeIcon") and not _same_in_both_themes(w.property("themeIconColor")):
+            keys[id(w)] = (f"{type(w).__name__}:{w.property('themeIcon')}", w.icon().cacheKey())
+        elif isinstance(w, IconLabel) and not _same_in_both_themes(w._color):  # noqa: SLF001
+            keys[id(w)] = (f"IconLabel:{w._name}", w.pixmap().cacheKey())  # noqa: SLF001
+    return keys
+
+
+@pytest.fixture
+def hints() -> FakeStyleHints:
+    return FakeStyleHints()
+
+
+@pytest.fixture
+def shell(qtbot, ctx: AppContext, fake_backend, hints: FakeStyleHints) -> Iterator:  # noqa: ANN001
+    from app.ui.shell import AppShell
+
+    app = QApplication.instance()
+    original_css = app.styleSheet()
+    manager = ThemeManager(app, ctx, style_hints=hints)
+    manager.apply()  # Match Windows, Windows says nothing: Dark (the start state)
+    ctx.start_monitoring()
+    ctx.engine.min_sampling_s = 0
+    ctx.engine.evidence_wait_s = 0
+    s = AppShell(ctx, quit_app=lambda: None, tray_available=False)
+    s.theme = manager
+    s.dashboard.live_timer.stop()
+    for widget in (s.dashboard, s.popup, s.launcher):
+        qtbot.addWidget(widget)
+    s.dashboard.resize(1280, 820)
+    s.dashboard.show()
+    for key in s.dashboard.pages:  # build every page's content
+        s.dashboard.navigate(key, animate=False)
+    s.dashboard.navigate(PageKey.OVERVIEW, animate=False)
+
+    # A real offline diagnosis with its dry-run fix card in the popup.
+    fake_backend.procs[0] = fake_backend.procs[0].__class__(
+        pid=10, name="Teams.exe", cpu_percent=400.0, rss_bytes=900 * 1024**2, memory_percent=5.5)
+    fake_backend.cpu = 96.0
+    for _ in range(8):
+        ctx.monitoring.tick()
+    s.popup.set_pinned(True)
+    s.open_chat()
+    page = s.popup.assistant
+    page.input.setPlainText("My laptop is very slow")
+    page.send_current()
+    qtbot.waitUntil(lambda: bool(page.action_cards) and not page.busy, timeout=5000)
+    yield s
+    s.quit()
+    manager.dispose()
+    app.setStyleSheet(original_css)
+    clear_icon_cache()
+    apply_chart_defaults()
+
+
+def test_dark_to_light_and_back_updates_every_widget_in_place(qtbot, shell, ctx: AppContext) -> None:  # noqa: ANN001
+    """AC-4 (+FR-8): saved through Settings, the whole app re-themes in place, in both directions."""
+    assert active_palette() is DARK_PALETTE and _leftovers(shell, LIGHT_PALETTE, DARK_PALETTE) == []
+    shell.popup.hide()  # hidden windows are re-themed too
+    objects = (shell.dashboard, shell.popup, shell.launcher, dict(shell.dashboard.pages))
+    cards = list(shell.popup.assistant.action_cards)
+    icons_dark = _icon_keys(shell)
+    applied: list[Palette] = []
+    shell.theme.theme_applied.connect(applied.append)
+
+    settings = shell.dashboard.pages[PageKey.SETTINGS]  # the real path: Settings > Theme > Save changes
+    shell.dashboard.navigate(PageKey.SETTINGS, animate=False)
+    settings.theme_combo.setCurrentIndex(settings.theme_combo.findData(ThemeMode.LIGHT))
+    qtbot.mouseClick(settings.save_button, Qt.MouseButton.LeftButton)
+
+    assert applied == [LIGHT_PALETTE] and active_palette() is LIGHT_PALETTE
+    assert QApplication.instance().styleSheet() == build_stylesheet(LIGHT_PALETTE)
+    assert _leftovers(shell, DARK_PALETTE, LIGHT_PALETTE) == []
+    icons_light = _icon_keys(shell)
+    unchanged = [icons_dark[k][0] for k in icons_dark if k in icons_light and icons_light[k] == icons_dark[k]]
+    assert icons_light and unchanged == [], unchanged
+    for chart in shell.dashboard.findChildren(LineChart):
+        assert chart.getPlotItem().getAxis("left").pen().color().name() == LIGHT_PALETTE.border
+    assert (shell.dashboard, shell.popup, shell.launcher, dict(shell.dashboard.pages)) == objects
+    assert shell.popup.assistant.action_cards == cards  # the conversation is untouched
+
+    ctx.update_preferences({"theme": "dark"})  # and back
+    assert applied == [LIGHT_PALETTE, DARK_PALETTE]
+    assert QApplication.instance().styleSheet() == build_stylesheet(DARK_PALETTE)
+    assert _leftovers(shell, LIGHT_PALETTE, DARK_PALETTE) == []
+    for chart in shell.dashboard.findChildren(LineChart):
+        assert chart.getPlotItem().getAxis("left").pen().color().name() == DARK_PALETTE.border
+
+
+def test_painted_widgets_repaint_in_the_new_theme(shell, ctx: AppContext) -> None:  # noqa: ANN001
+    """Custom-painted widgets read the palette while painting: an off toggle's track follows the theme."""
+    toggle = next(t for t in shell.dashboard.pages[PageKey.SETTINGS].findChildren(ToggleSwitch)
+                  if not t.isChecked() and t.isEnabled())
+    toggle.resize(44, 24)
+
+    def track() -> str:
+        img = toggle.grab().toImage()
+        return img.pixelColor(img.width() - 5, img.height() // 2).name()
+
+    assert track() == DARK_PALETTE.toggle_off
+    ctx.update_preferences({"theme": "light"})
+    assert track() == LIGHT_PALETTE.toggle_off
+
+
+def test_switching_keeps_what_the_user_was_doing(shell, ctx: AppContext) -> None:  # noqa: ANN001
+    """AC-5: the current page, the chat, and an unsaved Settings field survive a switch."""
+    shell.dashboard.navigate(PageKey.HEALTH, animate=False)
+    settings = shell.dashboard.pages[PageKey.SETTINGS]
+    settings.network_host_edit.setText("typed.example")  # not saved
+    page = shell.popup.assistant
+    messages = page.column_widget.findChildren(QWidget)
+
+    ctx.update_preferences({"theme": "light"})
+
+    assert shell.dashboard.current is PageKey.HEALTH
+    assert settings.network_host_edit.text() == "typed.example"
+    assert page.column_widget.findChildren(QWidget) == messages
+    assert page.input.toPlainText() == ""
+
+
+def test_saving_other_settings_does_not_re_theme(shell, ctx: AppContext) -> None:  # noqa: ANN001
+    applied: list[Palette] = []
+    shell.theme.theme_applied.connect(applied.append)
+    ctx.update_preferences({"verification_window_s": 45})
+    assert applied == [] and active_palette() is DARK_PALETTE
+
+
+def test_match_windows_follows_windows_and_explicit_choices_do_not(shell, ctx: AppContext,  # noqa: ANN001
+                                                                    hints: FakeStyleHints) -> None:
+    """AC-6: with Match Windows a Windows change re-themes the running app; with Light/Dark it doesn't."""
+    assert ctx.settings.theme is ThemeMode.SYSTEM and hints.override is None
+    hints.windows_switches_to(Qt.ColorScheme.Light)
+    assert active_palette() is LIGHT_PALETTE and _leftovers(shell, DARK_PALETTE, LIGHT_PALETTE) == []
+    hints.windows_switches_to(Qt.ColorScheme.Dark)
+    assert active_palette() is DARK_PALETTE
+
+    ctx.update_preferences({"theme": "dark"})
+    assert hints.override is Qt.ColorScheme.Dark  # title bars and dialogs follow the app, not Windows
+    hints.windows_switches_to(Qt.ColorScheme.Light)
+    assert active_palette() is DARK_PALETTE
+
+    ctx.update_preferences({"theme": "light"})
+    assert hints.override is Qt.ColorScheme.Light and active_palette() is LIGHT_PALETTE
+    hints.windows_switches_to(Qt.ColorScheme.Dark)
+    assert active_palette() is LIGHT_PALETTE
+
+    ctx.update_preferences({"theme": "system"})  # back to following Windows (which now says Dark)
+    assert hints.override is None and active_palette() is DARK_PALETTE
+
+
+def test_a_saved_theme_is_applied_at_start_before_any_window(qtbot, ctx: AppContext) -> None:  # noqa: ANN001
+    """FR-2 at startup: what was saved last time is in effect before the first window is built."""
+    app = QApplication.instance()
+    original_css = app.styleSheet()
+    ctx.update_preferences({"theme": "light"})  # saved in an earlier session
+    manager = ThemeManager(app, ctx, style_hints=FakeStyleHints(Qt.ColorScheme.Dark))
+    try:
+        manager.apply()
+        assert active_palette() is LIGHT_PALETTE and app.styleSheet() == build_stylesheet(LIGHT_PALETTE)
+    finally:
+        manager.dispose()
+        app.setStyleSheet(original_css)
+        clear_icon_cache()
+        apply_chart_defaults()
+
+
+def test_no_colour_literals_outside_the_theme_module() -> None:
+    """AC-9 / NFR-6: every colour in the UI comes from the palette, so both themes reach it."""
+    from pathlib import Path
+
+    ui = Path(__file__).resolve().parent.parent / "app" / "ui"
+    pattern = re.compile(r"#[0-9a-fA-F]{6}\b|\brgba?\(|[\"'](?:white|black)[\"']")
+    offenders = [f"{path.relative_to(ui)}:{n}" for path in ui.rglob("*.py") if path.name != "theme.py"
+                 for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if pattern.search(line)]
+    assert offenders == []

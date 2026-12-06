@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QPushButton
 from app.ai.sanitize import neutral_names
 from app.i18n import t
 from app.ui.components.voice_bar import VoiceBar
-from app.ui.icons import icon
+from app.ui.icons import set_themed_icon
 from app.ui.services import UiServices
 from app.ui.workers import run_in_background
 from app.voice.models import SpeakResult, VoiceState
@@ -55,7 +55,7 @@ class VoiceController(QObject):
     def set_mic_action(self, action: Callable[[], None]) -> None:
         """Make the mic button and Ctrl+M run ``action`` (Voice mode), and show the button."""
         self.on_mic = action
-        self.mic_button.setIcon(icon("mic"))
+        set_themed_icon(self.mic_button, "mic")
         self.mic_button.setToolTip("Voice mode (Ctrl+M)")
         self.mic_button.setAccessibleName("Voice mode")
         self.mic_button.show()

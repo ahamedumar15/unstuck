@@ -49,7 +49,7 @@ class ToggleSwitch(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        track = QColor(PALETTE.accent) if self.isChecked() else QColor(PALETTE.border_strong)
+        track = QColor(PALETTE.accent) if self.isChecked() else QColor(PALETTE.toggle_off)
         if not self.isEnabled():
             track.setAlphaF(0.4)
         h = self.height()
@@ -57,5 +57,5 @@ class ToggleSwitch(QAbstractButton):
         painter.drawRoundedRect(QRectF(0, 0, self.width(), h), h / 2, h / 2)
         knob = h - 6
         x = 3 + self._offset * (self.width() - knob - 6)
-        painter.setBrush(QColor("#ffffff"))
+        painter.setBrush(QColor(PALETTE.on_accent))
         painter.drawEllipse(QRectF(x, 3, knob, knob))

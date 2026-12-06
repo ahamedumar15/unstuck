@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWi
 
 from app.ui.components.common import button, label
 from app.ui.components.voice_orb import OrbState, VoiceOrb
-from app.ui.icons import icon
+from app.ui.icons import set_themed_icon
 from app.ui.styles.theme import PALETTE
 
 STATUS = {
@@ -43,8 +43,7 @@ class VoiceModePanel(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("VoicePanel")
-        self.setStyleSheet(f"QFrame#VoicePanel {{ background: {PALETTE.surface}; border: none; "
-                           f"border-bottom: 1px solid {PALETTE.border}; }}")
+        self.apply_theme()
         self.setAccessibleName("Voice mode")
         column = QVBoxLayout(self)
         column.setContentsMargins(12, 6, 12, 10)
@@ -99,6 +98,10 @@ class VoiceModePanel(QFrame):
         self.language_name = ""
         self.set_state(OrbState.PROCESSING, "Connecting…")
 
+    def apply_theme(self) -> None:
+        self.setStyleSheet(f"QFrame#VoicePanel {{ background: {PALETTE.surface}; border: none; "
+                           f"border-bottom: 1px solid {PALETTE.border}; }}")
+
     @staticmethod
     def _control(icon_name: str, tip: str, *, checkable: bool = False) -> QPushButton:
         b = button("", variant="icon", icon_name=icon_name, tooltip=tip)
@@ -142,7 +145,7 @@ class VoiceModePanel(QFrame):
             self.mute_button.setChecked(muted)
 
     def _muted(self, muted: bool) -> None:
-        self.mute_button.setIcon(icon("mic_off" if muted else "mic", PALETTE.accent if muted else None))
+        set_themed_icon(self.mute_button, "mic_off" if muted else "mic", PALETTE.accent if muted else None)
         self.mute_button.setToolTip("Unmute microphone" if muted else "Mute microphone")
         self.mute_button.setAccessibleName("Unmute microphone" if muted else "Mute microphone")
         self.mute_toggled.emit(muted)

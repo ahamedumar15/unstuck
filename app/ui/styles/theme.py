@@ -1,8 +1,14 @@
 """Design tokens and the global Qt stylesheet.
 
-Dark charcoal surfaces, a blue primary accent and a violet secondary accent. Components
-select styles through dynamic properties (``role``, ``variant``) rather than inline CSS so
-the look stays consistent and can be changed in one place.
+Two palettes with the same token names: Dark (charcoal surfaces, the original look) and Light. Components
+select styles through dynamic properties (``role``, ``variant``) rather than inline CSS so the look stays
+consistent and can be changed in one place.
+
+Live theme switching: ``PALETTE`` is a read-only view of the *active* palette. Each attribute is a
+``ThemeColor`` -- a ``str`` holding the colour that also remembers its role (``"ok"``, ``"accent"``...).
+A component that keeps a colour (a pill, an icon, an inline stylesheet) re-resolves it with ``resolve()``
+in its ``apply_theme()`` method; ``app/ui/styles/theme_manager.py`` swaps the palette and calls
+``apply_theme()`` on every live widget. See .specclaw/changes/001-dark-light-theme/design.md.
 """
 
 from __future__ import annotations
@@ -34,9 +40,106 @@ class Palette:
     error: str = "#f85149"
     neutral: str = "#6e7681"
     demo: str = "#e3b341"
+    on_accent: str = "#ffffff"  # text/icons on an accent-filled button
+    toggle_off: str = "#373d49"  # a toggle switch's track when off (Dark: same as border_strong)
 
 
-PALETTE = Palette()
+# The defaults ARE the original dark look; tests pin these values (Dark must not change).
+DARK_PALETTE = Palette()
+
+# Designed for light backgrounds, not inverted. Every text colour is >= 4.5:1 (WCAG AA) on bg, surface and
+# surface_alt, white on the accent is 5.5:1, the off toggle track 3:1 (see tests/test_theme.py).
+LIGHT_PALETTE = Palette(
+    bg="#f5f6f8",
+    surface="#ffffff",
+    surface_alt="#f6f8fa",
+    surface_hover="#eaeef2",
+    border="#d8dee4",
+    border_strong="#c2c9d1",
+    text="#1f2328",
+    text_muted="#4f5761",
+    text_faint="#626a74",
+    accent="#1a63d6",
+    accent_hover="#1756be",
+    accent_pressed="#134a9f",
+    accent_soft="rgba(26, 99, 214, 0.12)",
+    violet="#6f4fd1",
+    violet_soft="rgba(111, 79, 209, 0.12)",
+    ok="#1a7f37",
+    warning="#8a5c00",
+    error="#c62a33",
+    neutral="#5f6873",
+    demo="#8a5c00",
+    on_accent="#ffffff",
+    toggle_off="#8c959f",
+)
+
+_active: Palette = DARK_PALETTE
+
+
+class ThemeColor(str):
+    """A palette colour that remembers its role, so it can be re-resolved after a theme switch.
+
+    It is a ``str`` (the colour of the palette that was active when it was read), so it works anywhere a colour
+    string does. Formatting it (``f"{c}"``, ``str(c)``) gives the *active* palette's colour for its role, so a
+    stylesheet built after a switch is always current; ``resolve(c)`` does the same for Qt calls (``QColor``,
+    pens, icons) that read the string's characters directly.
+    """
+
+    role: str
+
+    def __new__(cls, value: str, role: str) -> ThemeColor:
+        color = super().__new__(cls, value)
+        color.role = role
+        return color
+
+    def __str__(self) -> str:
+        return getattr(_active, self.role)
+
+    def __format__(self, spec: str) -> str:
+        return format(getattr(_active, self.role), spec)
+
+
+class _ActivePalette:
+    """``PALETTE``: read-only view of the active palette whose attributes are ``ThemeColor`` tokens."""
+
+    __slots__ = ()
+
+    def __getattr__(self, name: str) -> ThemeColor:
+        return ThemeColor(getattr(_active, name), name)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("PALETTE is read-only; switch themes with set_active_palette()")
+
+
+PALETTE = _ActivePalette()
+
+
+def active_palette() -> Palette:
+    return _active
+
+
+def set_active_palette(palette: Palette) -> None:
+    """Make ``palette`` the one every ``PALETTE.x`` / ``resolve()`` reads. Re-theming live widgets is the
+    ThemeManager's job; this only changes the values."""
+    global _active
+    _active = palette
+
+
+def resolve(color: str) -> str:
+    """The colour to paint now: a ``ThemeColor`` gives its role in the active palette, a plain string itself."""
+    role = getattr(color, "role", None)
+    return getattr(_active, role) if role else str(color)
+
+
+def effective_theme(mode: str, windows_scheme: str) -> Palette:
+    """The palette for the ``theme`` setting (``system``/``light``/``dark``) and the scheme Windows reports
+    (``light``/``dark``/``unknown``). Match Windows uses Light only when Windows says Light: Dark otherwise."""
+    if mode == "light":
+        return LIGHT_PALETTE
+    if mode == "dark":
+        return DARK_PALETTE
+    return LIGHT_PALETTE if windows_scheme == "light" else DARK_PALETTE
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,13 +191,15 @@ VERDICT_STYLE: dict[VerificationVerdict, tuple[str, str]] = {
 
 
 def tint(hex_color: str, alpha: float) -> str:
-    """``#rrggbb`` → ``rgba(r, g, b, alpha)``."""
-    h = hex_color.lstrip("#")
+    """``#rrggbb`` (or a ``ThemeColor``, resolved in the active palette) → ``rgba(r, g, b, alpha)``."""
+    h = resolve(hex_color).lstrip("#")
     r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
     return f"rgba({r}, {g}, {b}, {alpha})"
 
 
-def build_stylesheet(p: Palette = PALETTE) -> str:
+def build_stylesheet(p: Palette | None = None) -> str:
+    """The global stylesheet for ``p`` (default: the active palette)."""
+    p = p or _active
     return f"""
     * {{ outline: none; }}
     QWidget {{

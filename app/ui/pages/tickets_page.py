@@ -40,7 +40,7 @@ from app.ui.components.common import button, divider, label
 from app.ui.components.page import Page
 from app.ui.components.state_view import StateKind, StateView
 from app.ui.services import PageKey, UiServices
-from app.ui.styles.theme import PALETTE
+from app.ui.styles.theme import PALETTE, resolve
 from app.ui.workers import run_in_background, run_with_progress
 from app.verification.service import VerificationCancelled
 
@@ -86,7 +86,7 @@ def style_markdown_document(doc: QTextDocument) -> None:
             fmt.setProperty(QTextFormat.Property.FontSizeAdjustment, 0)
             fmt.setFontPointSize(11.5 if level <= 2 else 10.5)
             fmt.setFontWeight(QFont.Weight.DemiBold)
-            fmt.setForeground(QColor(PALETTE.text))
+            fmt.setForeground(QColor(resolve(PALETTE.text)))
             cursor.mergeCharFormat(fmt)
             block_fmt = QTextBlockFormat()
             block_fmt.setTopMargin(12)
@@ -97,7 +97,7 @@ def style_markdown_document(doc: QTextDocument) -> None:
         if isinstance(frame, QTextTable):
             table_fmt = frame.format()
             table_fmt.setBorder(1)
-            table_fmt.setBorderBrush(QColor(PALETTE.border_strong))
+            table_fmt.setBorderBrush(QColor(resolve(PALETTE.border_strong)))
             table_fmt.setBorderCollapse(True)
             table_fmt.setCellPadding(6)
             frame.setFormat(table_fmt)
@@ -271,6 +271,11 @@ class TicketDetail(Card):
             body = body.partition("\n")[2]
         self.browser.setMarkdown(body)
         style_markdown_document(self.browser.document())
+
+    def apply_theme(self) -> None:
+        """Headings and table borders of the shown ticket in the active palette (content and scroll kept)."""
+        if self.ticket is not None:
+            style_markdown_document(self.browser.document())
 
     def show_watch(self) -> None:
         """The "Watching since …" line and the re-check button (or why a re-check isn't possible)."""

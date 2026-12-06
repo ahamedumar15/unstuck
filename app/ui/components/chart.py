@@ -7,9 +7,15 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
 from app.core.models import MetricSeries
-from app.ui.styles.theme import PALETTE
+from app.ui.styles.theme import PALETTE, resolve
 
-pg.setConfigOptions(antialias=True, background=None, foreground=PALETTE.text_faint)
+
+def apply_chart_defaults() -> None:
+    """pyqtgraph's defaults for new charts, in the active palette (re-run after a theme switch)."""
+    pg.setConfigOptions(antialias=True, background=None, foreground=resolve(PALETTE.text_faint))
+
+
+apply_chart_defaults()
 
 
 class LineChart(pg.PlotWidget):
@@ -30,18 +36,27 @@ class LineChart(pg.PlotWidget):
         self.hideButtons()
         item = self.getPlotItem()
         item.showGrid(x=False, y=True, alpha=0.12)
-        for side in ("left", "bottom"):
-            axis = item.getAxis(side)
-            axis.setPen(pg.mkPen(PALETTE.border))
-            axis.setTextPen(pg.mkPen(PALETTE.text_faint))
         item.getAxis("bottom").setLabel("seconds ago")
         item.invertX(True)
         if y_range is not None:
             self.setYRange(*y_range, padding=0.02)
+        self._color = color
+        self._curve = self.plot([], [], fillLevel=0)
+        self.series: MetricSeries | None = None
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        """Axes, labels and the curve in the active palette (called again after a theme switch)."""
+        item = self.getPlotItem()
+        for side in ("left", "bottom"):
+            axis = item.getAxis(side)
+            axis.setPen(pg.mkPen(resolve(PALETTE.border)))
+            axis.setTextPen(pg.mkPen(resolve(PALETTE.text_faint)))
+        color = resolve(self._color)
         fill = QColor(color)
         fill.setAlphaF(0.12)
-        self._curve = self.plot([], [], pen=pg.mkPen(color, width=2), fillLevel=0, brush=fill)
-        self.series: MetricSeries | None = None
+        self._curve.setPen(pg.mkPen(color, width=2))
+        self._curve.setBrush(fill)
 
     def set_series(self, series: MetricSeries) -> None:
         self.series = series
