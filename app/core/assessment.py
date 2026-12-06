@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.core.models import HealthState, NetworkState, SystemSnapshot
+from collections.abc import Sequence
+
+from app.core.models import DiskUsage, HealthState, NetworkState, SystemSnapshot
 
 CPU_WARN, CPU_HIGH = 70.0, 90.0
 MEMORY_WARN, MEMORY_HIGH = 80.0, 92.0
@@ -24,6 +26,15 @@ NETWORK_TEXT: dict[NetworkState, str] = {
     NetworkState.NO_NETWORK: "Disconnected",
     NetworkState.CHECKS_DISABLED: "Checks off",
 }
+
+
+def system_drive(disks: Sequence[DiskUsage]) -> DiskUsage | None:
+    """The Windows system drive (C:) if present, otherwise the first readable drive. The one drive the diagnosis
+    rules judge and the fixes free space on, so it is also the only drive that can turn the dot red."""
+    for disk in disks:
+        if disk.mount.upper().startswith("C:"):
+            return disk
+    return disks[0] if disks else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +55,12 @@ def assess_snapshot(snapshot: SystemSnapshot) -> DeviceAssessment:
 
     check(snapshot.cpu_percent, CPU_WARN, CPU_HIGH, "CPU usage is {:.0f}%")
     check(snapshot.memory_percent, MEMORY_WARN, MEMORY_HIGH, "Memory usage is {:.0f}%")
+    system = system_drive(snapshot.disks)
     for disk in snapshot.disks:
-        check(disk.percent, DISK_WARN, DISK_HIGH, f"Drive {disk.mount} is {{:.0f}}% full")
+        # Another drive (a USB stick, an SD card, a data drive) is shown, but only ever as a warning: the rules
+        # can't diagnose it and no fix frees space on it, so it must not start a red alert that never gets a card.
+        check(disk.percent, DISK_WARN, DISK_HIGH if disk is system else float("inf"),
+              f"Drive {disk.mount} is {{:.0f}}% full")
 
     network = snapshot.network
     if network is not None:

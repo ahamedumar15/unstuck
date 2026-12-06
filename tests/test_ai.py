@@ -75,6 +75,12 @@ def test_valid_answer_passes_schema_and_validation() -> None:
         (dict(explanation_en="The root cause is definitely Chrome eating 93% memory."), "overclaims"),
         (dict(likely_contributing_factor_en="This is proven to be the problem"), "overclaims"),
         (dict(explanation_en="Chrome is the confirmed cause of the slowdown at 93% memory."), "overclaims"),
+        # The fields the user actually sees are checked too, not only the English ones:
+        (dict(explanation_localized="The root cause is definitely application A."), "overclaims.*explanation_localized"),
+        (dict(likely_contributing_factor_localized="application A is undoubtedly the cause"),
+         "overclaims.*likely_contributing_factor_localized"),
+        (dict(ruled_out_localized=["The network is certainly not the reason."]), "overclaims.*ruled_out_localized"),
+        (dict(limitations_localized=["This is proven by the readings."]), "overclaims.*limitations_localized"),
         (dict(explanation_localized="Memory is at 99% and 12 apps are running."), "numbers not in the evidence"),
     ],
 )

@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from app.core.assessment import NETWORK_TEXT, assess_snapshot
+from app.core.assessment import NETWORK_TEXT, assess_snapshot, system_drive
 from app.core.greeting import greeting
 from app.core.models import ActivityItem, DiskUsage, HealthState, NetworkState, SystemSnapshot, WeeklySummary
 from app.demo.data import demo_activity, demo_weekly_summary
@@ -35,10 +35,7 @@ NETWORK_COLORS: dict[NetworkState, str] = {
 
 def system_disk(snapshot: SystemSnapshot) -> DiskUsage | None:
     """The Windows system drive (C:) if present, otherwise the first readable drive."""
-    for disk in snapshot.disks:
-        if disk.mount.upper().startswith("C:"):
-            return disk
-    return snapshot.disks[0] if snapshot.disks else None
+    return system_drive(snapshot.disks)
 
 
 class OverviewPage(Page):

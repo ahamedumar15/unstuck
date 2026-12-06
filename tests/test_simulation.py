@@ -157,3 +157,43 @@ def test_network_settings_validation() -> None:
                 {"UNSTUCK_NETWORK_TEST_HOST": "http://x.org/"}):
         with pytest.raises(ConfigError):
             load_settings(bad)
+
+
+class _StuckNetworkBackend(FakeBackend):
+    """A firewalled network that silently drops the test connections: a check hangs until released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        import threading
+
+        self.entered, self.release = threading.Event(), threading.Event()
+
+    def resolve(self, host: str, timeout: float) -> str:
+        self.entered.set()
+        self.release.wait(10.0)
+        return super().resolve(host, timeout)
+
+
+def test_switching_demo_mode_does_not_wait_for_a_stuck_network_check(settings) -> None:
+    """The UI thread calls ``apply``: it must not block on the old service's threads (each join waited up to 3 s)."""
+    import time
+
+    from app.monitoring.service import Intervals
+
+    stuck = _StuckNetworkBackend()
+    manager = MonitoringManager(live_backend=lambda: stuck, intervals=Intervals(0.05, 0.05, 0.05, 0.05))
+    try:
+        manager.start(settings.with_preferences({"network_checks_enabled": True}))
+        assert stuck.entered.wait(5.0)  # the network thread is now inside a check that won't return
+        started = time.monotonic()
+        manager.apply(settings.with_preferences({"demo_mode": True}))
+        assert time.monotonic() - started < 0.5
+        assert manager.source.is_demo
+        stuck.release.set()  # the old service then winds down on its own and closes its backend
+        deadline = time.monotonic() + 5.0
+        while not stuck.closed and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert stuck.closed
+    finally:
+        stuck.release.set()
+        manager.stop()

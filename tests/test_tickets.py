@@ -334,3 +334,19 @@ def test_demo_ticket_from_the_screen_names_agent_steps(ctx: AppContext) -> None:
     agent = _agent_diagnosis(engine.diagnose("slow", "en"), ["check_network", "not_a_step"])
     ticket = ctx.tickets.create_from_screen("slow", agent, [])
     assert "Investigated by the Gemini agent: Checked the internet connection\n" in ticket.body_markdown
+
+
+def test_a_description_on_several_lines_stays_inside_its_quote() -> None:
+    """The chat allows new lines (Shift+Enter): no line of the user's words may become a heading or a list item
+    of the ticket itself, and the title stays on one line."""
+    from app.tickets import render
+
+    facts = TicketFacts(ticket_id="T-1", created_at=utc_now(), session_id=None, category="no_issue_detected",
+                        severity="low", problem="Excel keeps freezing\n# when I open the budget file\n\n- also Teams")
+    md = render.markdown(facts)
+    quote = md.split("## User's description\n\n", 1)[1].split("\n\n", 1)[0]
+    assert quote == "> Excel keeps freezing\n> # when I open the budget file\n>\n> - also Teams"
+    assert "\n# when" not in md and "\n- also" not in md
+    assert "\n" not in render.title(facts)
+    assert md.startswith(f"# {render.title(facts)}\n")
+    assert 'The user reported: "Excel keeps freezing # when I open the budget file - also Teams".' in md

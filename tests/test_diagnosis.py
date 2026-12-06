@@ -357,6 +357,12 @@ def test_intent_multilingual(text: str, expected: IssueCategory) -> None:
     assert expected in classify(text).categories
 
 
+@pytest.mark.parametrize("text", ["My laptop is frozen", "the screen froze", "it is running slowly",
+                                  "much slower than yesterday", "there is a slowdown every afternoon"])
+def test_intent_recognises_common_english_forms_of_slow_and_freeze(text: str) -> None:
+    assert IssueCategory.HIGH_CPU in classify(text).categories
+
+
 def test_intent_avoids_false_matches() -> None:
     assert classify("this program is fantastic and the frame looks great").categories == []
 

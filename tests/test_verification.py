@@ -250,6 +250,23 @@ def test_network_fix_inconclusive_with_only_one_check_after() -> None:
     assert j.verdict is VerificationVerdict.INCONCLUSIVE and "1 samples, at least 2 needed" in j.explanation
 
 
+def test_network_fix_inconclusive_when_the_failure_had_already_cleared_before_the_fix() -> None:
+    """One old failure in the 60 s before window, then healthy checks up to the fix: the problem was gone before
+    the fix ran, so healthy checks after it are no evidence that it helped."""
+    before = [*net("no_internet", -55, 1, fail=None), *net("online", -45, 5, latency=30)]
+    b = window("before", -60, 0, network=before)
+    a = window("after", 3, 30, network=net("online", 8, 2, latency=30))
+    j = judge(b, a, Context(focus=Focus.NETWORK))
+    assert j.verdict is VerificationVerdict.INCONCLUSIVE and "No network problem was measured" in j.explanation
+
+
+def test_network_fix_improved_when_still_failing_just_before_the_fix() -> None:
+    before = [*net("online", -55, 3, latency=30), *net("no_internet", -25, 2, fail=None)]
+    b = window("before", -60, 0, network=before)
+    a = window("after", 3, 30, network=net("online", 8, 2, latency=30))
+    assert judge(b, a, Context(focus=Focus.NETWORK)).verdict is VerificationVerdict.IMPROVED
+
+
 def test_network_fix_inconclusive_when_checks_are_off_or_no_problem_was_measured() -> None:
     off_b = window("before", -60, 0, network_checks_enabled=False)
     off_a = window("after", 3, 30, network_checks_enabled=False)

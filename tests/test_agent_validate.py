@@ -473,3 +473,33 @@ def test_thousands_separators() -> None:
     with pytest.raises(AgentRejection) as err:
         check_finish(_finish(explanation="The busiest app holds 1,234,567 MB of memory."), ALL, box, "en")
     assert "1234567" in err.value.reason and "e+06" not in err.value.reason
+
+
+def test_leak_fix_targets_the_growing_instance_not_the_heaviest() -> None:
+    """Edge runs several processes: the heaviest one (PID 301) is steady and a smaller one (PID 300) leaks. The rule
+    recommends closing a much bigger app (the leak is "dominated"), so its own PID can't be borrowed. Ending PID 301
+    would be blocked at the dry run ("not leaking") and would replace the rules' runnable card."""
+    edge_main = ProcessInfo(pid=301, name="msedge.exe", cpu_percent=2.0, memory_mb=1400.0)
+    edge_leak = ProcessInfo(pid=300, name="msedge.exe", cpu_percent=1.0, memory_mb=900.0)
+    growth = MemoryGrowth(pid=300, name="msedge.exe", start_mb=300.0, current_mb=900.0, rate_mb_per_min=40.0,
+                          observed_seconds=600.0, samples=60)
+    store = MonitorStore(is_simulated=False, wall_clock=lambda: NOW)
+    store.update_cpu_memory(CpuReading(percent=20.0, logical_cores=8),
+                            MemoryReading(total_gb=TOTAL_GB, available_gb=1.2, used_gb=14.8, percent=92.5))
+    procs = [TEAMS, edge_main, edge_leak]
+    store.update_processes(procs, procs, total=100, restricted=0, growth=[growth])
+    memory = RuleFinding(
+        rule_id="memory", category=IssueCategory.HIGH_MEMORY, triggered=True, severity=Severity.HIGH, confidence=0.6,
+        evidence=[_fact("MEM1", "ev.memory_usage", pct=92, used=14.8, total=TOTAL_GB, avail=1.2),
+                  _fact("MEM2", "ev.memory_growth", "msedge.exe", start=300, current=900, minutes=10.0, rate=40)],
+        contributing_factor_key="factor.memory_process", factor_params={"name": "Teams.exe"},
+        recommended_action_id="close_app", action_params={"pid": 5151, "name": "Teams.exe"})
+    rules = _diagnosis(memory)
+    box = ToolBox(FakeEngine(_evidence()), lambda: store, SubjectAliaser(enabled=True), lambda: rules, "en",
+                  now=lambda: NOW, startup=lambda: [], updates=lambda days: [], uptime=lambda: 5.0)
+    listed = box.run("get_top_processes", {"sort_by": "memory", "limit": 8})
+    edge_row = next(r for r in listed.data["processes"] if r["name"] == _alias(box, "msedge.exe"))
+    assert edge_row["memory_growth_mb_per_min"] == 40.0  # the agent can see the app is growing
+
+    fix = check_fix(_fix(box, "end_leaking_process", "msedge.exe"), rules, box)
+    assert fix.params == {"pid": 300, "name": "msedge.exe"}

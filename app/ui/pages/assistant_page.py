@@ -602,10 +602,19 @@ class AssistantPage(Page):
                 self._reply("voice.ack", lang)
                 self._rules_turn(problem, lang)
             return
+        hide_names = not ctx.settings.share_process_names_with_cloud_ai
+        if chat is not None and chat.box is not None and chat.box.aliaser.enabled != hide_names:
+            # "Share process names with cloud AI" changed during this conversation. The history, recap and aliases
+            # were made under the old setting (with sharing on they hold real names and would be resent), so the
+            # agent starts over under the new one, keeping only the user's own words.
+            if answer:
+                text = "\n".join([*chat.problem, text])
+                answer = False
+            chat = self._agent = None
         if chat is None:
             chat = self._agent = _AgentChat(session=AgentSession(lang))
             monitoring = ctx.monitoring
-            aliaser = SubjectAliaser(enabled=not ctx.settings.share_process_names_with_cloud_ai)
+            aliaser = SubjectAliaser(enabled=hide_names)
             chat.box = ToolBox(ctx.engine, lambda: monitoring.service.store if monitoring.service is not None
                                else None, aliaser, chat.rules_now, lang)
         chat.problem = [*chat.problem, text] if answer else [text]

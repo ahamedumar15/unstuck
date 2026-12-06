@@ -534,3 +534,32 @@ def test_provider_unavailable_ends_the_pending_question(qtbot, window, ctx: AppC
     assert session.pending_question is None  # (the rules card's ticket offer may still be open)
     assert session.steps == [] and session.messages == [] and session.contents == []
     assert session._open_responses == [] and page._agent.box.results == []  # noqa: SLF001
+
+
+def _app_names_sent(calls: list) -> set[str]:
+    import re
+
+    text = " ".join(str([x.model_dump(mode="json") for x in c["contents"]]) for c in calls)
+    return set(re.findall(r"Teams\.exe|application [A-Z]\b", text))
+
+
+def test_turning_name_sharing_off_mid_conversation_takes_effect_at_once(qtbot, window, ctx: AppContext,
+                                                                        fake_backend, client: ScriptedClient) -> None:
+    """The tool box and its aliaser were built once per conversation: after the user turned "Share process names
+    with cloud AI" off, the same chat kept sending real app names until "New conversation"."""
+    _cpu_backend(ctx, fake_backend)
+    ctx.update_preferences({"share_process_names_with_cloud_ai": True})
+    client.outcomes = [reply(call("get_top_processes", sort_by="cpu", limit=3)), reply(call("finish", **FINISH_OK))]
+    page = _page(window, [])
+    page.send("My laptop is very slow")
+    _wait_idle(qtbot, page)
+    first = len(client.calls)
+    assert "Teams.exe" in _app_names_sent(client.calls[:first])  # sharing on: the real name, as the user chose
+
+    ctx.update_preferences({"share_process_names_with_cloud_ai": False})
+    client.outcomes = [reply(call("get_top_processes", sort_by="cpu", limit=3)), reply(call("finish", **FINISH_OK))]
+    page.send("It is still slow")
+    _wait_idle(qtbot, page, cards=2)
+    sent = _app_names_sent(client.calls[first:])
+    assert "Teams.exe" not in sent and "application A" in sent  # nor resent from the earlier turn's history
+    assert page._agent.box.aliaser.enabled

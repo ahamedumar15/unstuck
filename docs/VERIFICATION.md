@@ -59,7 +59,7 @@ Verification & productivity** or `UNSTUCK_VERIFY_WINDOW_S`.
 - **The problem wasn't measurable before the fix.** This covers three cases:
   - CPU averaged under 50 %.
   - Memory was under 75 % and no single target held ≥10 % of RAM.
-  - Every network check before the fix was healthy.
+  - The latest network check before the fix was healthy (an earlier failure in the 60 s window had already cleared on its own).
 - **Network checks are turned off.**
 
 **IMPROVED** when the primary metric improved by at least its minimum effect AND by more than

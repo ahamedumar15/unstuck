@@ -81,6 +81,11 @@ class MonitoringManager:
         if self.service is not None and self._demo == settings.demo_mode:
             self.service.configure_network(connectivity_from(settings))
             return
+        # Called from the UI thread (Settings, the demo switch): the old service winds down on its own thread, so a
+        # network check that is still running can't freeze the window. It owns its own backend and store.
+        if self.service is not None and self._threaded:
+            self.service.stop_in_background()
+            self.service = None
         self.stop()
         self._demo = settings.demo_mode
         if settings.demo_mode:
@@ -98,6 +103,7 @@ class MonitoringManager:
             self.service.tick_all()
 
     def stop(self) -> None:
+        """Stop and wait (app shutdown: the windows are already hidden, and the helper process must be closed)."""
         if self.service is not None:
             self.service.stop()
             self.service = None

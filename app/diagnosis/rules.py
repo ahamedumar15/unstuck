@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.actions.registry import ActionId, is_protected_process
+from app.core.assessment import system_drive
 from app.core.models import EvidenceKind, EvidenceSnapshot, NetworkState, ProcessInfo
 from app.diagnosis.confidence import rule_confidence, strength
 from app.diagnosis.intent import IntentResult
@@ -208,10 +209,7 @@ def cpu_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:
 
 # ---- C. disk -----------------------------------------------------------------------------------
 def system_disk(ev: EvidenceSnapshot):  # noqa: ANN201
-    for disk in ev.disks:
-        if disk.mount.upper().startswith("C:"):
-            return disk
-    return ev.disks[0] if ev.disks else None
+    return system_drive(ev.disks)  # the same drive the red alert watches
 
 
 def disk_rule(ev: EvidenceSnapshot, ctx: RuleContext) -> RuleFinding:

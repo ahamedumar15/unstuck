@@ -1017,3 +1017,29 @@ def test_a_startup_names_whole_label_is_still_aliased() -> None:  # round 4, L3:
     sent = alias_names("Microsoft OneDrive (Personal) starts with Windows", ["Microsoft OneDrive (Personal)"],
                        SubjectAliaser(enabled=True), fallback="n")
     assert sent == "application A starts with Windows"
+
+
+_ZW, _SHY = "​", "­"  # zero-width space, soft hyphen: common in text pasted from Outlook, Teams, Word
+
+
+@pytest.mark.parametrize("text, secret, placeholder", [
+    (f"Email me at john.smith{_ZW}@contoso.com please", "john.smith@contoso.com", "[email]"),
+    (f"Files in C{_ZW}:" + r"\Users\jsmith\Documents\x.docx are slow", "jsmith", "[path]"),
+    (f"Server 10.0{_SHY}.12.34 is down", "10.0.12.34", "[ip]"),
+    (f"Call 077{_ZW}123{_ZW}4567", "0771234567", "[number]"),
+    (f"See ht{_ZW}tps://intranet.contoso.com/hr/jsmith", "intranet.contoso.com", "[link]"),
+])
+@pytest.mark.parametrize("sharing", [False, True])
+def test_invisible_characters_cannot_hide_identifiers_from_redaction(text: str, secret: str, placeholder: str,
+                                                                    sharing: bool) -> None:
+    """An invisible character inside an identifier must not stop it being redacted (and must not be removed
+    afterwards, putting the identifier back together), whatever the process-name setting."""
+    sent = sanitize.cloud_text(text, [], SubjectAliaser(enabled=not sharing), fallback="n")
+    assert secret not in sent
+    assert placeholder in sent
+    assert _ZW not in sent and _SHY not in sent
+
+
+def test_sinhala_joiners_survive_redaction() -> None:
+    sinhala = "ශ්‍රී ලංකාව"  # the zero-width joiner forms the conjunct
+    assert sanitize.redact_text(sinhala) == sinhala

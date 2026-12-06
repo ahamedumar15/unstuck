@@ -288,6 +288,7 @@ class ToolBox:
         # guardrails use ``heaviest``).
         self.process_index: dict[str, ProcessInfo] = {}
         self._seen: dict[str, dict[int, ProcessInfo]] = {}  # alias -> every instance listed, by PID
+        self._growing: dict[str, dict[int, float]] = {}  # alias -> instances seen growing steadily: PID -> MB/min
         self._disk_scan: tuple[Any, Any] | None = None
         self._shared_scan: Any = None  # the turn's SharedDiskScan, also used by the rules job
         self._handlers: dict[str, Callable[[dict], dict]] = {
@@ -332,6 +333,7 @@ class ToolBox:
         self.results = []
         self.process_index = {}
         self._seen = {}
+        self._growing = {}
         self._disk_scan = None
 
     def use_disk_scan(self, shared: Any) -> None:
@@ -364,6 +366,15 @@ class ToolBox:
         if not instances:
             return None
         return max(instances.values(), key=_SORT_KEYS["cpu" if by == "cpu" else "memory"])
+
+    def growing(self, alias: str) -> ProcessInfo | None:
+        """The fastest-growing instance of an app ``get_top_processes`` listed in this investigation, or None if
+        none of its instances was growing steadily. The target for ending a leak: an app's heaviest instance is
+        often not the one that leaks (Edge, Chrome and Teams run many)."""
+        rates = self._growing.get(alias)
+        instances = self._seen.get(alias, {})
+        candidates = [pid for pid in rates or () if pid in instances]
+        return instances[max(candidates, key=lambda pid: rates[pid])] if candidates and rates else None
 
     def all_numbers(self) -> set[float]:
         """Every number in every result (values and digits inside strings), for the number check."""
@@ -442,12 +453,14 @@ class ToolBox:
             name = self._alias(p.label)
             seen = self._seen.setdefault(name, {})
             seen.update({q.pid: q for q in group})
+            rates = {q.pid: growth[q.pid].rate_mb_per_min for q in group if q.pid in growth}
+            self._growing.setdefault(name, {}).update(rates)
             self.process_index[name] = p
             row: dict[str, Any] = {"name": name, "cpu_percent_of_total": _r(p.cpu_percent),
                                    "memory_mb": _r(p.memory_mb),
                                    "memory_percent_of_ram": _r(p.memory_mb / total_mb * 100)}
-            if p.pid in growth:
-                row["memory_growth_mb_per_min"] = _r(growth[p.pid].rate_mb_per_min)
+            if rates:  # any instance growing, even when the row shows a heavier one that isn't
+                row["memory_growth_mb_per_min"] = _r(max(rates.values()))
             if len(group) > 1:
                 row["instances"] = len(group)
             rows.append(row)
