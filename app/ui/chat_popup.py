@@ -341,7 +341,7 @@ class ChatPopup(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 11))
+        painter.setBrush(QColor(PALETTE.shadow))
         panel = QRectF(self.rect()).adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
         for spread in range(SHADOW - 2, 0, -1):
             painter.drawRoundedRect(panel.adjusted(-spread, -spread + 2, spread, spread + 2), RADIUS + spread,

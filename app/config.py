@@ -208,8 +208,7 @@ class Settings(BaseModel):
         try:
             return ThemeMode(value)
         except (ValueError, TypeError):
-            logging.getLogger(__name__).warning(
-                "Unknown theme setting; using Match Windows", extra={"context": {"theme": str(value)[:20]}})
+            logging.getLogger(__name__).warning("Unknown theme setting; using Match Windows")  # value not logged
             return ThemeMode.SYSTEM
 
     def with_preferences(self, preferences: Mapping[str, object]) -> Settings:

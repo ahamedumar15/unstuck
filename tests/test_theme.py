@@ -58,12 +58,13 @@ def blend(fg: str, bg: str, alpha: float) -> str:
 
 
 def test_dark_palette_is_the_original_look_unchanged() -> None:
-    """AC-7: every original colour is pinned; the two new tokens reuse existing Dark values."""
+    """AC-7: every original colour is pinned; the new tokens reuse values Dark already painted."""
     dark = asdict(DARK_PALETTE)
     assert {k: dark[k] for k in ORIGINAL_DARK} == ORIGINAL_DARK
     assert dark["on_accent"] == "#ffffff"  # the white used on accent buttons and the toggle knob
     assert dark["toggle_off"] == ORIGINAL_DARK["border_strong"]  # the toggle's off track as before
-    assert set(dark) == set(ORIGINAL_DARK) | {"on_accent", "toggle_off"}
+    assert dark["shadow"] == "#0b000000"  # the popup's shadow, QColor(0, 0, 0, 11) before (#AARRGGBB)
+    assert set(dark) == set(ORIGINAL_DARK) | {"on_accent", "toggle_off", "shadow"}
 
 
 def test_light_palette_has_every_token_and_is_not_an_inversion() -> None:
@@ -157,6 +158,24 @@ def test_a_stored_token_behaves_as_the_active_colour_after_a_switch(
     assert operation(stored) == expected_light, name
 
 
+def test_tokens_passed_to_a_token_s_methods_follow_the_switch_positionally_and_by_keyword() -> None:
+    stored, separator = PALETTE.ok, PALETTE.ok  # both read while Dark is active
+    set_active_palette(LIGHT_PALETTE)
+    assert stored.split(separator) == ["", ""]
+    assert stored.split(sep=separator) == ["", ""]  # keyword arguments are re-resolved too
+
+
+def test_design_rule_resolve_a_stored_token_before_giving_it_to_plain_strings() -> None:
+    """The documented limit of a str token (see ThemeColor): code that reads a token's characters itself,
+    rather than asking the token, sees the colour from when it was read. resolve() is the rule, and it works."""
+    stored = PALETTE.ok  # read while Dark is active
+    set_active_palette(LIGHT_PALETTE)
+    css = f"color: {LIGHT_PALETTE.ok};"  # built now, so it holds the Light colour
+    assert css.replace(resolve(stored), "X") == "color: X;" and resolve(stored) in css  # the rule
+    assert css.replace(stored, "X") == css and stored not in css  # the limit the rule exists for
+    assert ",".join([resolve(stored)]) == LIGHT_PALETTE.ok and ",".join([stored]) == DARK_PALETTE.ok
+
+
 def test_a_token_cannot_be_kept_in_a_set_or_dict_so_it_never_goes_missing() -> None:
     """B4: a hash must not change, and a token's value does at a switch. So tokens refuse to be hashed, loudly,
     at the moment someone tries to store one, instead of silently missing from the container after a switch."""
@@ -186,7 +205,11 @@ def test_a_token_still_repr_s_its_role_and_resolves_for_qt() -> None:
 _QT_COLOUR_CALLS = {"QColor", "QPen", "QBrush", "mkColor", "mkPen", "mkBrush"}
 
 
-def _stored_token_shape(node: ast.expr, assigned: dict[str, ast.expr], seen: frozenset[str] = frozenset()) -> bool:
+_RESOLVED_TYPES = {"QColor", "QPen", "QBrush", "QGradient", "QLinearGradient", "QRadialGradient"}
+
+
+def _stored_token_shape(node: ast.expr, assigned: dict[str, ast.expr | None],
+                        seen: frozenset[str] = frozenset()) -> bool:
     if isinstance(node, ast.Subscript):  # STATE_COLORS[state], self._colors[i]
         return True
     if isinstance(node, ast.Attribute):  # self._color, but not PALETTE.text or Qt.GlobalColor.red
@@ -197,7 +220,8 @@ def _stored_token_shape(node: ast.expr, assigned: dict[str, ast.expr], seen: fro
     if isinstance(node, ast.IfExp):
         return _stored_token_shape(node.body, assigned, seen) or _stored_token_shape(node.orelse, assigned, seen)
     if isinstance(node, ast.Name) and node.id in assigned and node.id not in seen:
-        return _stored_token_shape(assigned[node.id], assigned, seen | {node.id})
+        value = assigned[node.id]
+        return value is None or _stored_token_shape(value, assigned, seen | {node.id})  # None: a str parameter
     return False
 
 
@@ -205,8 +229,14 @@ def unresolved_qt_colours(source: str) -> list[int]:
     """Line numbers where a stored colour token is handed to a Qt colour call without resolve()."""
     lines = []
     for func in [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]:
-        assigned = {t.id: n.value for n in ast.walk(func) if isinstance(n, ast.Assign)
-                    for t in n.targets if isinstance(t, ast.Name)}
+        params = [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]
+        # A parameter is only known to be resolved when it is annotated as a Qt colour object; a helper taking a
+        # colour string may be handed a stored token, so it must resolve() it itself.
+        assigned: dict[str, ast.expr | None] = {
+            a.arg: None for a in params
+            if a.arg not in {"self", "cls"} and not (isinstance(a.annotation, ast.Name) and a.annotation.id in _RESOLVED_TYPES)}
+        assigned.update({t.id: n.value for n in ast.walk(func) if isinstance(n, ast.Assign)
+                         for t in n.targets if isinstance(t, ast.Name)})
         for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
             name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
             args = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "color")]
@@ -226,6 +256,10 @@ def unresolved_qt_colours(source: str) -> list[int]:
     ("def f(self, on):\n    c = PALETTE.a if on else PALETTE.b\n    QColor(c)", False),
     ("def f():\n    QColor(PALETTE.text)\n    QColor(0, 0, 0, 11)\n    QPen(Qt.PenStyle.NoPen)", False),
     ("def f(color: QColor):\n    QColor(color)", False),
+    ("def f(self, color):\n    QColor(color)", True),  # a helper that may be handed a stored token
+    ("def f(self, color: str):\n    pg.mkPen(color, width=2)", True),
+    ("def f(self, color: str):\n    QColor(resolve(color))", False),
+    ("def f(self, color: str):\n    color = resolve(color)\n    QColor(color)", False),
 ])
 def test_the_unresolved_qt_colour_check_finds_every_stored_token_shape(source: str, flagged: bool) -> None:
     assert bool(unresolved_qt_colours(source)) is flagged

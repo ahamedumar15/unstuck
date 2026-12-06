@@ -15,7 +15,7 @@ from dataclasses import asdict
 import pytest
 import shiboken6
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLabel, QMenu, QWidget
 
 from app.config import ThemeMode
 from app.core.orchestrator import AppContext
@@ -105,18 +105,28 @@ def _icon_keys(shell) -> dict[int, tuple[str, int]]:  # noqa: ANN001
 _SAME_IN_BOTH_THEMES = {"QLabel:Unstuck logo"}
 
 
-def _every_image(shell) -> dict[int, tuple[str, int, bool]]:  # noqa: ANN001
-    """Every button icon and label image, tagged for re-theming or not: (description, cache key, shared)."""
+def _every_image(shell) -> dict[tuple[int, str], tuple[str, int, bool]]:  # noqa: ANN001
+    """Every button icon, label image, combo-box item icon and action/menu icon, tagged for re-theming or not:
+    (description, cache key, shared). Menus are opened first (aboutToShow), as a user would see them."""
     images = {}
-    for w in _widgets(shell):
-        if isinstance(w, QAbstractButton) and not w.icon().isNull():
-            key, color = w.icon().cacheKey(), w.property("themeIconColor")
-        elif isinstance(w, QLabel) and w.pixmap() is not None and not w.pixmap().isNull():
-            key, color = w.pixmap().cacheKey(), getattr(w, "_color", None)
-        else:
-            continue
+    widgets = _widgets(shell)
+    for menu in [w for w in widgets if isinstance(w, QMenu)]:
+        menu.aboutToShow.emit()
+    for w in widgets:
         name = w.property("themeIcon") or getattr(w, "_name", "") or w.objectName() or w.accessibleName()
-        images[id(w)] = (f"{type(w).__name__}:{name}", key, _same_in_both_themes(color))
+        if isinstance(w, QAbstractButton) and not w.icon().isNull():
+            images[(id(w), "")] = (f"{type(w).__name__}:{name}", w.icon().cacheKey(),
+                                   _same_in_both_themes(w.property("themeIconColor")))
+        elif isinstance(w, QLabel) and w.pixmap() is not None and not w.pixmap().isNull():
+            images[(id(w), "")] = (f"{type(w).__name__}:{name}", w.pixmap().cacheKey(),
+                                   _same_in_both_themes(getattr(w, "_color", None)))
+        if isinstance(w, QComboBox):
+            for i in range(w.count()):
+                if not w.itemIcon(i).isNull():
+                    images[(id(w), f"item{i}")] = (f"QComboBox:{name}:{w.itemText(i)}", w.itemIcon(i).cacheKey(), False)
+        for action in w.actions():
+            if not action.icon().isNull():
+                images[(id(action), "")] = (f"QAction:{action.text()}", action.icon().cacheKey(), False)
     return images
 
 
@@ -289,25 +299,63 @@ def test_a_saved_theme_is_applied_at_start_before_any_window(qtbot, ctx: AppCont
         apply_chart_defaults()
 
 
-# A colour written in code: #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), or the names Qt code most often hard-codes.
-_COLOUR_LITERAL = re.compile(
-    r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\brgba?\(|[\"'](?:white|black)[\"']")
+# Every way UI code can hard-code a colour: hex in all of Qt's forms (#rgb, #rrggbb, #aarrggbb, #rrrgggbbb,
+# #rrrrggggbbbb), rgb()/rgba()/hsl()/hsla(), a colour name Qt knows (as a string or in a stylesheet value),
+# QColor built from numbers, and Qt.GlobalColor members. "transparent" is no colour, so it is allowed.
+_HEX_OR_FUNCTION = re.compile(
+    r"#(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{9}|[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?)\(")
+_NOT_A_COLOUR = {"transparent"}
 
 
-@pytest.mark.parametrize(("line", "is_colour"), [
-    ("color: #fff;", True),
-    ('QColor("#1a2b3c")', True),
-    ("background: #1a2b3c80;", True),  # 8 digits (alpha): missed before the pattern was widened
-    ('pen = "#ABC"', True),  # 3 digits: missed before the pattern was widened
-    ("rgba(0, 0, 0, 0.5)", True),
+def colour_literals(source: str) -> list[int]:
+    """Line numbers of colours written into ``source`` instead of taken from the palette."""
+    import ast
+
+    from PySide6.QtGui import QColor
+
+    names = {n.lower() for n in QColor.colorNames()} - _NOT_A_COLOUR
+    in_css = re.compile(r":[^;{}:]*\b(?:" + "|".join(sorted(names, key=len, reverse=True)) + r")\b[^;{}:]*[;}]",
+                        re.IGNORECASE)  # a colour name anywhere in a stylesheet value: "border: 1px solid gray;"
+    lines = {n for n, line in enumerate(source.splitlines(), 1) if _HEX_OR_FUNCTION.search(line)}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value.strip().lower() in names or in_css.search(node.value):
+                lines.add(node.lineno)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "QColor" and node.args \
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, int | float):
+            lines.add(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr.lower() in names and (
+                ast.unparse(node.value) in {"Qt", "Qt.GlobalColor", "QtCore.Qt.GlobalColor"}):
+            lines.add(node.lineno)
+    return sorted(lines)
+
+
+@pytest.mark.parametrize(("source", "is_colour"), [
+    ('css = "color: #fff;"', True),
+    ('c = QColor("#1a2b3c")', True),
+    ('css = "background: #1a2b3c80;"', True),  # 8 digits: #aarrggbb
+    ('c = "#123456789"', True),  # 9 digits: #rrrgggbbb
+    ('c = "#123456789abc"', True),  # 12 digits: #rrrrggggbbbb
+    ('pen = "#ABC"', True),
+    ('css = "rgba(0, 0, 0, 0.5)"', True),
+    ('css = "hsl(120, 50%, 50%)"', True),
     ('fill("white")', True),
+    ('c = QColor("red")', True),  # any colour name Qt knows, not only white and black
+    ('css = "border: 1px solid gray;"', True),  # a name as a stylesheet value
+    ("c = QColor(255, 255, 255)", True),
+    ("c = QColor(0, 0, 0, 11)", True),
+    ("pix.fill(Qt.GlobalColor.white)", True),
+    ("pix.fill(Qt.GlobalColor.transparent)", False),  # not a colour
+    ('css = "background: transparent;"', False),
     ("# a comment", False),
-    ("ticket #12", False),
-    ('"#abcd" four digits', False),
-    ('f"{PALETTE.text}"', False),
+    ('t = "ticket #12"', False),
+    ('t = "#abcd" ', False),
+    ('css = f"color: {PALETTE.text};"', False),
+    ("c = QColor(PALETTE.shadow)", False),
+    ('label = "Red alert"', False),  # a word in text, not a colour value
 ])
-def test_the_colour_literal_pattern_catches_every_hex_form(line: str, is_colour: bool) -> None:
-    assert bool(_COLOUR_LITERAL.search(line)) is is_colour
+def test_the_colour_literal_check_catches_every_form(source: str, is_colour: bool) -> None:
+    assert bool(colour_literals(source)) is is_colour
 
 
 def test_no_colour_literals_outside_the_theme_module() -> None:
@@ -315,9 +363,8 @@ def test_no_colour_literals_outside_the_theme_module() -> None:
     from pathlib import Path
 
     ui = Path(__file__).resolve().parent.parent / "app" / "ui"
-    offenders = [f"{path.relative_to(ui)}:{n}" for path in ui.rglob("*.py") if path.name != "theme.py"
-                 for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                 if _COLOUR_LITERAL.search(line)]
+    offenders = [f"{path.relative_to(ui)}:{n}" for path in sorted(ui.rglob("*.py")) if path.name != "theme.py"
+                 for n in colour_literals(path.read_text(encoding="utf-8"))]
     assert offenders == []
 
 
@@ -350,10 +397,12 @@ def test_one_broken_widget_is_logged_and_every_other_widget_still_switches(
     try:
         ctx.update_preferences({"theme": "light"})
         assert good.themed == 1  # the widget after the broken one was still re-themed
-        assert applied == [LIGHT_PALETTE] and active_palette() is LIGHT_PALETTE
+        assert active_palette() is LIGHT_PALETTE
+        assert applied == []  # a partial walk is not reported as an applied theme
         messages = [r.getMessage() for r in caplog.records]
         assert "A widget could not be re-themed" in messages
-        assert "Theme applied, but 1 widget(s) could not be re-themed" in messages
+        assert "Theme partly applied: 1 widget(s) could not be re-themed" in messages
+        assert "Theme applied" not in messages
         assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records)
         manager.apply()  # a failed walk is not marked done: the next apply (a save, Windows) walks again
         assert good.themed == 2

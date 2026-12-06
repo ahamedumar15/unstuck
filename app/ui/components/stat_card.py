@@ -88,7 +88,6 @@ class StatCard(QFrame):
     ) -> None:
         self.value_label.setText(value)
         self._value_color = value_color
-        self.value_label.setStyleSheet(f"color: {resolve(value_color)};" if value_color else "")
         self.caption_label.setText(caption)
         self.demo_badge.setVisible(is_demo)
         if self.bar is not None:
@@ -96,7 +95,7 @@ class StatCard(QFrame):
             if percent is not None:
                 self._percent = percent
                 self.bar.setValue(round(percent))
-                self.bar.setStyleSheet(f"QProgressBar::chunk {{ background: {resolve(usage_color(percent))}; }}")
+        self.apply_theme()  # the value colour and bar colour are styled in one place
 
     def set_unavailable(self, reason: str, *, is_demo: bool = False) -> None:
         """Show that no real value exists (never a fake number)."""

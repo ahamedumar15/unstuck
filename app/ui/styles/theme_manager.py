@@ -55,7 +55,7 @@ def retheme_widget(widget: Any) -> None:
 class ThemeManager(QObject):
     """Owns the app's theme. Create it after ``bootstrap()`` and call ``apply()`` before building windows."""
 
-    theme_applied = Signal(object)  # the Palette now in use (after every widget was re-themed)
+    theme_applied = Signal(object)  # the Palette now in use; only after *every* widget was re-themed
     _theme_setting_changed = Signal()  # queued to the UI thread if a save ever happens elsewhere
 
     def __init__(self, app: QApplication, ctx: Any, *, style_hints: Any = None) -> None:
@@ -95,14 +95,16 @@ class ThemeManager(QObject):
                 self._hints.setColorScheme(Qt.ColorScheme.Light if mode is ThemeMode.LIGHT else Qt.ColorScheme.Dark)
             if palette is self._applied and palette is active_palette():
                 return
-            self._switch_to(palette)
+            if not self._switch_to(palette):
+                return  # partly applied: logged as a warning, not reported as done, retried next time
             logger.info("Theme applied", extra={"context": {
                 "setting": mode.value, "palette": "light" if palette is LIGHT_PALETTE else "dark"}})
         finally:
             self._applying = False
         self.theme_applied.emit(palette)
 
-    def _switch_to(self, palette: Palette) -> None:
+    def _switch_to(self, palette: Palette) -> bool:
+        """Switch every live widget to ``palette``. False when some could not be re-themed (each is logged)."""
         from app.ui.components.chart import apply_chart_defaults
         from app.ui.icons import clear_icon_cache
 
@@ -121,10 +123,11 @@ class ThemeManager(QObject):
                 logger.exception("A widget could not be re-themed",
                                  extra={"context": {"widget": type(widget).__name__}})
         if failed:  # not marked as applied, so the next apply() (a save, a Windows change) walks again
-            logger.warning("Theme applied, but %d widget(s) could not be re-themed", failed,
+            logger.warning("Theme partly applied: %d widget(s) could not be re-themed", failed,
                            extra={"context": {"failed": failed}})
-            return
+            return False
         self._applied = palette
+        return True
 
     def dispose(self) -> None:
         """Stop following settings and Windows (idempotent)."""

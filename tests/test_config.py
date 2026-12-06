@@ -88,6 +88,7 @@ def test_an_unknown_theme_value_is_logged_when_it_falls_back(settings: Settings,
     caplog.set_level(logging.WARNING, logger="app.config")
     assert settings.with_preferences({"theme": "Dark"}).theme is ThemeMode.SYSTEM
     assert "Unknown theme setting; using Match Windows" in [r.getMessage() for r in caplog.records]
+    assert all("Dark" not in str(vars(r)) for r in caplog.records)  # the saved value itself is never logged
     caplog.clear()
     assert settings.with_preferences({"theme": "dark"}).theme is ThemeMode.DARK
     assert caplog.records == []  # a valid value is not reported

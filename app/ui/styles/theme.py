@@ -43,6 +43,7 @@ class Palette:
     demo: str = "#e3b341"
     on_accent: str = "#ffffff"  # text/icons on an accent-filled button
     toggle_off: str = "#373d49"  # a toggle switch's track when off (Dark: same as border_strong)
+    shadow: str = "#0b000000"  # the chat popup's soft drop shadow (#AARRGGBB: black at alpha 11), both themes
 
 
 # The defaults ARE the original dark look; tests pin these values (Dark must not change).
@@ -73,6 +74,7 @@ LIGHT_PALETTE = Palette(
     demo="#8a5c00",
     on_accent="#ffffff",
     toggle_off="#8c959f",
+    shadow="#0b000000",
 )
 
 _active: Palette = DARK_PALETTE
@@ -81,18 +83,30 @@ _active: Palette = DARK_PALETTE
 class ThemeColor(str):
     """A palette colour that remembers its role, so it always means the *active* palette's colour for that role.
 
-    It is a ``str``, so it works anywhere a colour string does. Every Python operation on it uses the active
-    colour: ``str()``, f-strings, ``==``/``!=``/``<``, ``+`` (either side), slicing, ``len``, ``in`` and every
-    ``str`` method (``startswith``, ``lstrip``, ``join``...). A token kept from before a theme switch
-    (``STATE_COLORS``, a widget's stored colour) therefore never compares or concatenates as the old colour.
+    It is a ``str``, so it works anywhere a colour string does. When the token is the one being operated on, the
+    operation uses the active colour: ``str()``, f-strings, ``%``, ``==``/``!=``/``<`` (either side), ``+``
+    (either side), slicing, ``len``, iteration, ``x in token`` and every ``str`` method called *on the token*
+    (``token.startswith(...)``, ``token.lstrip(...)``, ``token.join(...)``), including tokens passed to those
+    methods as arguments or keyword arguments. A token kept from before a theme switch (``STATE_COLORS``, a
+    widget's stored colour) therefore never compares or concatenates as the old colour.
 
     It is **not hashable**: a token cannot be a set member or a dict key. Its value changes at a switch, and a
     hash must not, so a stored token would silently go missing from its container. Use ``resolve(token)`` (a
     plain string) or the role name as the key instead.
 
-    One thing Python cannot redirect: code in C that reads a ``str``'s characters directly sees the colour from
-    when the token was read. That is Qt (``QColor``, pens, ``setStyleSheet``), ``re``, ``json`` and the *items*
-    of ``"sep".join(items)``. Pass stored tokens through ``resolve()`` (or an f-string) before those.
+    **Design rule -- resolve() before handing a token to anything else.** Underneath, a token is the ``str`` it
+    was created as: the colour of the palette active when it was read. Python cannot redirect code that reads
+    those characters itself rather than asking the token, so a *stored* token passed as an argument to it sees the
+    old colour after a switch:
+
+    - Qt and other C code: ``QColor(token)``, pens, ``setStyleSheet(token)``, ``re``, ``json``;
+    - a plain string's methods and operators: ``css.replace(token, x)``, ``css.find(token)``, ``token in css``,
+      ``css.split(token)``, and the items of ``"sep".join([token])``.
+
+    Pass the token through ``resolve()`` (a plain ``str``) or an f-string first. tests/test_theme.py pins this
+    rule, and its AST check fails when a stored token reaches a Qt colour call without ``resolve()``. (A token that
+    was not a ``str`` would avoid the rule, but every colour argument in the UI would have to change: see
+    design.md, decision 1, and the review follow-ups.)
     """
 
     __slots__ = ("role",)
@@ -128,7 +142,8 @@ def _on_active_colour(name: str):  # noqa: ANN202
     method = getattr(str, name)
 
     def call(self: ThemeColor, *args: object, **kwargs: object) -> object:
-        return method(getattr(_active, self.role), *map(_current, args), **kwargs)
+        return method(getattr(_active, self.role), *map(_current, args),
+                      **{key: _current(value) for key, value in kwargs.items()})
 
     call.__name__ = call.__qualname__ = name
     call.__doc__ = method.__doc__
