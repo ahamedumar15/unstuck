@@ -2,7 +2,8 @@
 
 The launcher's dot turns red the instant one reading crosses a limit (``assess_snapshot``). The glow and the
 prepared fix wait until it has *stayed* red for a few seconds, so a flickering reading doesn't start and stop
-them over and over. The limits are the dot's own: CPU >= 90%, memory >= 92% used, any drive >= 95% full.
+them over and over. The limits are the dot's own: CPU >= 90%, memory >= 92% used, the system drive >= 95% full
+(another drive only ever makes the dot yellow: the rules can't diagnose it).
 Network trouble and growing memory only ever make the dot yellow, so they never count here.
 
 Qt-free and clock-injected, so it is tested without waiting.
@@ -15,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from app.core.assessment import CPU_HIGH, DISK_HIGH, MEMORY_HIGH
+from app.core.assessment import CPU_HIGH, DISK_HIGH, MEMORY_HIGH, system_drive
 from app.core.models import SystemSnapshot
 
 HOLD_S = 3.0  # a limit must stay crossed this long (counted from the first poll that sees it) to count, and stay clear this long to stop counting
@@ -75,9 +76,8 @@ def red_problems(s: SystemSnapshot) -> dict[RedKind, RedProblem]:
         measured = f"Memory is {s.memory.percent:.0f}% used, {_size(s.memory.available_gb)} left."
         found[RedKind.MEMORY] = RedProblem(RedKind.MEMORY, "Memory is almost full", f"{measured}{cause}",
                                            subject=top.label if top else None, measurement=measured)
-    full = [d for d in s.disks if d.percent >= DISK_HIGH]
-    if full:
-        disk = max(full, key=lambda d: d.percent)
+    disk = system_drive(s.disks)  # the drive the rules diagnose: another full drive would never get a card
+    if disk is not None and disk.percent >= DISK_HIGH:
         drive = disk.mount.rstrip("\\/")
         measured = f"Drive {drive} is {disk.percent:.0f}% full, {_size(disk.available_gb)} free."
         found[RedKind.DISK] = RedProblem(RedKind.DISK, f"Drive {drive} is almost full", measured, disk.mount,

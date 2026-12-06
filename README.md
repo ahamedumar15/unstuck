@@ -202,10 +202,13 @@ that menu. A second launch simply opens the running copy's chat.
 
 **Health dot.** It reacts immediately to a single reading:
 
-| Level | CPU | Memory | Any drive full |
-| --- | --- | --- | --- |
-| Amber | ≥ 70% | ≥ 80% | ≥ 85% |
-| Red | ≥ 90% | ≥ 92% | ≥ 95% |
+| Level | CPU | Memory | System drive (C:) full | Other drive full |
+| --- | --- | --- | --- | --- |
+| Amber | ≥ 70% | ≥ 80% | ≥ 85% | ≥ 85% |
+| Red | ≥ 90% | ≥ 92% | ≥ 95% | never (stays amber) |
+
+Other drives, such as USB sticks, SD cards and data drives, are shown but never turn the dot red: the diagnosis
+rules and fixes work on the system drive, so a red alert for another drive could never get a fix card.
 
 **Red alerts.** When a red level persists for **3 seconds**, the icon glows red (pulsing gently until you open the
 chat, then steady until the problem clears) and Unstuck prepares a diagnosis and fix card in the background using
@@ -343,8 +346,8 @@ in place of an app name, and a reply whose names can't be hidden is shown but no
 
 ### Background investigations
 
-**Off by default.** Only when you enable background investigations does a red alert (CPU, memory or a drive staying
-in the red) start an agent investigation without you opening the chat. It sends the same kind of results as above,
+**Off by default.** Only when you enable background investigations does a red alert (CPU, memory or the system drive
+staying in the red) start an agent investigation without you opening the chat. It sends the same kind of results as above,
 plus a short system-written problem statement containing the alert's readings. The busiest app is named only as
 "application A" unless you allowed sharing app names, and if that can't be done safely only the numbers are sent.
 It never asks you a question, runs at most once per red episode, and uses the same daily token budget. When the

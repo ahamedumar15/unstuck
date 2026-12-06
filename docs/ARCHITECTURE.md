@@ -51,7 +51,7 @@ API key is never editable in the UI: `PreferencesRepository` refuses to store it
   (`MainWindow.hide_on_close`); with `launcher_mode = off` closing it quits. A 3 s poll (nothing publishes
   device health as an event) sets the launcher's dot and feeds `core/red_alert.py`: the dot follows
   `assess_snapshot()` at once (yellow, red, from one reading, like the Overview). A problem that **stays over
-  its red limit for 3 s** (CPU >= 90%, memory >= 92% used, any drive >= 95% full: the dot's own limits) also makes
+  its red limit for 3 s** (CPU >= 90%, memory >= 92% used, the system drive >= 95% full: the dot's own limits; another drive only ever makes the dot yellow) also makes
   the launcher glow (`AlertGlow`: pulsing until the chat is opened, then steady until it clears) and
   `ui/prepared_alert.py` prepares, off the UI thread, a diagnosis from the offline rules (no AI request), records
   the session and dry-runs the fix. If the user opted in to the background agent (`background_agent_enabled`, off

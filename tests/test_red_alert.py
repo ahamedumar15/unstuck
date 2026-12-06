@@ -146,10 +146,33 @@ def test_memory_names_what_is_left_and_the_biggest_user(monitor, clock) -> None:
     assert "98% used" in problem.message and "307 MB left" in problem.message and "Chrome.exe" in problem.message
 
 
-def test_the_fullest_drive_is_the_one_reported(monitor, clock) -> None:
-    drives = [disk("C:\\", 476.0, 100.0), disk("D:\\", 1000.0, 20.0), disk("E:\\", 500.0, 5.0)]  # 79%, 98%, 99%
+def test_only_the_system_drive_can_go_red(monitor, clock) -> None:
+    """A full USB stick, SD card or data drive must not start a red alert: the rules judge only the system drive,
+    so the prepared card would never come and the glow would stay on for as long as the drive is plugged in."""
+    drives = [disk("C:\\", 476.0, 100.0), disk("D:\\", 1000.0, 20.0), disk("E:\\", 32.0, 1.0)]  # 79%, 98%, 97%
+    assert feed(monitor, clock, snap(disks=drives), 12)[-1].active == ()
+
+
+def test_a_full_system_drive_is_reported_even_beside_fuller_drives(monitor, clock) -> None:
+    drives = [disk("E:\\", 500.0, 2.0), disk("C:\\", 476.0, 10.0)]  # 99.6%, 98%
     problem = feed(monitor, clock, snap(disks=drives), 12)[-1].active[0]
-    assert problem.kind is RedKind.DISK and problem.title == "Drive E: is almost full"
+    assert problem.kind is RedKind.DISK and problem.title == "Drive C: is almost full" and problem.mount == "C:\\"
+
+
+def test_a_full_other_drive_is_only_a_warning_on_the_dot() -> None:
+    from app.core.assessment import assess_snapshot
+    from app.core.models import HealthState
+
+    drives = [disk("C:\\", 476.0, 200.0), disk("E:\\", 32.0, 1.0)]  # 58%, 97%
+    result = assess_snapshot(snap(disks=drives))
+    assert result.state is HealthState.WARNING and any("E:\\ is 97% full" in r for r in result.reasons)
+
+
+def test_the_rules_and_the_red_alert_watch_the_same_drive() -> None:
+    from app.core.assessment import system_drive
+    from app.diagnosis import rules
+
+    assert rules.system_drive is system_drive
 
 
 def test_several_problems_at_once_are_each_reported(monitor, clock) -> None:
