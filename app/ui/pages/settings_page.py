@@ -586,6 +586,13 @@ class SettingsPage(Page):
             self._health_started = True
             self.health_panel.refresh()
 
+    def sync_theme(self) -> None:
+        """Show the saved theme (after the sidebar's quick switch) without touching other unsaved edits."""
+        self.theme_combo.blockSignals(True)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(self.services.ctx.settings.theme))
+        self.theme_combo.blockSignals(False)
+        self._update_dirty()
+
     def _update_dirty(self) -> None:
         dirty = bool(self.changes())
         self.save_button.setEnabled(dirty)

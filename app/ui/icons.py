@@ -68,6 +68,8 @@ ICONS: dict[str, str] = {
     "new_chat": "ph.note-pencil",
     "check": "ph.check",
     "theme": "ph.circle-half",
+    "theme_dark": "ph.moon",  # the quick switch's icon in Light: "switch to dark"
+    "theme_light": "ph.sun",  # ... and in Dark: "switch to light"
 }
 
 

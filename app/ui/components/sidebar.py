@@ -15,7 +15,7 @@ from app.ui.components.badges import Pill
 from app.ui.components.common import IconLabel, icon_label, label
 from app.ui.icons import app_icon, set_themed_icon
 from app.ui.services import PageKey
-from app.ui.styles.theme import PALETTE, tint
+from app.ui.styles.theme import DARK_PALETTE, PALETTE, active_palette, tint
 
 NAV_ITEMS: list[tuple[PageKey, str, str]] = [
     (PageKey.OVERVIEW, "Overview", "overview"),
@@ -58,6 +58,7 @@ class ConnectivityMonitor:
 class Sidebar(QFrame):
     navigated = Signal(object)  # PageKey
     ask_clicked = Signal()  # "Ask Unstuck": opens the chat popup (not a page, so not a nav item)
+    theme_toggled = Signal()  # the footer's Light/Dark switch was clicked
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -143,6 +144,13 @@ class Sidebar(QFrame):
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button.clicked.connect(lambda: self.navigated.emit(PageKey.SETTINGS))
         status_row.addWidget(self.settings_button)
+        self.theme_button = QPushButton()  # one-click Light/Dark switch (the full choice is in Settings)
+        self.theme_button.setProperty("variant", "icon")
+        self.theme_button.setIconSize(QSize(16, 16))
+        self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.clicked.connect(self.theme_toggled.emit)
+        status_row.insertWidget(status_row.indexOf(self.settings_button), self.theme_button)
+        self._show_theme_switch()
         col.addLayout(status_row)
 
         device_row = QHBoxLayout()
@@ -162,6 +170,17 @@ class Sidebar(QFrame):
         self.mode_pill.hide()
         col.addWidget(self.mode_pill, alignment=Qt.AlignmentFlag.AlignLeft)
         return footer
+
+    def _show_theme_switch(self) -> None:
+        """The theme button offers the other theme: a moon while Light is showing, a sun while Dark is."""
+        target = "light" if active_palette() is DARK_PALETTE else "dark"
+        text = f"Switch to {target} theme"
+        set_themed_icon(self.theme_button, f"theme_{target}")
+        self.theme_button.setToolTip(text)
+        self.theme_button.setAccessibleName(text)
+
+    def apply_theme(self) -> None:  # called by ThemeManager on every widget after a switch
+        self._show_theme_switch()
 
     def set_current(self, key: PageKey) -> None:
         self.buttons[key].setChecked(True)
@@ -195,7 +214,7 @@ class Sidebar(QFrame):
         # In compact mode the footer keeps only the status and device icons (with tooltips);
         # Settings stays reachable from the nav list.
         for widget in (self.brand_label, self.tagline_label, self.status_label, self.device_label,
-                       self.settings_button):
+                       self.settings_button, self.theme_button):
             widget.setVisible(not compact)
         self.footer.layout().setContentsMargins(*((14, 10, 8, 10) if compact else (12, 10, 8, 10)))
         self.mode_pill.setVisible(self._demo and not compact)

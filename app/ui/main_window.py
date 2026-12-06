@@ -11,6 +11,8 @@ from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QMainWindow, QStackedWidget, QWidget
 
 from app import APP_NAME
+from app.config import ThemeMode
+from app.core.errors import ConfigError
 from app.core.events import Event, EventNames
 from app.core.orchestrator import AppContext
 from app.ui.components.page import Page
@@ -23,6 +25,7 @@ from app.ui.pages.productivity_page import ProductivityPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.tickets_page import TicketsPage
 from app.ui.services import PageKey, UiServices
+from app.ui.styles.theme import DARK_PALETTE, active_palette
 
 COMPACT_BELOW = 1100  # window width at which the sidebar collapses to icons
 TRANSITION_MS = 180
@@ -56,6 +59,7 @@ class MainWindow(QMainWindow):
         self.sidebar.setFixedWidth(232)
         self.sidebar.navigated.connect(self.navigate)
         self.sidebar.ask_clicked.connect(lambda: self.assistant_requested.emit(""))
+        self.sidebar.theme_toggled.connect(self.toggle_theme)
         layout.addWidget(self.sidebar)
 
         self.stack = QStackedWidget()
@@ -140,10 +144,24 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         self.sidebar.update_status(self.connectivity.online, self.ctx.settings)
 
+    def toggle_theme(self) -> None:
+        """The sidebar's quick switch: save the theme opposite to the one showing (Match Windows included), the
+        same as choosing it in Settings and saving. The ThemeManager applies it."""
+        target = ThemeMode.LIGHT if active_palette() is DARK_PALETTE else ThemeMode.DARK
+        try:
+            self.ctx.update_preferences({"theme": target})
+        except ConfigError as exc:
+            self.notify(f"Could not change the theme: {exc}")
+
     def _settings_changed(self, event: Event) -> None:
         self._update_status()
+        settings_page = self.pages[PageKey.SETTINGS]
+        if set(event.payload.get("changed", ())) == {"theme"}:  # the quick switch: keep unsaved Settings edits
+            settings_page.sync_theme()
+        elif self.current is PageKey.SETTINGS:
+            settings_page.refresh()
         for key, page in self.pages.items():
-            if key is not PageKey.SETTINGS or key is self.current:
+            if key is not PageKey.SETTINGS:
                 page.refresh()
 
     # ------------------------------------------------------------------ Qt events

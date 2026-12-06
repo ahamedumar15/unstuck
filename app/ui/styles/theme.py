@@ -8,7 +8,7 @@ Live theme switching: ``PALETTE`` is a read-only view of the *active* palette. E
 ``ThemeColor`` -- a ``str`` holding the colour that also remembers its role (``"ok"``, ``"accent"``...).
 A component that keeps a colour (a pill, an icon, an inline stylesheet) re-resolves it with ``resolve()``
 in its ``apply_theme()`` method; ``app/ui/styles/theme_manager.py`` swaps the palette and calls
-``apply_theme()`` on every live widget. See .specclaw/changes/001-dark-light-theme/design.md.
+``apply_theme()`` on every live widget.
 """
 
 from __future__ import annotations
@@ -105,8 +105,7 @@ class ThemeColor(str):
 
     Pass the token through ``resolve()`` (a plain ``str``) or an f-string first. tests/test_theme.py pins this
     rule, and its AST check fails when a stored token reaches a Qt colour call without ``resolve()``. (A token that
-    was not a ``str`` would avoid the rule, but every colour argument in the UI would have to change: see
-    design.md, decision 1, and the review follow-ups.)
+    was not a ``str`` would avoid the rule, but every colour argument in the UI would have to change.)
     """
 
     __slots__ = ("role",)
