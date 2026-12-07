@@ -46,15 +46,18 @@ model, or rely on the rule-based engine, which always works offline.
 
 ## How it works
 
-```
- Describe the problem ──► Measure the laptop ──► Diagnose (rules ± AI)
-                                                        │
-          ┌─────────────────────────────────────────────┘
-          ▼
- Dry-run fix card ──► You approve ──► Run allow-listed action ──► Verify before/after
-                                                                         │
-                                         Improved ◄──────────────────────┤
-                                         Unresolved / no safe fix ──► Draft IT ticket
+```mermaid
+flowchart LR
+    A[Describe the problem] --> B[Measure the laptop]
+    B --> C["Diagnose<br/>rules ± AI"]
+    C --> D[Dry-run fix card]
+    D --> E{You approve?}
+    E -- yes --> F[Run allow-listed action]
+    E -- no --> X([Nothing runs])
+    F --> G[Verify before / after]
+    G -- Improved --> H([Done])
+    G -- Unresolved --> T[Draft IT ticket]
+    C -- no safe fix --> T
 ```
 
 1. **Monitor.** A background service samples system health continuously and stores it locally.
@@ -402,6 +405,11 @@ language, so:
 </details>
 
 ## Architecture and documentation
+
+![Unstuck architecture: the interface, the five-step core pipeline (Monitor, Diagnose, Approve & fix, Verify, Escalate), support services, local data and OS, and the optional AI providers behind the privacy boundary](docs/images/architecture.png)
+
+Everything left of the privacy boundary runs and is stored on the laptop. The optional AI providers (Gemini API,
+Gemini Live, Ollama) are off by default and only ever receive aliased, redacted data through the AI gateway.
 
 Unstuck is a Python desktop application built on PySide6, with SQLite for local storage and `psutil` for system
 measurements. Dependencies point inward (`ui → core → database`); the core never imports Qt, so everything except
