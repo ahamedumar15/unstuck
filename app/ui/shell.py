@@ -92,7 +92,8 @@ class AppShell(QObject):
         self.dashboard.assistant_requested.connect(self.ask_chat)
 
         services = UiServices(ctx=ctx, navigate=self._navigate_from_popup, notify=self._notify_from_popup,
-                              ask_assistant=self.ask_chat)
+                              ask_assistant=self.ask_chat,
+                              alert_active=lambda: bool(self.red.active) and self._alerts_enabled())
         self.popup = ChatPopup(services, size=_size_from(state.get(POPUP_SIZE_KEY)),
                                pinned=state.get(POPUP_PINNED_KEY) is True)
         self.popup.open_dashboard_requested.connect(self._open_dashboard_from_popup)

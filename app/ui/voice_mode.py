@@ -26,10 +26,12 @@ from typing import Any
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from app.core.errors import ConfigError
+from app.core.greeting import clean_name
 from app.core.models import AuditActor
 from app.ui.components.voice_mode_panel import VoiceModePanel
 from app.ui.components.voice_orb import OrbState
 from app.ui.services import UiServices
+from app.i18n import t
 from app.ui.workers import run_in_background
 from app.voice.live_session import LiveVoiceSession
 from app.voice.microphone import WinmmRecorder
@@ -83,6 +85,7 @@ class VoiceModeController(QObject):
         self._started_at = 0.0
         self._language = "en"  # the language this session was opened with (the chat's language at the time)
         self._ready = False  # connected: replies can be spoken
+        self._greet = False  # say hello once, when this Voice mode first connects (not on a reconnect)
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self._tick)
@@ -122,6 +125,7 @@ class VoiceModeController(QObject):
         self._muted = False
         self._turn_active = False
         self._started_at = time.monotonic()
+        self._greet = not self.services.alert_active()  # during a red alert the problem comes first, not a hello
         self.panel.set_muted(False)
         self.panel.keyboard_button.setChecked(False)
         self.assistant.voice.live_say = self.say  # replies are now spoken by Gemini Live
@@ -205,6 +209,14 @@ class VoiceModeController(QObject):
             self._open_microphone()
         if self.error is None:
             self._set(OrbState.MUTED if self._muted else OrbState.LISTENING)
+            if self._greet:
+                self._greet = False
+                self.say(self._greeting())
+
+    def _greeting(self) -> str:
+        """"Hi <name>! How can I help you today?" in the session's language ("Hi! ..." without a name)."""
+        name = clean_name(self.services.ctx.settings.user_name)
+        return t("voice.greet.name", self._language, name=name) if name else t("voice.greet", self._language)
 
     def _start_failed(self, exc: Exception, session: Any) -> None:
         if self.active and session is self.session:

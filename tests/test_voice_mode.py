@@ -40,6 +40,7 @@ def vm(qtbot, window, ctx: AppContext):  # noqa: ANN001, ANN201, F811
     popup = window.shell.popup
     popup.set_pinned(False)
     window.shell.open_chat()
+    popup.services.alert_active = lambda: True  # no greeting: most tests are about the conversation, not the hello
     made = install(popup)
     popup.made = made  # type: ignore[attr-defined]
     return popup.voice_mode
@@ -285,6 +286,51 @@ def test_voice_never_approves_a_fix(qtbot, window, ctx: AppContext, fake_backend
     assert fix.state is CardState.PREVIEW  # only the APPROVE FIX button runs it
     assert ctx.monitoring._real_ops.calls == []  # noqa: SLF001
     assert "action.approved" not in {e.event_type for e in ctx.audit.list_recent(50)}
+
+
+# ---------------------------------------------------------------- greeting
+def _greeting_for(ctx: AppContext, window, vm, name: str, language: Language) -> None:  # noqa: ANN001, F811
+    ctx.settings = ctx.settings.model_copy(update={"user_name": name})
+    window.shell.popup.assistant.set_language(language)
+    vm.services.alert_active = lambda: False  # a calm laptop: Voice mode greets
+
+
+@pytest.mark.parametrize(("language", "expected"), [
+    (Language.ENGLISH, "Hi Umar! How can I help you today?"),
+    (Language.SINHALA, "ආයුබෝවන් Umar! අද මම ඔබට උදව් කරන්නේ කෙසේද?"),
+    (Language.TAMIL, "வணக்கம் Umar! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?"),
+])
+def test_voice_mode_greets_the_user_by_name_in_the_chat_language(qtbot, window, ctx: AppContext, vm, language, expected) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "Umar", language)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)  # as soon as it is connected
+    assert vm.session.said == [expected]
+
+
+def test_voice_mode_greets_without_a_name_when_none_is_set(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "", Language.ENGLISH)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    assert vm.session.said == ["Hi! How can I help you today?"]
+
+
+def test_voice_mode_does_not_greet_while_a_red_alert_is_active(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH)
+    vm.services.alert_active = lambda: True
+    session = start(qtbot, vm)
+    qtbot.wait(300)
+    assert session.said == []
+
+
+def test_a_reconnect_after_a_language_change_does_not_greet_again(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    window.shell.popup.assistant.set_language(Language.SINHALA)  # reconnects in Sinhala
+    qtbot.waitUntil(lambda: len(window.shell.popup.made.sessions) == 2 and vm._ready, timeout=3000)  # noqa: SLF001
+    qtbot.wait(300)
+    first, second = window.shell.popup.made.sessions
+    assert len(first.said) == 1 and second.said == []
 
 
 # ---------------------------------------------------------------- controls

@@ -83,6 +83,12 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "I'm still checking your last problem. Please try again in a moment.",
         "si": "මම ඔබගේ පෙර ගැටලුව තවමත් පරීක්ෂා කරමින් සිටිමි. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න.",
         "ta": "உங்கள் முந்தைய பிரச்சனையை இன்னும் சரிபார்த்துக்கொண்டிருக்கிறேன். சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்."},
+    # Spoken once when Voice mode opens (never during a red alert).
+    "voice.greet": {"en": "Hi! How can I help you today?", "si": "ආයුබෝවන්! අද මම ඔබට උදව් කරන්නේ කෙසේද?",
+                    "ta": "வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?"},
+    "voice.greet.name": {"en": "Hi {name}! How can I help you today?",
+                         "si": "ආයුබෝවන් {name}! අද මම ඔබට උදව් කරන්නේ කෙසේද?",
+                         "ta": "வணக்கம் {name}! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?"},
     "voice.message": {"en": "Voice message", "si": "හඬ පණිවිඩය", "ta": "குரல் செய்தி"},
     "voice.fix_shown": {
         "en": "Here is the fix I suggest. Review what it will do, then press APPROVE FIX. Nothing runs until you do.",
