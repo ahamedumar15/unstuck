@@ -11,7 +11,7 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     "voice.lang.ta": {"en": "Tamil", "si": "දෙමළ", "ta": "தமிழ்"},
 
     # ---------------------------------------------------------------- time-of-day greeting (app/core/greeting.py)
-    # Shown on screen only (the chat's welcome and the Overview title): never spoken and never sent to an AI.
+    # Shown on screen (the chat's welcome and the Overview title). Only Voice mode's hello says the name aloud.
     "greet.morning": {"en": "Good morning", "si": "සුභ උදෑසනක්", "ta": "காலை வணக்கம்"},
     "greet.afternoon": {"en": "Good afternoon", "si": "සුභ දහවලක්", "ta": "மதிய வணக்கம்"},
     "greet.evening": {"en": "Good evening", "si": "සුභ සන්ධ්‍යාවක්", "ta": "மாலை வணக்கம்"},
@@ -24,10 +24,13 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     # The one-time question in the chat's welcome (until a name is saved or the user skips it).
     "greet.ask_name": {"en": "What should I call you?", "si": "මම ඔබව හඳුන්වන්නේ කෙසේද?",
                        "ta": "உங்களை நான் எப்படி அழைக்கட்டும்?"},
-    "greet.ask_name_hint": {"en": "Your name stays on this laptop. It is only used to greet you.",
-                            "si": "ඔබේ නම මෙම ලැප්ටොප් එකේ පමණක් තැබේ. එය ඔබට සුබපැතීමට පමණක් භාවිත වේ.",
+    "greet.ask_name_hint": {"en": "Your name stays on this laptop and is only used to greet you. If you use Voice "
+                                  "mode, Google Gemini says it aloud.",
+                            "si": "ඔබේ නම මෙම ලැප්ටොප් එකේ පමණක් තැබේ. එය ඔබට සුබපැතීමට පමණක් භාවිත වේ. ඔබ හඬ "
+                                  "මාදිලිය භාවිත කරන්නේ නම්, Google Gemini එය හඬින් කියයි.",
                             "ta": "உங்கள் பெயர் இந்த லேப்டாப்பில் மட்டுமே இருக்கும். உங்களை வாழ்த்த மட்டுமே "
-                                  "பயன்படுத்தப்படும்."},
+                                  "பயன்படுத்தப்படும். நீங்கள் குரல் பயன்முறையைப் பயன்படுத்தினால், Google Gemini "
+                                  "அதை உரக்கச் சொல்லும்."},
 
     # ---------------------------------------------------------------- small talk (no diagnosis)
     "chat.greeting": {

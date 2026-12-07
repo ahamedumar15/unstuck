@@ -178,8 +178,9 @@ class Settings(BaseModel):
     # chat opens with its card ready (see app/agent/background.py). Off: no background cloud call.
     background_agent_enabled: bool = False
 
-    # The user's name, for the greeting only ("Good evening, Umar"). Optional and local: shown on screen, never
-    # spoken, never sent to an AI service, never written to the audit log (see app/core/greeting.py).
+    # The user's name, for the greeting only ("Good evening, Umar"). Optional and local: shown on screen. Only Voice
+    # mode's spoken hello sends it to Google Gemini; never to another AI service, never written to the audit log
+    # (see app/core/greeting.py).
     user_name: str = ""
     # The chat's welcome asked for the name once and the user answered or skipped: it does not ask again.
     name_prompt_done: bool = False

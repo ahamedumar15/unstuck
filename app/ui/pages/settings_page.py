@@ -280,8 +280,9 @@ class SettingsPage(Page):
         self.user_name_edit.setPlaceholderText("Optional")
         self.user_name_edit.setAccessibleName("Your name")
         card.body.addWidget(setting_row(
-            "Your name", "Used only to greet you (\"Good morning, …\"). It stays on this laptop: never spoken "
-            "and never sent to an AI service. Leave empty for a greeting without a name.", self.user_name_edit))
+            "Your name", "Used only to greet you (\"Good morning, …\"). It stays on this laptop, except that Voice "
+            "mode, if you turn it on, says it aloud through Google Gemini. It is never sent to any other AI service. "
+            "Leave empty for a greeting without a name.", self.user_name_edit))
         card.body.addStretch(1)
         return card
 

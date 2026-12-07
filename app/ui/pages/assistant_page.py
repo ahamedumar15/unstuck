@@ -413,7 +413,7 @@ class AssistantPage(Page):
         mark = logo_label(44 if self.compact else 52)
         self.welcome_logo = mark
         col.addWidget(mark, alignment=Qt.AlignmentFlag.AlignHCenter)
-        # "Good evening, Umar": on screen only (never spoken, never sent to an AI); see app/core/greeting.py.
+        # "Good evening, Umar": on screen; only Voice mode's hello says the name aloud; see app/core/greeting.py.
         self.greeting_label = label("", "muted", wrap=True)
         self.greeting_label.setObjectName("welcomeGreeting")
         self.greeting_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
