@@ -106,7 +106,8 @@ class VoiceModeController(QObject):
         if not settings.gemini_available:
             return "Voice mode needs a Gemini API key and offline mode turned off."
         if not settings.gemini_voice_mode_enabled:
-            return "Turn on Voice mode in Settings → Voice. It sends your voice to Google Gemini while it is open."
+            return ("Turn on Voice mode in Settings → Voice. It sends your voice, and your name if you set one, to "
+                    "Google Gemini while it is open.")
         return None
 
     # ------------------------------------------------------------------ start / end

@@ -77,6 +77,7 @@ def test_the_mic_asks_before_turning_voice_mode_on(qtbot, window, ctx: AppContex
     panel = popup.voice_panel
     assert not popup.voice_mode.active and panel.isVisibleTo(popup) and panel.consent.isVisibleTo(panel)
     assert panel.status_label.text() == "Turn on Voice mode?" and "Google Gemini" in panel.hint_label.text()
+    assert "your name" in panel.hint_label.text()  # PR 7 review: the greeting sends the name too, so the question says so
     assert not panel.controls.isVisibleTo(panel)  # nothing to mute yet: just the question
     assert not ctx.settings.gemini_voice_mode_enabled and not popup.made.sessions  # nothing is sent until it is accepted
 
@@ -101,6 +102,15 @@ def test_hiding_the_popup_closes_an_unanswered_question(qtbot, window, ctx: AppC
     popup = _ask_with_voice_mode_off(qtbot, window, ctx)
     popup.hide()
     assert not popup.voice_panel.isVisibleTo(popup) and not popup.voice_panel.consent.isVisibleTo(popup.voice_panel)
+
+
+def test_every_voice_mode_notice_says_the_name_is_sent_too(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    from pathlib import Path
+
+    allow_voice_mode(ctx, enabled=False)
+    assert "your name" in window.shell.popup.voice_mode.unavailable_reason()  # the toast when the switch is off
+    source = (Path(__file__).parents[1] / "app" / "ui" / "pages" / "settings_page.py").read_text(encoding="utf-8")
+    assert "your name" in source[source.index("Voice mode, hands-free"):]  # the Settings description
 
 
 def test_voice_mode_is_off_by_default_and_a_user_setting() -> None:

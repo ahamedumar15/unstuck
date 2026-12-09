@@ -30,8 +30,8 @@ visible below it, so the diagnosis, the fix card and the **APPROVE FIX** button 
 talk; Unstuck answers out loud; then it listens again.
 
 - **Turn on:** Settings → Voice → "Voice mode, hands-free (Gemini Live, cloud)" (`GEMINI_VOICE_MODE_ENABLED`,
-  off by default). If it is off, the mic asks "Turn on Voice mode? It sends your voice to Google Gemini while
-  it is open." with **Turn on** / **Not now**. One click saves the setting and starts listening. Offline or
+  off by default). If it is off, the mic asks "Turn on Voice mode? It sends your voice, and your name if you set one, to Google Gemini
+  while it is open." with **Turn on** / **Not now**. One click saves the setting and starts listening. Offline or
   without a Gemini key it explains why instead.
 - **States** (the orb and status line show them): Listening (the orb swells with your voice), Thinking
   (a turning arc), Speaking (ripples), Interrupted (quick collapse), Muted (grey), Error (red).
