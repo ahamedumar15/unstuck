@@ -333,6 +333,40 @@ def test_a_reconnect_after_a_language_change_does_not_greet_again(qtbot, window,
     assert len(first.said) == 1 and second.said == []
 
 
+def test_the_greeting_is_skipped_if_a_red_alert_starts_while_voice_mode_is_connecting(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    """Third review of PR 7: whether to greet was decided once, when Voice mode opened."""
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH)
+    vm.start()  # connecting: no events have run yet
+    vm.services.alert_active = lambda: True  # the alert fires before it connects
+    qtbot.waitUntil(lambda: vm._ready, timeout=3000)  # noqa: SLF001
+    qtbot.wait(300)
+    assert vm.session.said == []
+
+
+def test_a_failed_first_connection_does_not_greet_when_the_retry_connects(qtbot, window, ctx: AppContext) -> None:  # noqa: ANN001, F811
+    allow_voice_mode(ctx)
+    ctx.settings = ctx.settings.model_copy(update={"user_name": "Umar"})
+    popup = window.shell.popup
+    window.shell.open_chat()
+    made = install(popup, start_error=VoiceError("live_unavailable", "this key has no access to Gemini Live"))
+    vm = popup.voice_mode
+    vm.services.alert_active = lambda: False  # calm: the first connection would have greeted
+    vm.start()
+    qtbot.waitUntil(lambda: vm.state is OrbState.ERROR, timeout=3000)
+    vm.panel.orb.clicked.emit()  # tap to reconnect
+    qtbot.waitUntil(lambda: vm._ready, timeout=3000)  # noqa: SLF001
+    qtbot.wait(300)
+    assert len(made.sessions) == 2 and made.sessions[1].said == []
+
+
+def test_the_greeting_hides_an_app_name_saved_as_the_users_name(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    """Every spoken reply goes through the app-name filter for the cloud voice; the greeting must too."""
+    _greeting_for(ctx, window, vm, "setup.exe", Language.ENGLISH)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    assert "setup.exe" not in vm.session.said[0]
+
+
 # ---------------------------------------------------------------- controls
 def test_interrupt_stops_the_voice_and_clears_what_was_queued(qtbot, vm) -> None:  # noqa: ANN001
     session = start(qtbot, vm)

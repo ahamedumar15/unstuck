@@ -28,10 +28,10 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from app.core.errors import ConfigError
 from app.core.greeting import clean_name
 from app.core.models import AuditActor
+from app.i18n import t
 from app.ui.components.voice_mode_panel import VoiceModePanel
 from app.ui.components.voice_orb import OrbState
 from app.ui.services import UiServices
-from app.i18n import t
 from app.ui.workers import run_in_background
 from app.voice.live_session import LiveVoiceSession
 from app.voice.microphone import WinmmRecorder
@@ -211,7 +211,9 @@ class VoiceModeController(QObject):
             self._set(OrbState.MUTED if self._muted else OrbState.LISTENING)
             if self._greet:
                 self._greet = False
-                self.say(self._greeting())
+                if not self.services.alert_active():  # an alert may have fired while it was connecting
+                    # the same app-name filter as every reply: the name is typed by the user, "setup.exe" included
+                    self.assistant.voice.speak(self._greeting(), self._language)
 
     def _greeting(self) -> str:
         """"Hi <name>! How can I help you today?" in the session's language ("Hi! ..." without a name)."""
@@ -354,6 +356,7 @@ class VoiceModeController(QObject):
     def _fail(self, exc: VoiceError) -> None:
         """Stop everything, show why, and let a tap on the orb try again."""
         self.error = exc
+        self._greet = False  # a retry after a failed first connection does not say hello
         self._release()
         self._turn_active = False
         message = exc.message if exc.code.startswith(("live_", "speaker")) else error_message(exc, "en")
