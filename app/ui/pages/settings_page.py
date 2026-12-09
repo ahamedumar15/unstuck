@@ -280,8 +280,9 @@ class SettingsPage(Page):
         self.user_name_edit.setPlaceholderText("Optional")
         self.user_name_edit.setAccessibleName("Your name")
         card.body.addWidget(setting_row(
-            "Your name", "Used only to greet you (\"Good morning, …\"). It stays on this laptop: never spoken "
-            "and never sent to an AI service. Leave empty for a greeting without a name.", self.user_name_edit))
+            "Your name", "Used only to greet you (\"Good morning, …\"). It stays on this laptop, except that Voice "
+            "mode, if you turn it on, says it aloud through Google Gemini. It is never sent to any other AI service. "
+            "Leave empty for a greeting without a name.", self.user_name_edit))
         card.body.addStretch(1)
         return card
 
@@ -389,7 +390,8 @@ class SettingsPage(Page):
         card.body.addWidget(setting_row(
             "Voice mode, hands-free (Gemini Live, cloud)",
             "A voice conversation in the chat: just talk and Unstuck answers out loud. While it is open, your "
-            "voice and Unstuck's replies are streamed to Google Gemini. In English, Sinhala or Tamil (the language chosen in the chat's menu). Nothing is "
+            "voice, your name if you set one (it says hello by name) and Unstuck's replies are streamed to Google "
+            "Gemini. In English, Sinhala or Tamil (the language chosen in the chat's menu). Nothing is "
             "kept, and fixes still need your approval.", self.voice_mode_toggle))
         card.body.addStretch(1)
         return card
@@ -517,6 +519,10 @@ class SettingsPage(Page):
             "start_in_background": self.background_toggle.isChecked(),
             "critical_alerts_enabled": self.alerts_toggle.isChecked(),
             "gemini_voice_mode_enabled": self.voice_mode_toggle.isChecked(),
+            # Turning Voice mode on here, under the text that says the name is sent too, also agrees to the name.
+            "voice_name_consent": self.services.ctx.settings.voice_name_consent
+                                  or (self.voice_mode_toggle.isChecked()
+                                      and not self.services.ctx.settings.gemini_voice_mode_enabled),
             "agent_enabled": self.agent_toggle.isChecked(),
             "agent_daily_token_budget": self.agent_budget_spin.value(),
             "background_agent_enabled": self.background_agent_toggle.isChecked(),

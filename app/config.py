@@ -88,6 +88,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "start_in_background",
         "critical_alerts_enabled",
         "gemini_voice_mode_enabled",
+        "voice_name_consent",
         "agent_enabled",
         "agent_daily_token_budget",
         "background_agent_enabled",
@@ -158,6 +159,9 @@ class Settings(BaseModel):
     # Voice mode (hands-free, ChatGPT-style) runs on a Gemini Live session: the microphone is streamed to
     # Google and the reply is spoken by Gemini. Off by default.
     gemini_voice_mode_enabled: bool = False
+    # Voice mode was turned on after its consent text said the user's name is sent too. Users who turned it on
+    # earlier agreed to their voice only, so the spoken hello leaves the name out for them (see voice_mode.py).
+    voice_name_consent: bool = False
     gemini_voice_model: str = "gemini-3.8-live"
 
     # Desktop: floating launcher + tray. ``start_with_windows`` mirrors the HKCU Run value;
@@ -178,8 +182,9 @@ class Settings(BaseModel):
     # chat opens with its card ready (see app/agent/background.py). Off: no background cloud call.
     background_agent_enabled: bool = False
 
-    # The user's name, for the greeting only ("Good evening, Umar"). Optional and local: shown on screen, never
-    # spoken, never sent to an AI service, never written to the audit log (see app/core/greeting.py).
+    # The user's name, for the greeting only ("Good evening, Umar"). Optional and local: shown on screen. Only Voice
+    # mode's spoken hello sends it to Google Gemini; never to another AI service, never written to the audit log
+    # (see app/core/greeting.py).
     user_name: str = ""
     # The chat's welcome asked for the name once and the user answered or skipped: it does not ask again.
     name_prompt_done: bool = False

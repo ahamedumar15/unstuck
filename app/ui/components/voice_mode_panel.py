@@ -131,7 +131,8 @@ class VoiceModePanel(QFrame):
         self.controls.hide()
         self.consent.show()
         self.set_state(OrbState.IDLE, "Turn on Voice mode?",
-                       "It sends your voice to Google Gemini while it is open. Nothing is kept.")
+                       "It sends your voice, and your name if you set one, to Google Gemini while it is open. "
+                       "Nothing is kept.")
 
     def hide_consent(self) -> None:
         self.consent.hide()

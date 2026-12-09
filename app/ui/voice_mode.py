@@ -26,7 +26,9 @@ from typing import Any
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from app.core.errors import ConfigError
+from app.core.greeting import clean_name
 from app.core.models import AuditActor
+from app.i18n import t
 from app.ui.components.voice_mode_panel import VoiceModePanel
 from app.ui.components.voice_orb import OrbState
 from app.ui.services import UiServices
@@ -83,6 +85,7 @@ class VoiceModeController(QObject):
         self._started_at = 0.0
         self._language = "en"  # the language this session was opened with (the chat's language at the time)
         self._ready = False  # connected: replies can be spoken
+        self._greet = False  # say hello once, when this Voice mode first connects (not on a reconnect)
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self._tick)
@@ -103,7 +106,8 @@ class VoiceModeController(QObject):
         if not settings.gemini_available:
             return "Voice mode needs a Gemini API key and offline mode turned off."
         if not settings.gemini_voice_mode_enabled:
-            return "Turn on Voice mode in Settings → Voice. It sends your voice to Google Gemini while it is open."
+            return ("Turn on Voice mode in Settings → Voice. It sends your voice, and your name if you set one, to "
+                    "Google Gemini while it is open.")
         return None
 
     # ------------------------------------------------------------------ start / end
@@ -122,6 +126,7 @@ class VoiceModeController(QObject):
         self._muted = False
         self._turn_active = False
         self._started_at = time.monotonic()
+        self._greet = not self.services.alert_active()  # during a red alert the problem comes first, not a hello
         self.panel.set_muted(False)
         self.panel.keyboard_button.setChecked(False)
         self.assistant.voice.live_say = self.say  # replies are now spoken by Gemini Live
@@ -147,7 +152,7 @@ class VoiceModeController(QObject):
         self.panel.hide_consent()
         self.panel.setVisible(False)
         try:
-            self.services.ctx.update_preferences({"gemini_voice_mode_enabled": True})
+            self.services.ctx.update_preferences({"gemini_voice_mode_enabled": True, "voice_name_consent": True})
         except ConfigError as exc:
             self.services.notify(f"Could not turn on Voice mode: {exc}")
             return
@@ -205,6 +210,21 @@ class VoiceModeController(QObject):
             self._open_microphone()
         if self.error is None:
             self._set(OrbState.MUTED if self._muted else OrbState.LISTENING)
+            if self._greet:
+                self._greet = False
+                if not self.services.alert_active():  # an alert may have fired while it was connecting
+                    # the same app-name filter as every reply: the name is typed by the user, "setup.exe" included
+                    self.assistant.voice.speak(self._greeting(), self._language)
+
+    def _greeting(self) -> str:
+        """"Hi <name>! How can I help you today?" in the session's language ("Hi! ..." without a name).
+
+        The name is used only if Voice mode was turned on under the consent text that mentions it: someone who
+        agreed earlier, to their voice only, is greeted without it.
+        """
+        settings = self.services.ctx.settings
+        name = clean_name(settings.user_name) if settings.voice_name_consent else ""
+        return t("voice.greet.name", self._language, name=name) if name else t("voice.greet", self._language)
 
     def _start_failed(self, exc: Exception, session: Any) -> None:
         if self.active and session is self.session:
@@ -342,6 +362,7 @@ class VoiceModeController(QObject):
     def _fail(self, exc: VoiceError) -> None:
         """Stop everything, show why, and let a tap on the orb try again."""
         self.error = exc
+        self._greet = False  # a retry after a failed first connection does not say hello
         self._release()
         self._turn_active = False
         message = exc.message if exc.code.startswith(("live_", "speaker")) else error_message(exc, "en")

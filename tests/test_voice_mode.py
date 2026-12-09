@@ -40,6 +40,7 @@ def vm(qtbot, window, ctx: AppContext):  # noqa: ANN001, ANN201, F811
     popup = window.shell.popup
     popup.set_pinned(False)
     window.shell.open_chat()
+    popup.services.alert_active = lambda: True  # no greeting: most tests are about the conversation, not the hello
     made = install(popup)
     popup.made = made  # type: ignore[attr-defined]
     return popup.voice_mode
@@ -76,6 +77,7 @@ def test_the_mic_asks_before_turning_voice_mode_on(qtbot, window, ctx: AppContex
     panel = popup.voice_panel
     assert not popup.voice_mode.active and panel.isVisibleTo(popup) and panel.consent.isVisibleTo(panel)
     assert panel.status_label.text() == "Turn on Voice mode?" and "Google Gemini" in panel.hint_label.text()
+    assert "your name" in panel.hint_label.text()  # PR 7 review: the greeting sends the name too, so the question says so
     assert not panel.controls.isVisibleTo(panel)  # nothing to mute yet: just the question
     assert not ctx.settings.gemini_voice_mode_enabled and not popup.made.sessions  # nothing is sent until it is accepted
 
@@ -85,6 +87,7 @@ def test_accepting_turns_the_setting_on_and_starts_listening(qtbot, window, ctx:
     popup.voice_panel.consent_yes.click()
     qtbot.waitUntil(lambda: popup.voice_mode.state is OrbState.LISTENING, timeout=3000)
     assert ctx.settings.gemini_voice_mode_enabled and ctx.repos.preferences.get_all()["gemini_voice_mode_enabled"]
+    assert ctx.settings.voice_name_consent  # the question it accepted said the name is sent too
     assert popup.voice_mode.active and not popup.voice_panel.consent.isVisibleTo(popup.voice_panel)
     assert popup.voice_panel.controls.isVisibleTo(popup.voice_panel)
 
@@ -100,6 +103,15 @@ def test_hiding_the_popup_closes_an_unanswered_question(qtbot, window, ctx: AppC
     popup = _ask_with_voice_mode_off(qtbot, window, ctx)
     popup.hide()
     assert not popup.voice_panel.isVisibleTo(popup) and not popup.voice_panel.consent.isVisibleTo(popup.voice_panel)
+
+
+def test_every_voice_mode_notice_says_the_name_is_sent_too(qtbot, window, ctx: AppContext) -> None:  # noqa: F811
+    from pathlib import Path
+
+    allow_voice_mode(ctx, enabled=False)
+    assert "your name" in window.shell.popup.voice_mode.unavailable_reason()  # the toast when the switch is off
+    source = (Path(__file__).parents[1] / "app" / "ui" / "pages" / "settings_page.py").read_text(encoding="utf-8")
+    assert "your name" in source[source.index("Voice mode, hands-free"):]  # the Settings description
 
 
 def test_voice_mode_is_off_by_default_and_a_user_setting() -> None:
@@ -121,6 +133,20 @@ def test_the_settings_switch_saves(qtbot, ctx: AppContext) -> None:
     page.voice_mode_toggle.setChecked(True)
     qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
     assert ctx.settings.gemini_voice_mode_enabled and ctx.repos.preferences.get_all()["gemini_voice_mode_enabled"]
+    assert ctx.settings.voice_name_consent  # turned on under the description that says the name is sent too
+
+
+def test_saving_settings_with_voice_mode_already_on_does_not_agree_to_the_name(qtbot, ctx: AppContext) -> None:
+    """PR 7 review: someone who turned Voice mode on before the name was mentioned agreed to their voice only."""
+    from app.ui.pages.settings_page import SettingsPage
+    from app.ui.services import UiServices
+
+    allow_voice_mode(ctx)  # on from before, under the old wording
+    page = SettingsPage(UiServices(ctx=ctx, navigate=lambda k: None, notify=lambda t: None))
+    qtbot.addWidget(page)
+    page.refresh()
+    assert page.voice_mode_toggle.isChecked()
+    assert "voice_name_consent" not in page.changes()  # saving other settings never agrees on their behalf
 
 
 # ---------------------------------------------------------------- starting and listening
@@ -285,6 +311,103 @@ def test_voice_never_approves_a_fix(qtbot, window, ctx: AppContext, fake_backend
     assert fix.state is CardState.PREVIEW  # only the APPROVE FIX button runs it
     assert ctx.monitoring._real_ops.calls == []  # noqa: SLF001
     assert "action.approved" not in {e.event_type for e in ctx.audit.list_recent(50)}
+
+
+# ---------------------------------------------------------------- greeting
+def _greeting_for(ctx: AppContext, window, vm, name: str, language: Language,  # noqa: ANN001, F811
+                  *, name_consent: bool = True) -> None:
+    ctx.settings = ctx.settings.model_copy(update={"user_name": name, "voice_name_consent": name_consent})
+    window.shell.popup.assistant.set_language(language)
+    vm.services.alert_active = lambda: False  # a calm laptop: Voice mode greets
+
+
+@pytest.mark.parametrize(("language", "expected"), [
+    (Language.ENGLISH, "Hi Umar! How can I help you today?"),
+    (Language.SINHALA, "ආයුබෝවන් Umar! අද මම ඔබට උදව් කරන්නේ කෙසේද?"),
+    (Language.TAMIL, "வணக்கம் Umar! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?"),
+])
+def test_voice_mode_greets_the_user_by_name_in_the_chat_language(qtbot, window, ctx: AppContext, vm, language, expected) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "Umar", language)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)  # as soon as it is connected
+    assert vm.session.said == [expected]
+
+
+def test_voice_mode_greets_without_a_name_when_none_is_set(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "", Language.ENGLISH)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    assert vm.session.said == ["Hi! How can I help you today?"]
+
+
+def test_voice_mode_leaves_the_name_out_for_someone_who_agreed_before_it_was_mentioned(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    """PR 7 review: Voice mode turned on under the old wording ("your voice") never sends the name."""
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH, name_consent=False)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    assert vm.session.said == ["Hi! How can I help you today?"]
+
+
+def test_the_name_hint_says_voice_mode_sends_the_name_in_every_language() -> None:
+    """PR 7 review: the hint opened with "Your name stays on this laptop" and then said Gemini speaks it."""
+    from app.i18n import t
+
+    for language in ("en", "si", "ta"):
+        assert "Google Gemini" in t("greet.ask_name_hint", language)
+    assert t("greet.ask_name_hint", "en").startswith("Your name is only used to greet you.")
+
+
+def test_voice_mode_does_not_greet_while_a_red_alert_is_active(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH)
+    vm.services.alert_active = lambda: True
+    session = start(qtbot, vm)
+    qtbot.wait(300)
+    assert session.said == []
+
+
+def test_a_reconnect_after_a_language_change_does_not_greet_again(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    window.shell.popup.assistant.set_language(Language.SINHALA)  # reconnects in Sinhala
+    qtbot.waitUntil(lambda: len(window.shell.popup.made.sessions) == 2 and vm._ready, timeout=3000)  # noqa: SLF001
+    qtbot.wait(300)
+    first, second = window.shell.popup.made.sessions
+    assert len(first.said) == 1 and second.said == []
+
+
+def test_the_greeting_is_skipped_if_a_red_alert_starts_while_voice_mode_is_connecting(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    """Third review of PR 7: whether to greet was decided once, when Voice mode opened."""
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH)
+    vm.start()  # connecting: no events have run yet
+    vm.services.alert_active = lambda: True  # the alert fires before it connects
+    qtbot.waitUntil(lambda: vm._ready, timeout=3000)  # noqa: SLF001
+    qtbot.wait(300)
+    assert vm.session.said == []
+
+
+def test_a_failed_first_connection_does_not_greet_when_the_retry_connects(qtbot, window, ctx: AppContext) -> None:  # noqa: ANN001, F811
+    allow_voice_mode(ctx)
+    ctx.settings = ctx.settings.model_copy(update={"user_name": "Umar"})
+    popup = window.shell.popup
+    window.shell.open_chat()
+    made = install(popup, start_error=VoiceError("live_unavailable", "this key has no access to Gemini Live"))
+    vm = popup.voice_mode
+    vm.services.alert_active = lambda: False  # calm: the first connection would have greeted
+    vm.start()
+    qtbot.waitUntil(lambda: vm.state is OrbState.ERROR, timeout=3000)
+    vm.panel.orb.clicked.emit()  # tap to reconnect
+    qtbot.waitUntil(lambda: vm._ready, timeout=3000)  # noqa: SLF001
+    qtbot.wait(300)
+    assert len(made.sessions) == 2 and made.sessions[1].said == []
+
+
+def test_the_greeting_hides_an_app_name_saved_as_the_users_name(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    """Every spoken reply goes through the app-name filter for the cloud voice; the greeting must too."""
+    _greeting_for(ctx, window, vm, "setup.exe", Language.ENGLISH)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    assert "setup.exe" not in vm.session.said[0]
 
 
 # ---------------------------------------------------------------- controls

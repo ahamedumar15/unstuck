@@ -1,8 +1,9 @@
 """The time-of-day greeting ("Good morning, Umar") and the user's name.
 
 The name is optional, typed by the user once (the chat's welcome asks, or Settings), and kept in the local
-preferences. It is shown on screen only: never spoken, never sent to an AI service, and never written to the
-audit log (``AppContext.update_preferences`` records only that it changed).
+preferences. It is shown on screen. The only place it leaves the laptop is Voice mode's spoken hello ("Hi Umar!"),
+which Google Gemini says while Voice mode is open (see ``VoiceModeController``). It is never sent to any other
+AI service and never written to the audit log (``AppContext.update_preferences`` records only that it changed).
 """
 
 from __future__ import annotations
