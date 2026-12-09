@@ -24,13 +24,13 @@ VOICE_MESSAGES: dict[str, dict[str, str]] = {
     # The one-time question in the chat's welcome (until a name is saved or the user skips it).
     "greet.ask_name": {"en": "What should I call you?", "si": "මම ඔබව හඳුන්වන්නේ කෙසේද?",
                        "ta": "உங்களை நான் எப்படி அழைக்கட்டும்?"},
-    "greet.ask_name_hint": {"en": "Your name stays on this laptop and is only used to greet you. If you use Voice "
-                                  "mode, Google Gemini says it aloud.",
-                            "si": "ඔබේ නම මෙම ලැප්ටොප් එකේ පමණක් තැබේ. එය ඔබට සුබපැතීමට පමණක් භාවිත වේ. ඔබ හඬ "
-                                  "මාදිලිය භාවිත කරන්නේ නම්, Google Gemini එය හඬින් කියයි.",
-                            "ta": "உங்கள் பெயர் இந்த லேப்டாப்பில் மட்டுமே இருக்கும். உங்களை வாழ்த்த மட்டுமே "
-                                  "பயன்படுத்தப்படும். நீங்கள் குரல் பயன்முறையைப் பயன்படுத்தினால், Google Gemini "
-                                  "அதை உரக்கச் சொல்லும்."},
+    "greet.ask_name_hint": {"en": "Your name is only used to greet you. It stays on this laptop, except in Voice "
+                                  "mode, which sends it to Google Gemini to say hello.",
+                            "si": "ඔබේ නම ඔබට සුබපැතීමට පමණක් භාවිත වේ. එය මෙම ලැප්ටොප් එකේ තැබේ; හඬ මාදිලියේදී "
+                                  "පමණක්, ඔබට සුබපැතීම සඳහා එය Google Gemini වෙත යවනු ලැබේ.",
+                            "ta": "உங்கள் பெயர் உங்களை வாழ்த்த மட்டுமே பயன்படுத்தப்படும். அது இந்த லேப்டாப்பிலேயே "
+                                  "இருக்கும்; குரல் பயன்முறையில் மட்டும், வணக்கம் சொல்ல அது Google Gemini-க்கு "
+                                  "அனுப்பப்படும்."},
 
     # ---------------------------------------------------------------- small talk (no diagnosis)
     "chat.greeting": {

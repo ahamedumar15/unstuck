@@ -87,6 +87,7 @@ def test_accepting_turns_the_setting_on_and_starts_listening(qtbot, window, ctx:
     popup.voice_panel.consent_yes.click()
     qtbot.waitUntil(lambda: popup.voice_mode.state is OrbState.LISTENING, timeout=3000)
     assert ctx.settings.gemini_voice_mode_enabled and ctx.repos.preferences.get_all()["gemini_voice_mode_enabled"]
+    assert ctx.settings.voice_name_consent  # the question it accepted said the name is sent too
     assert popup.voice_mode.active and not popup.voice_panel.consent.isVisibleTo(popup.voice_panel)
     assert popup.voice_panel.controls.isVisibleTo(popup.voice_panel)
 
@@ -132,6 +133,20 @@ def test_the_settings_switch_saves(qtbot, ctx: AppContext) -> None:
     page.voice_mode_toggle.setChecked(True)
     qtbot.mouseClick(page.save_button, Qt.MouseButton.LeftButton)
     assert ctx.settings.gemini_voice_mode_enabled and ctx.repos.preferences.get_all()["gemini_voice_mode_enabled"]
+    assert ctx.settings.voice_name_consent  # turned on under the description that says the name is sent too
+
+
+def test_saving_settings_with_voice_mode_already_on_does_not_agree_to_the_name(qtbot, ctx: AppContext) -> None:
+    """PR 7 review: someone who turned Voice mode on before the name was mentioned agreed to their voice only."""
+    from app.ui.pages.settings_page import SettingsPage
+    from app.ui.services import UiServices
+
+    allow_voice_mode(ctx)  # on from before, under the old wording
+    page = SettingsPage(UiServices(ctx=ctx, navigate=lambda k: None, notify=lambda t: None))
+    qtbot.addWidget(page)
+    page.refresh()
+    assert page.voice_mode_toggle.isChecked()
+    assert "voice_name_consent" not in page.changes()  # saving other settings never agrees on their behalf
 
 
 # ---------------------------------------------------------------- starting and listening
@@ -299,8 +314,9 @@ def test_voice_never_approves_a_fix(qtbot, window, ctx: AppContext, fake_backend
 
 
 # ---------------------------------------------------------------- greeting
-def _greeting_for(ctx: AppContext, window, vm, name: str, language: Language) -> None:  # noqa: ANN001, F811
-    ctx.settings = ctx.settings.model_copy(update={"user_name": name})
+def _greeting_for(ctx: AppContext, window, vm, name: str, language: Language,  # noqa: ANN001, F811
+                  *, name_consent: bool = True) -> None:
+    ctx.settings = ctx.settings.model_copy(update={"user_name": name, "voice_name_consent": name_consent})
     window.shell.popup.assistant.set_language(language)
     vm.services.alert_active = lambda: False  # a calm laptop: Voice mode greets
 
@@ -322,6 +338,23 @@ def test_voice_mode_greets_without_a_name_when_none_is_set(qtbot, window, ctx: A
     vm.start()
     qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
     assert vm.session.said == ["Hi! How can I help you today?"]
+
+
+def test_voice_mode_leaves_the_name_out_for_someone_who_agreed_before_it_was_mentioned(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811
+    """PR 7 review: Voice mode turned on under the old wording ("your voice") never sends the name."""
+    _greeting_for(ctx, window, vm, "Umar", Language.ENGLISH, name_consent=False)
+    vm.start()
+    qtbot.waitUntil(lambda: bool(vm.session and vm.session.said), timeout=3000)
+    assert vm.session.said == ["Hi! How can I help you today?"]
+
+
+def test_the_name_hint_says_voice_mode_sends_the_name_in_every_language() -> None:
+    """PR 7 review: the hint opened with "Your name stays on this laptop" and then said Gemini speaks it."""
+    from app.i18n import t
+
+    for language in ("en", "si", "ta"):
+        assert "Google Gemini" in t("greet.ask_name_hint", language)
+    assert t("greet.ask_name_hint", "en").startswith("Your name is only used to greet you.")
 
 
 def test_voice_mode_does_not_greet_while_a_red_alert_is_active(qtbot, window, ctx: AppContext, vm) -> None:  # noqa: ANN001, F811

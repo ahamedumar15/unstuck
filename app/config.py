@@ -88,6 +88,7 @@ USER_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "start_in_background",
         "critical_alerts_enabled",
         "gemini_voice_mode_enabled",
+        "voice_name_consent",
         "agent_enabled",
         "agent_daily_token_budget",
         "background_agent_enabled",
@@ -158,6 +159,9 @@ class Settings(BaseModel):
     # Voice mode (hands-free, ChatGPT-style) runs on a Gemini Live session: the microphone is streamed to
     # Google and the reply is spoken by Gemini. Off by default.
     gemini_voice_mode_enabled: bool = False
+    # Voice mode was turned on after its consent text said the user's name is sent too. Users who turned it on
+    # earlier agreed to their voice only, so the spoken hello leaves the name out for them (see voice_mode.py).
+    voice_name_consent: bool = False
     gemini_voice_model: str = "gemini-3.8-live"
 
     # Desktop: floating launcher + tray. ``start_with_windows`` mirrors the HKCU Run value;

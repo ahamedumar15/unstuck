@@ -519,6 +519,10 @@ class SettingsPage(Page):
             "start_in_background": self.background_toggle.isChecked(),
             "critical_alerts_enabled": self.alerts_toggle.isChecked(),
             "gemini_voice_mode_enabled": self.voice_mode_toggle.isChecked(),
+            # Turning Voice mode on here, under the text that says the name is sent too, also agrees to the name.
+            "voice_name_consent": self.services.ctx.settings.voice_name_consent
+                                  or (self.voice_mode_toggle.isChecked()
+                                      and not self.services.ctx.settings.gemini_voice_mode_enabled),
             "agent_enabled": self.agent_toggle.isChecked(),
             "agent_daily_token_budget": self.agent_budget_spin.value(),
             "background_agent_enabled": self.background_agent_toggle.isChecked(),

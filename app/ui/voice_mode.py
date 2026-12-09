@@ -152,7 +152,7 @@ class VoiceModeController(QObject):
         self.panel.hide_consent()
         self.panel.setVisible(False)
         try:
-            self.services.ctx.update_preferences({"gemini_voice_mode_enabled": True})
+            self.services.ctx.update_preferences({"gemini_voice_mode_enabled": True, "voice_name_consent": True})
         except ConfigError as exc:
             self.services.notify(f"Could not turn on Voice mode: {exc}")
             return
@@ -217,8 +217,13 @@ class VoiceModeController(QObject):
                     self.assistant.voice.speak(self._greeting(), self._language)
 
     def _greeting(self) -> str:
-        """"Hi <name>! How can I help you today?" in the session's language ("Hi! ..." without a name)."""
-        name = clean_name(self.services.ctx.settings.user_name)
+        """"Hi <name>! How can I help you today?" in the session's language ("Hi! ..." without a name).
+
+        The name is used only if Voice mode was turned on under the consent text that mentions it: someone who
+        agreed earlier, to their voice only, is greeted without it.
+        """
+        settings = self.services.ctx.settings
+        name = clean_name(settings.user_name) if settings.voice_name_consent else ""
         return t("voice.greet.name", self._language, name=name) if name else t("voice.greet", self._language)
 
     def _start_failed(self, exc: Exception, session: Any) -> None:
